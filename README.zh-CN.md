@@ -58,8 +58,8 @@ issue，而不是继续发布过期代码。
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)（`master`） | `eb5b5021` | 17 | `0.1.3-patchwork`（11207，arm64-v8a） |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `9111cae` | 5 | `3.30-patchwork`（25807204，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `c4d3372` | 9 | `2026.11.1-patchwork`（25709，arm64-v8a） |
-| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `60ca12c` | 48 | `0.8.3.48` —— 上游 `0.8.3` + 48 个补丁（linux/windows x86、Arch 包；Release + feed） |
-| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `60ca12c` | 48 | `0.8.3-patchwork`（80348 —— 上游 803 × 100 + 48 个补丁） |
+| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `b55b251` | 55 | `0.9.1.55` —— 上游 `0.9.1` + 55 个补丁（linux/windows x86、Arch 包；Release + feed） |
+| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `b55b251` | 55 | `0.8.3-patchwork`（80355 —— 上游 803 × 100 + 55 个补丁） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
 
 五个 Android 应用发布在 F-Droid。**BaiduNetGo 桌面版与 Bitwarden 不发布到
@@ -373,14 +373,14 @@ versionName = "<major>.<minor>-patchwork"
 `apps/<app>/` 目录可数提交）：
 
 ```
-versionCode = 803 × 100 + 补丁数        （48 个补丁 -> 80348）
+versionCode = 803 × 100 + 补丁数        （55 个补丁 -> 80355）
 versionName = "<上游 versionName>-patchwork"   （0.8.3 -> "0.8.3-patchwork"）
 ```
 
 `scripts/build-baidunetgo-android.sh` 在构建前改写 prepared 树中的
 `android/app/build.gradle.kts`（与 `build-app.sh` 相同的文件改写方式），补丁数
-超过 99 时同样直接报错。桌面版自己的版本策略（`0.8.3` + `.<补丁数>` =
-`0.8.3.48`）不变。
+超过 99 时同样直接报错。桌面版自己的版本策略（`0.9.1` + `.<补丁数>` =
+`0.9.1.55`）不变。
 
 ## 仓库结构
 
