@@ -100,7 +100,7 @@ index 5af2ee83..4e89e93b 100644
          TypingStatsManager.init(ctx)
          ThemeManager.init(resources.configuration)
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
-index 39a31ab6..1d6789d3 100644
+index 920a05e9..1d0fea49 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/data/UserDataManager.kt
 @@ -57,14 +57,24 @@ object UserDataManager {
@@ -130,7 +130,7 @@ index 39a31ab6..1d6789d3 100644
 +            if (external != null) {
 +                writeFileTree(external, "external", zipStream)
 +            }
-             // recently_used moved to SharedPreference and shoud not be exported
+             // recently_used moved to SharedPreference and should not be exported
              // metadata
              zipStream.putNextEntry(ZipEntry("metadata.json"))
 @@ -80,6 +90,39 @@ object UserDataManager {
@@ -955,7 +955,7 @@ index d57140e0..0ff731af 100644
          }
  
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-index e4fef847..c3df182b 100644
+index a82bf39a..a8f2504a 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 @@ -4,6 +4,7 @@
@@ -966,7 +966,7 @@ index e4fef847..c3df182b 100644
  import android.os.Build
  import android.os.Bundle
  import androidx.activity.result.ActivityResultLauncher
-@@ -19,12 +20,14 @@ import kotlinx.coroutines.withContext
+@@ -20,12 +21,14 @@ import kotlinx.coroutines.withContext
  import org.fcitx.fcitx5.android.R
  import org.fcitx.fcitx5.android.daemon.FcitxDaemon
  import org.fcitx.fcitx5.android.data.UserDataManager
@@ -981,7 +981,7 @@ index e4fef847..c3df182b 100644
  import org.fcitx.fcitx5.android.utils.addPreference
  import org.fcitx.fcitx5.android.utils.buildDocumentsProviderIntent
  import org.fcitx.fcitx5.android.utils.buildPrimaryStorageIntent
-@@ -173,5 +176,55 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
+@@ -176,5 +179,55 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                  .setNegativeButton(android.R.string.cancel, null)
                  .show()
          }

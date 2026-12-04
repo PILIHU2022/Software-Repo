@@ -126,10 +126,10 @@ index 00000000..ee478630
 +    }
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-index 04103e83..e4fef847 100644
+index 2d9eab3c..a82bf39a 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-@@ -31,8 +31,10 @@ import org.fcitx.fcitx5.android.utils.buildPrimaryStorageIntent
+@@ -32,8 +32,10 @@ import org.fcitx.fcitx5.android.utils.buildPrimaryStorageIntent
  import org.fcitx.fcitx5.android.utils.formatDateTime
  import org.fcitx.fcitx5.android.utils.importErrorDialog
  import org.fcitx.fcitx5.android.utils.iso8601UTCDateTime
@@ -140,7 +140,7 @@ index 04103e83..e4fef847 100644
  
  class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance().advanced) {
  
-@@ -131,6 +133,26 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
+@@ -134,6 +136,26 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                  }
              }) else null
          )

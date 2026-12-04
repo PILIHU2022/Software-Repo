@@ -1952,10 +1952,10 @@ index f1273cb6..b29a5e71 100644
                      R.string.advanced,
                      R.drawable.ic_baseline_more_horiz_24,
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-index 40d1da17..04103e83 100644
+index e95c5796..2d9eab3c 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-@@ -22,6 +22,7 @@ import org.fcitx.fcitx5.android.data.UserDataManager
+@@ -23,6 +23,7 @@ import org.fcitx.fcitx5.android.data.UserDataManager
  import org.fcitx.fcitx5.android.data.prefs.AppPrefs
  import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
  import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
@@ -1963,7 +1963,7 @@ index 40d1da17..04103e83 100644
  import org.fcitx.fcitx5.android.ui.main.MainViewModel
  import org.fcitx.fcitx5.android.utils.AppUtil
  import org.fcitx.fcitx5.android.utils.addPreference
-@@ -98,6 +99,21 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
+@@ -101,6 +102,21 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
  
      override fun onPreferenceUiCreated(screen: PreferenceScreen) {
          val ctx = requireContext()

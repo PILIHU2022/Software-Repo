@@ -118,8 +118,8 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..c120cb20cebc48d34d9696bd62b2a91df2412e09
 GIT binary patch
 literal 70
-zcmeAS@N?(olHy`uVBq!ia0vp^j3CUx1|;Q0k92}1TpU9x<|G&N&i*0Kz!Jh_;w%@Q
-Q1C(I!boFyt=akR{0H|9IXaE2J
+zcmeAS@N?(olHy`uVBq!ia0y~yU|<Ac4mJh`26@pVonQ$U$B>FS$pyW$f5<bigfN*n
+U%Z2AKFfcH9y85}Sb4q9e0H|9IXaE2J
 
 literal 0
 HcmV?d00001
@@ -129,8 +129,8 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..c120cb20cebc48d34d9696bd62b2a91df2412e09
 GIT binary patch
 literal 70
-zcmeAS@N?(olHy`uVBq!ia0vp^j3CUx1|;Q0k92}1TpU9x<|G&N&i*0Kz!Jh_;w%@Q
-Q1C(I!boFyt=akR{0H|9IXaE2J
+zcmeAS@N?(olHy`uVBq!ia0y~yU|<Ac4mJh`26@pVonQ$U$B>FS$pyW$f5<bigfN*n
+U%Z2AKFfcH9y85}Sb4q9e0H|9IXaE2J
 
 literal 0
 HcmV?d00001
@@ -6124,19 +6124,19 @@ index 00000000..5d860093
 +sheet), input method list + Ziranma config (slider/bool/enum), addons list + Pinyin config.
 +Rendering uses dynamic color (wallpaper palette) on Android 12+; no crashes in logcat.
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index aa98b3c6..496d557f 100644
+index 0ee33f73..25e32781 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -1,5 +1,8 @@
  [versions]
- androidGradlePlugin = "9.4.1"
+ androidGradlePlugin = "9.5.3"
 +composeBom = "2026.09.00"
 +composeMaterial3 = "1.5.0-rc01"
 +androidxActivityCompose = "1.13.0"
- kotlin = "2.4.10"
- ksp = "2.3.10"
- lifecycle = "2.11.0"
-@@ -17,6 +20,13 @@ kotlin-gradlePlugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-pl
+ kotlin = "2.4.21"
+ ksp = "2.3.13"
+ serialization = "1.13.0"
+@@ -18,6 +21,13 @@ kotlin-gradlePlugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-pl
  kotlinx-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.11.0" }
  kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.11.0" }
  androidx-activity = { module = "androidx.activity:activity-ktx", version = "1.13.0" }
@@ -6149,8 +6149,8 @@ index aa98b3c6..496d557f 100644
 +androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
  androidx-appcompat = { module = "androidx.appcompat:appcompat", version = "1.7.1" }
  androidx-autofill = { module = "androidx.autofill:autofill", version = "1.3.0" }
- androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version = "2.2.1" }
-@@ -25,6 +35,8 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.18.0" }
+ androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version = "2.2.2" }
+@@ -26,6 +36,8 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.18.0" }
  androidx-lifecycle-viewmodel = { module = "androidx.lifecycle:lifecycle-viewmodel-ktx", version.ref = "lifecycle" }
  androidx-lifecycle-livedata = { module = "androidx.lifecycle:lifecycle-livedata-ktx", version.ref = "lifecycle" }
  androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }
@@ -6159,9 +6159,9 @@ index aa98b3c6..496d557f 100644
  androidx-lifecycle-common = { module = "androidx.lifecycle:lifecycle-common-java8", version.ref = "lifecycle" }
  androidx-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "lifecycle" }
  androidx-navigation-fragment = { module = "androidx.navigation:navigation-fragment-ktx", version.ref = "navigation" }
-@@ -71,4 +83,5 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
+@@ -72,4 +84,5 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
  ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
  aboutlibraries = { id = "com.mikepenz.aboutlibraries.plugin.android", version.ref = "aboutlibraries" }
  kotlin-parcelize = { id = "org.jetbrains.kotlin.plugin.parcelize", version.ref = "kotlin" }
 +kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
- gitVersion = { id = "com.palantir.git-version", version = "5.0.0" }
+ gitVersion = { id = "com.palantir.git-version", version = "5.2.0" }
