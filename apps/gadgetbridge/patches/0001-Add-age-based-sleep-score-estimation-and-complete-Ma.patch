@@ -1768,10 +1768,10 @@ index c7550ed0e1..c50ffda9eb 100644
  
          <LinearLayout
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index c6896c2f7f..41564d002a 100644
+index d128bca5eb..b01009421c 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1339,6 +1339,17 @@
+@@ -1344,6 +1344,17 @@
      <string name="sleep_stages">Sleep Stages</string>
      <string name="sleep_score">Sleep Score</string>
      <string name="sleep_score_value">Score: %1d</string>
@@ -1789,7 +1789,7 @@ index c6896c2f7f..41564d002a 100644
      <string name="stats_empty_value">-</string>
      <string name="time_empty_value" translatable="false">--:--</string>
      <string name="date_placeholders__date__time">%1$s, %2$s</string>
-@@ -1594,6 +1605,8 @@
+@@ -1624,6 +1635,8 @@
      <string name="weeksleepchart_sleep_a_week_or_month">Sleep per week/month</string>
      <string name="pref_title_chart_sleep_rolling_24_hour">Sleep range</string>
      <string name="pref_summary_chart_sleep_range">Determines which day a sleep session is assigned to</string>

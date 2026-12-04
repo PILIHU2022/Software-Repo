@@ -126,7 +126,7 @@ index 0000000000..db600c8dac
 +    }
 +}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
-index f2f8cbb8e1..a68ba1f8e6 100644
+index f2f8cbb8e1..58ce84b168 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 @@ -106,6 +106,9 @@ public class ControlCenterv2 extends AppCompatActivity

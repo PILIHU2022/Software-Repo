@@ -49,7 +49,7 @@ Sheets:
  .../WidgetInstanceSettingsFragment.kt         |   3 +
  .../statistics/ChartConfigBottomSheet.kt      |   7 +
  .../database/DatabaseExportWorker.kt          | 173 +++++++++++++++++-
- .../externalevents/NotificationListener.java  |  40 ++--
+ .../externalevents/NotificationListener.java  |  42 +++--
  .../AbstractApiTokenSetupBottomSheet.kt       |   8 +
  .../endurain/EndurainSetupBottomSheet.kt      |   7 +
  .../service/devices/xiaomi/XiaomiSupport.java |   4 +-
@@ -70,7 +70,8 @@ Sheets:
  app/src/main/res/values/strings.xml           |   5 +
  app/src/main/res/xml/automations_settings.xml |   8 -
  app/src/main/res/xml/preferences.xml          |  13 ++
- 28 files changed, 675 insertions(+), 103 deletions(-)
+ .../NotificationListenerTest.java             |  25 ++-
+ 29 files changed, 697 insertions(+), 108 deletions(-)
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/components/GbSheetBody.kt
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/prefs/PrefsRefresh.kt
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sheets/BottomSheetCapping.kt
@@ -490,67 +491,69 @@ index 0b20401248..2bc4f5a5cf 100644
              "nodomain.freeyourgadget.gadgetbridge.action.DATABASE_EXPORT_SUCCESS"
          const val ACTION_DATABASE_EXPORT_FAIL: String =
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java
-index 75fee5eae4..57a9964d86 100644
+index 96cf81bb5d..695f054192 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java
-@@ -172,7 +172,8 @@ public class NotificationListener extends NotificationListenerService {
+@@ -172,7 +172,10 @@ public class NotificationListener extends NotificationListenerService {
  
      private final Handler mHandler = new Handler();
      private Runnable mSetMusicInfoRunnable = null;
 -    private Runnable mSetMusicStateRunnable = null;
++    // The newest metadata and playback state seen so far. They are kept across callbacks so a
++    // state-only callback cannot replace a pending metadata update with null, and vice versa.
 +    private MusicSpec mPendingMusicSpec = null;
 +    private MusicStateSpec mPendingMusicStateSpec = null;
  
      private boolean isDreaming = false;
  
-@@ -980,25 +981,32 @@ public class NotificationListener extends NotificationListenerService {
-             final MusicStateSpec stateSpec = MediaManager.extractMusicStateSpec(playbackState);
-             final MusicSpec musicSpec = MediaManager.extractMusicSpec(metadata);
+@@ -990,20 +993,37 @@ public class NotificationListener extends NotificationListenerService {
+     }
  
--            // finally, tell the device about it
-+            // Keep the newest non-null metadata and state across callbacks. A state-only
-+            // callback must not replace a pending metadata update with null, and vice versa.
-+            if (musicSpec != null) {
-+                mPendingMusicSpec = musicSpec;
+     void scheduleMusicUpdate(final MusicSpec musicSpec, final MusicStateSpec stateSpec) {
++        // Merge this callback into the latest known metadata/state: a state-only callback must not
++        // drop a pending metadata update, and a metadata-only callback must not drop the pending
++        // playback state. A null means "this callback said nothing about that part", not "clear it".
++        if (musicSpec != null) {
++            mPendingMusicSpec = musicSpec;
++        }
++        if (stateSpec != null) {
++            mPendingMusicStateSpec = stateSpec;
++        }
++
++        // Debounce both halves into one posted runnable, so the snapshot the device receives is
++        // always complete (metadata and playback state from the same point in time).
+         if (mSetMusicInfoRunnable != null) {
+             mHandler.removeCallbacks(mSetMusicInfoRunnable);
+         }
+-        mSetMusicInfoRunnable = () -> GBApplication.deviceService().onSetMusicInfo(musicSpec);
++        final MusicSpec pendingMusicSpec = mPendingMusicSpec;
++        final MusicStateSpec pendingMusicStateSpec = mPendingMusicStateSpec;
++        mSetMusicInfoRunnable = () -> {
++            final var deviceService = GBApplication.deviceService();
++            if (deviceService == null) {
++                // No device service yet: drop this update instead of dereferencing null.
++                return;
 +            }
-+            if (stateSpec != null) {
-+                mPendingMusicStateSpec = stateSpec;
++            if (pendingMusicSpec != null) {
++                deviceService.onSetMusicInfo(pendingMusicSpec);
 +            }
-             if (mSetMusicInfoRunnable != null) {
-                 mHandler.removeCallbacks(mSetMusicInfoRunnable);
-             }
--            mSetMusicInfoRunnable = () -> GBApplication.deviceService().onSetMusicInfo(musicSpec);
--            mHandler.postDelayed(mSetMusicInfoRunnable, 100);
++            if (pendingMusicStateSpec != null) {
++                deviceService.onSetMusicState(pendingMusicStateSpec);
++            }
++        };
+         mHandler.postDelayed(mSetMusicInfoRunnable, 100);
 -
--            if (stateSpec != null) {
--                if (mSetMusicStateRunnable != null) {
--                    mHandler.removeCallbacks(mSetMusicStateRunnable);
-+            final MusicSpec pendingMusicSpec = mPendingMusicSpec;
-+            final MusicStateSpec pendingMusicStateSpec = mPendingMusicStateSpec;
-+            mSetMusicInfoRunnable = () -> {
-+                final var deviceService = GBApplication.deviceService();
-+                if (deviceService == null) {
-+                    return;
-                 }
--                mSetMusicStateRunnable = new Runnable() {
--                    @Override
--                    public void run() {
--                        GBApplication.deviceService().onSetMusicState(stateSpec);
--                    }
--                };
--            }
+-        if (mSetMusicStateRunnable != null) {
+-            mHandler.removeCallbacks(mSetMusicStateRunnable);
+-            mSetMusicStateRunnable = null;
+-        }
+-        if (stateSpec != null) {
+-            mSetMusicStateRunnable = () -> GBApplication.deviceService().onSetMusicState(stateSpec);
 -            mHandler.postDelayed(mSetMusicStateRunnable, 100);
-+                if (pendingMusicSpec != null) {
-+                    deviceService.onSetMusicInfo(pendingMusicSpec);
-+                }
-+                if (pendingMusicStateSpec != null) {
-+                    deviceService.onSetMusicState(pendingMusicStateSpec);
-+                }
-+            };
-+            mHandler.postDelayed(mSetMusicInfoRunnable, 100);
+-        }
+     }
  
-             return true;
-         } catch (final NullPointerException | SecurityException e) {
+     @Override
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/AbstractApiTokenSetupBottomSheet.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/AbstractApiTokenSetupBottomSheet.kt
 index 04380532ec..62183fe651 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/AbstractApiTokenSetupBottomSheet.kt
@@ -1352,10 +1355,10 @@ index 0f1f62565e..7f95a2385b 100644
 +    <string name="sleep_score_details_hint">點按圓環查看分數構成</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 5916074c48..a134a4960d 100644
+index 90eec948fa..d236a439c0 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1341,6 +1341,8 @@
+@@ -1346,6 +1346,8 @@
      <string name="sleep_score_value">Score: %1d</string>
      <string name="sleep_score_value_age_adjusted">Score: %1d (age-adjusted)</string>
      <string name="sleep_score_details">Sleep score details</string>
@@ -1364,7 +1367,7 @@ index 5916074c48..a134a4960d 100644
      <string name="sleep_score_estimated_for_age">Age-adjusted estimate for age %1$d</string>
      <string name="sleep_score_target_range">Recommended sleep for your age: %1$s – %2$s</string>
      <string name="sleep_score_breakdown_duration">Sleep duration</string>
-@@ -6916,4 +6918,7 @@ The result is the average of all the measurements.</string>
+@@ -6954,4 +6956,7 @@ The result is the average of all the measurements.</string>
      <string name="backup_on_open_retention_7_days">7 days</string>
      <string name="backup_on_open_retention_14_days">14 days</string>
      <string name="backup_on_open_retention_30_days">30 days</string>
@@ -1415,3 +1418,61 @@ index f1f7480334..dee8d316a9 100644
      <Preference
          android:icon="@drawable/ic_settings_remote"
          android:key="pref_screen_quick_settings"
+diff --git a/app/src/test/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListenerTest.java b/app/src/test/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListenerTest.java
+index 02386517d4..ab89d785f1 100644
+--- a/app/src/test/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListenerTest.java
++++ b/app/src/test/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListenerTest.java
+@@ -29,6 +29,7 @@ import static org.junit.Assert.assertEquals;
+ import static org.junit.Assert.assertFalse;
+ import static org.junit.Assert.assertNotNull;
+ import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertSame;
+ import static org.junit.Assert.assertTrue;
+ 
+ public class NotificationListenerTest extends TestBase {
+@@ -197,31 +198,35 @@ public class NotificationListenerTest extends TestBase {
+ 
+             assertEquals(1, posted.size());
+             assertNotNull(posted.get(0));
+-            assertNull(ReflectionHelpers.getField(listener, "mSetMusicStateRunnable"));
++            // Nothing to remember about the playback state: there is no pending state to send.
++            assertNull(ReflectionHelpers.getField(listener, "mPendingMusicStateSpec"));
+         } finally {
+             handler.removeCallbacksAndMessages(null);
+         }
+     }
+ 
+     @Test
+-    public void scheduleMusicUpdate_nullPlaybackState_removesPendingPlaybackCallback() {
++    public void scheduleMusicUpdate_nullPlaybackState_keepsPendingPlaybackState() {
+         final NotificationListener listener = Robolectric.buildService(NotificationListener.class).create().get();
+         final List<Runnable> posted = new ArrayList<>();
+         final Handler handler = recordingHandler(posted);
+         ReflectionHelpers.setField(listener, "mHandler", handler);
+ 
+         try {
+-            listener.scheduleMusicUpdate(new MusicSpec(), new MusicStateSpec());
+-            assertEquals(2, posted.size());
+-            final Runnable previousState = ReflectionHelpers.getField(listener, "mSetMusicStateRunnable");
+-            assertNotNull(previousState);
+-            assertTrue(handler.hasCallbacks(previousState));
++            final MusicStateSpec pendingState = new MusicStateSpec();
++            pendingState.setState((byte) MusicStateSpec.STATE_PLAYING);
++            listener.scheduleMusicUpdate(new MusicSpec(), pendingState);
++            assertEquals(1, posted.size());
++            final Runnable previousUpdate = posted.get(0);
++            assertTrue(handler.hasCallbacks(previousUpdate));
+ 
++            // A metadata-only callback must not drop the playback state the device still needs.
+             listener.scheduleMusicUpdate(new MusicSpec(), null);
+ 
+-            assertEquals(3, posted.size());
+-            assertNull(ReflectionHelpers.getField(listener, "mSetMusicStateRunnable"));
+-            assertFalse(handler.hasCallbacks(previousState));
++            assertEquals(2, posted.size());
++            assertSame(pendingState, ReflectionHelpers.getField(listener, "mPendingMusicStateSpec"));
++            // Both halves are debounced into a single callback, so the stale one is dropped.
++            assertFalse(handler.hasCallbacks(previousUpdate));
+         } finally {
+             handler.removeCallbacksAndMessages(null);
+         }

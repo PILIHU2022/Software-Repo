@@ -2006,10 +2006,10 @@ index 441e786b29..96f967290b 100644
  
      override fun onProgress(progress: Int, message: String?) {
 diff --git a/app/src/main/res/values/arrays.xml b/app/src/main/res/values/arrays.xml
-index d30b9b57b3..f71b1570df 100644
+index a63327858c..43cd634395 100644
 --- a/app/src/main/res/values/arrays.xml
 +++ b/app/src/main/res/values/arrays.xml
-@@ -5361,4 +5361,19 @@
+@@ -5394,4 +5394,19 @@
          <item>repebble</item>
      </string-array>
  
@@ -2030,10 +2030,10 @@ index d30b9b57b3..f71b1570df 100644
 +
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 41564d002a..5916074c48 100644
+index b01009421c..90eec948fa 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -6897,4 +6897,23 @@ The result is the average of all the measurements.</string>
+@@ -6935,4 +6935,23 @@ The result is the average of all the measurements.</string>
      <string name="magic_touch_head_init_title">Massage head init</string>
      <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
      <string name="magic_touch_turn_on_first">Turn the massager on first</string>

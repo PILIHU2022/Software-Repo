@@ -209,10 +209,10 @@ index 7f95a2385b..6af5b4c5ed 100644
      <string name="date_placeholders__date__time">%1$s，%2$s</string>
      <string name="date_placeholders__start_time__end_time">%1$s – %2$s</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index a134a4960d..63e87ca6b5 100644
+index d236a439c0..207ed8daaa 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1337,6 +1337,8 @@
+@@ -1342,6 +1342,8 @@
      <string name="lowest">Lowest</string>
      <string name="highest">Highest</string>
      <string name="sleep_stages">Sleep Stages</string>
