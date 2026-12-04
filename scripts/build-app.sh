@@ -334,7 +334,38 @@ describe_patch_failure() {
         if (( ${#conflicted[@]} > 0 )); then
             printf '  %s\n' "${conflicted[@]}"
         else
+            # A patch can die without leaving a staged conflict. The usual
+            # reason is that its "index <old>..<new>" pre-image blob is not in
+            # our mirror, so `git am -3` cannot synthesise the fake ancestor it
+            # needs to three-way merge, and falls back to plain context apply.
+            # Say so explicitly: "no conflicted files" otherwise reads like the
+            # patch did not touch anything.
             echo "  (none reported by git am)"
+            echo ""
+            missing=self
+            while read -r old; do
+                [[ -n "$old" ]] || continue
+                if ! git -C "$WORK" cat-file -e "${old}^{blob}" 2>/dev/null; then
+                    echo "  The patch's pre-image blob $old is not in this checkout,"
+                    echo "  so git could not three-way merge it and fell back to a"
+                    echo "  plain context apply, which the upstream drift broke."
+                    missing=1
+                    break
+                fi
+            done < <(awk '/^index /{
+                    # "index <old>..<new>" — split on the literal two-dot
+                    # separator, not a regex (a bare ".." would split on every
+                    # character), and skip the all-zero new-file pre-image.
+                    i = index($2, "..")
+                    if (i > 1) {
+                        old = substr($2, 1, i - 1)
+                        if (old !~ /^0+$/) print old
+                    }
+                }' "$patch")
+            [[ "$missing" == 1 ]] || echo "  git am could not apply the patch, but did not leave a conflict."
+            echo "  This means upstream changed, moved or removed the lines the"
+            echo "  patch expects; inspect the file named above upstream:"
+            echo "       cd $WORK && git log --oneline -5 -- <that file>"
         fi
         echo ""
         echo "Conflict summary (git am --show-current-patch=diff, conflicted files only):"
@@ -351,8 +382,17 @@ describe_patch_failure() {
         fi
         echo ""
         echo "Worktree kept for inspection: $WORK"
-        echo "Resolve the conflict there and regenerate the patch queue"
-        echo "(see scripts/sync-patches.sh), then rerun this script."
+        echo "How to fix:"
+        echo "  1. Resolve the conflict by hand in the worktree above:"
+        echo "       cd $WORK && git status && git am --show-current-patch=diff"
+        echo "  2. Re-export the queue so it is anchored on this upstream commit:"
+        echo "       scripts/rebase-queue.sh $APP"
+        echo "     (it replays apps/$APP/patches and rewrites them + upstream.txt)"
+        echo "  3. Rerun this script."
+        echo ""
+        echo "  Do NOT run scripts/sync-patches.sh to fix a conflict: it copies the"
+        echo "  stored queue back out of the authoring clone, which restores the"
+        echo "  very patches that just failed."
     } >&2
 }
 
@@ -481,7 +521,10 @@ if ! apply_patch_queue "$UPSTREAM_SHA"; then
             echo ""
             echo "ERROR: the fallback commit $FALLBACK_SHA also rejects the patch queue."
             echo "       Automatic recovery is exhausted; re-anchor the queue against"
-            echo "       $UPSTREAM_HEAD (see scripts/sync-patches.sh)."
+            echo "       $UPSTREAM_HEAD:"
+            echo "         scripts/rebase-queue.sh $APP"
+            echo "       Resolve the reported conflict in the worktree above first; that"
+            echo "       script refuses to move the queue onto a commit it cannot apply."
         } >&2
         exit 1
     fi

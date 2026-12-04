@@ -785,8 +785,13 @@ jobs:
     steps:
       - name: Open or update failure issue
         uses: actions/github-script@v9
+        env:
+          # The reproduction snippet used to list expenses/screentime no matter
+          # which app actually broke, which sent readers to the wrong queue.
+          APP: ${{ inputs.app }}
         with:
           script: |
+            const app = process.env.APP || '<app>';
             const title = 'Patchwork build failed';
             const owner = context.repo.owner;
             const repo = context.repo.repo;
@@ -824,16 +829,22 @@ jobs:
             }
 
             let body = [
-              `The patchwork build failed: ${runUrl}`,
+              `The patchwork build failed for **${app}**: ${runUrl}`,
               '',
               'Local reproduction:',
               '```bash',
               'export ANDROID_HOME=/path/to/android-sdk',
-              './scripts/build-app.sh expenses --no-build',
-              './scripts/build-app.sh screentime --no-build',
-              './scripts/build-app.sh expenses',
-              './scripts/build-app.sh screentime',
+              `./scripts/build-app.sh ${app} --no-build   # fetch upstream + replay the queue`,
+              `./scripts/build-app.sh ${app}               # full Gradle build`,
               '```',
+              '',
+              `If \`--no-build\` reports a patch conflict, re-anchor the queue:`,
+              '```bash',
+              `./scripts/rebase-queue.sh ${app} --check    # is a rebase needed?`,
+              `./scripts/rebase-queue.sh ${app}            # rewrite apps/${app}/patches + upstream.txt`,
+              '```',
+              'Resolve the conflict in `.cache/work/' + app + '` first; the script',
+              'keeps that worktree and names the patch and files that clash.',
             ].join('\n');
             if (excerpts.length > 0) {
               body += '\n\n## Failed job logs (tail)\n\n' + excerpts.join('\n\n');
