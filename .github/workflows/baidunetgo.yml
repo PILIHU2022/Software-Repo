@@ -45,9 +45,10 @@ name: BaiduNetGo build
 #
 # x86 only: linux/amd64 and windows/amd64, cross-built on the x86 runner.
 #
-# The Android job builds the same patched tree's android/ project (Gradle:
-# :core JVM + :app Compose) with the SDK/JDK setup app-build.yml uses, signs the
-# APK with the patchwork keystore (scripts/build-baidunetgo-android.sh), then
+# The Android job builds the same patched tree's Flutter app (Go core as
+# libbngcore.so through c-shared + dart:ffi, UI in flutter/) with the SDK/JDK/
+# Flutter setup the other pipelines use, signs the APK with the patchwork
+# keystore (scripts/build-baidunetgo-flutter.sh), then
 # publishes it three ways: a Release tagged `baidunetgo-android-<version>-
 # <short_sha>`, the signed F-Droid repository (publish-fdroid.sh, same as
 # app-build.yml's publish job), and the in-app update feed
@@ -381,6 +382,20 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # The Go core is cross-compiled into libbngcore.so by the tree's own
+      # tools/build-bngcore-android.sh, and Flutter builds the APK around it.
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
       # Mirror app-build.yml: the hosted ubuntu-24.04 image already ships the
       # Android SDK; verify the preinstalled SDK and put sdkmanager on PATH.
       - name: Verify Android SDK
@@ -419,17 +434,17 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           sdkmanager --version
 
-      # The client's compileSdk/targetSdk is 37 (android/app/build.gradle.kts),
-      # the same packages app-build.yml installs for the other apps. No NDK: the
-      # app has no externalNativeBuild/ndkVersion.
+      # The Flutter app compiles against SDK 36 and pins NDK 28.0.13004108
+      # (flutter/android/app/build.gradle.kts), which the c-shared build of the
+      # Go core also uses; install exactly those.
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
           packages=(
             "platform-tools"
-            "build-tools;37.0.0"
-            "platforms;android-37.0"
-            "platforms;android-37.1"
+            "build-tools;36.1.0"
+            "platforms;android-36"
+            "ndk;28.0.13004108"
           )
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           if ! sdkmanager --install "${packages[@]}"; then
@@ -467,11 +482,17 @@ jobs:
             echo "PATCHWORK_KEY_PASSWORD=${INPUT_KEY_PASSWORD:-patchwork123}"
           } >> "$GITHUB_ENV"
 
-      # Rewrites versionCode/versionName to the patchwork scheme (upstream ×
-      # 100 + patch count; "<upstream>-patchwork"), builds :app:assembleRelease,
-      # signs the APK with apksigner and verifies package/version metadata.
-      - name: Build and sign the Android client
-        run: ./scripts/build-baidunetgo-android.sh --out "$RUNNER_TEMP/dist-android"
+      # 版本号写成 versionCode = 队列基础号 × 1000 + 构建序号：基础号仍是
+      # upstream × 100 + 补丁数（别的应用和 feed 的约定不变），低三位是构建
+      # 序号，所以同一条队列重跑一次也一定比上次大。然后交叉编译 Go 核心到
+      # jniLibs、`flutter build apk --release`，再用 apksigner 签名并校验
+      # 包名/版本（方案与无损更新见 docs/FLUTTER.md 第 9 节）。
+      # BNG_BUILD_NUMBER 用 github.run_number：同一个 run 里所有 job 共用同一个
+      # 序号，换了 run 一定更大；脚本漏传会在 CI 里直接报错。
+      - name: Build and sign the Flutter APK
+        env:
+          BNG_BUILD_NUMBER: ${{ github.run_number }}
+        run: ./scripts/build-baidunetgo-flutter.sh --out "$RUNNER_TEMP/dist-android"
 
       - name: Read the build info
         id: info

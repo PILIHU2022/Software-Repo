@@ -1,0 +1,5766 @@
+From 564548fc66d7e84d1102d2cf7ffe33e9af4d9d3e Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 09:16:38 +0800
+Subject: [PATCH 1/2] =?UTF-8?q?Add=20the=20headless=20Go=20core=20the=20Fl?=
+ =?UTF-8?q?utter=20frontend=20talks=20to=20=E2=80=94=20internal/service=20?=
+ =?UTF-8?q?keeps=20the=20session,=20settings,=20transfers,=20backup=20runs?=
+ =?UTF-8?q?,=20dedup=20scans=20and=20update=20checks=20that=20package=20ap?=
+ =?UTF-8?q?p=20kept,=20internal/webapi=20serves=20them=20as=20HTTP/JSON=20?=
+ =?UTF-8?q?plus=20an=20SSE=20event=20stream=20on=20a=20random=20loopback?=
+ =?UTF-8?q?=20port=20behind=20a=20per-process=20token,=20and=20cmd/bngcore?=
+ =?UTF-8?q?lib=20exports=20BngStart/BngStop=20as=20a=20c-shared=20library?=
+ =?UTF-8?q?=20(libbngcore.so)=20so=20Android=20and=20the=20desktop=20can?=
+ =?UTF-8?q?=20run=20the=20core=20in-process=20while=20cmd/bngcore=20does?=
+ =?UTF-8?q?=20the=20same=20as=20a=20daemon=20for=20debugging=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .gitignore                           |    6 +
+ cmd/bngcore/main.go                  |   64 ++
+ cmd/bngcorelib/main.go               |  128 +++
+ docs/FLUTTER.md                      |  245 ++++++
+ go.mod                               |    2 +-
+ internal/cloudfs/mount_linux.go      |    2 +-
+ internal/cloudfs/mount_linux_test.go |    2 +-
+ internal/cloudfs/mount_other.go      |    2 +-
+ internal/cloudfs/mount_other_test.go |    2 +-
+ internal/pdf/pdf.go                  |   13 +-
+ internal/service/backup.go           |  971 +++++++++++++++++++++++
+ internal/service/dedup.go            |  535 +++++++++++++
+ internal/service/files.go            |  738 ++++++++++++++++++
+ internal/service/localfs.go          |   90 +++
+ internal/service/service.go          |  654 ++++++++++++++++
+ internal/service/service_test.go     |   82 ++
+ internal/service/settings.go         |  234 ++++++
+ internal/service/transfers.go        |  273 +++++++
+ internal/service/updates.go          |  134 ++++
+ internal/webapi/doc.go               |    5 +
+ internal/webapi/server.go            | 1075 ++++++++++++++++++++++++++
+ internal/webapi/server_test.go       |  203 +++++
+ tools/build-bngcore-android.sh       |   52 ++
+ tools/build-bngcore-desktop.sh       |   11 +
+ 24 files changed, 5517 insertions(+), 6 deletions(-)
+ create mode 100644 cmd/bngcore/main.go
+ create mode 100644 cmd/bngcorelib/main.go
+ create mode 100644 docs/FLUTTER.md
+ create mode 100644 internal/service/backup.go
+ create mode 100644 internal/service/dedup.go
+ create mode 100644 internal/service/files.go
+ create mode 100644 internal/service/localfs.go
+ create mode 100644 internal/service/service.go
+ create mode 100644 internal/service/service_test.go
+ create mode 100644 internal/service/settings.go
+ create mode 100644 internal/service/transfers.go
+ create mode 100644 internal/service/updates.go
+ create mode 100644 internal/webapi/doc.go
+ create mode 100644 internal/webapi/server.go
+ create mode 100644 internal/webapi/server_test.go
+ create mode 100755 tools/build-bngcore-android.sh
+ create mode 100755 tools/build-bngcore-desktop.sh
+
+diff --git a/.gitignore b/.gitignore
+index 5e70763..866fc25 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -2,3 +2,9 @@
+ /.mygo/
+ mygo_windows_*.syso
+ /baidunetgo
++
++# Flutter 界面与 Go 核心的构建产物
++/flutter/build/
++/flutter/.dart_tool/
++/flutter/android/.gradle/
++/android/app/src/main/jniLibs/
+diff --git a/cmd/bngcore/main.go b/cmd/bngcore/main.go
+new file mode 100644
+index 0000000..30f0866
+--- /dev/null
++++ b/cmd/bngcore/main.go
+@@ -0,0 +1,64 @@
++// Command bngcore runs the headless BaiduNetGo core as a standalone
++// process for debugging: it prints {"port","token","version"} on stdout and
++// serves the same HTTP API the Flutter frontend uses, until interrupted.
++package main
++
++import (
++	"encoding/json"
++	"flag"
++	"fmt"
++	"log"
++	"os"
++	"os/signal"
++	"path/filepath"
++	"syscall"
++
++	"github.com/pengstem/baidunetgo/internal/service"
++	"github.com/pengstem/baidunetgo/internal/webapi"
++)
++
++func main() {
++	dataDir := flag.String("data-dir", defaultDataDir(), "profile directory (session, settings, transfers, backup state)")
++	cacheDir := flag.String("cache-dir", "", "cache directory (defaults to <data-dir>/cache)")
++	fake := flag.Bool("fake", os.Getenv("BAIDUNETGO_FAKE") != "", "sign in to the in-process fake netdisk")
++	version := flag.String("version", "dev", "version reported to the UI")
++	flag.Parse()
++
++	svc, err := service.New(service.Config{
++		DataDir: *dataDir, CacheDir: *cacheDir, Fake: *fake, Version: *version,
++	})
++	if err != nil {
++		log.Fatal(err)
++	}
++	api, err := webapi.Start(svc)
++	if err != nil {
++		log.Fatal(err)
++	}
++	out, _ := json.Marshal(map[string]any{
++		"port": api.Port(), "token": api.Token(), "version": *version,
++	})
++	fmt.Println(string(out))
++	os.Stdout.Sync()
++
++	svc.Start()
++	sig := make(chan os.Signal, 1)
++	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
++	<-sig
++	api.Close()
++	svc.Close()
++}
++
++// defaultDataDir is the desktop profile directory: BAIDUNETGO_PROFILE when
++// set, else XDG_CONFIG_HOME/BaiduNetGo.
++func defaultDataDir() string {
++	if p := os.Getenv("BAIDUNETGO_PROFILE"); p != "" {
++		return p
++	}
++	if p := os.Getenv("XDG_CONFIG_HOME"); p != "" {
++		return filepath.Join(p, "BaiduNetGo")
++	}
++	if home, err := os.UserHomeDir(); err == nil {
++		return filepath.Join(home, ".config", "BaiduNetGo")
++	}
++	return "."
++}
+diff --git a/cmd/bngcorelib/main.go b/cmd/bngcorelib/main.go
+new file mode 100644
+index 0000000..34821d5
+--- /dev/null
++++ b/cmd/bngcorelib/main.go
+@@ -0,0 +1,128 @@
++// Command bngcorelib is the Go core as a C shared library: the Flutter
++// frontend loads it with dart:ffi on Android and the desktop, calls
++// BngStart, and then talks to the loopback HTTP API it returns. It is built
++// with
++//
++//	CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=<ndk clang> \
++//	    go build -buildmode=c-shared -o libbngcore.so ./cmd/bngcorelib
++//
++// and for the desktop without GOOS/GOARCH.
++package main
++
++/*
++#include <stdlib.h>
++*/
++import "C"
++
++import (
++	"encoding/json"
++	"log"
++	"os"
++	"sync"
++	"unsafe"
++
++	"github.com/pengstem/baidunetgo/internal/service"
++	"github.com/pengstem/baidunetgo/internal/webapi"
++)
++
++var (
++	mu  sync.Mutex
++	svc *service.Service
++	srv *webapi.Server
++)
++
++// coreConfig is what BngStart takes, as JSON.
++type coreConfig struct {
++	DataDir  string `json:"dataDir"`
++	CacheDir string `json:"cacheDir"`
++	Fake     bool   `json:"fake"`
++	Version  string `json:"version"`
++}
++
++// startResult is what BngStart returns, as JSON.
++type startResult struct {
++	Port    int    `json:"port,omitempty"`
++	Token   string `json:"token,omitempty"`
++	Version string `json:"version,omitempty"`
++	Error   string `json:"error,omitempty"`
++}
++
++// BngStart starts the core and returns {"port","token","version"} or
++// {"error"}. The returned string is freed with BngFree.
++//
++//export BngStart
++func BngStart(cfgJSON *C.char) *C.char {
++	cfg := coreConfig{}
++	if cfgJSON != nil {
++		if err := json.Unmarshal([]byte(C.GoString(cfgJSON)), &cfg); err != nil {
++			return resultJSON(startResult{Error: "配置解析失败：" + err.Error()})
++		}
++	}
++	if os.Getenv("BAIDUNETGO_FAKE") != "" {
++		cfg.Fake = true
++	}
++	if cfg.Version == "" {
++		cfg.Version = "dev"
++	}
++	res := startResult{Version: cfg.Version}
++	mu.Lock()
++	defer mu.Unlock()
++	if srv != nil {
++		return resultJSON(startResult{Port: srv.Port(), Token: srv.Token(), Version: cfg.Version})
++	}
++	s, err := service.New(service.Config{
++		DataDir: cfg.DataDir, CacheDir: cfg.CacheDir, Fake: cfg.Fake, Version: cfg.Version,
++	})
++	if err != nil {
++		res.Error = err.Error()
++		return resultJSON(res)
++	}
++	api, err := webapi.Start(s)
++	if err != nil {
++		s.Close()
++		res.Error = err.Error()
++		return resultJSON(res)
++	}
++	svc, srv = s, api
++	s.Start()
++	res.Port, res.Token = api.Port(), api.Token()
++	return resultJSON(res)
++}
++
++// BngFree frees a string BngStart returned.
++//
++//export BngFree
++func BngFree(p *C.char) {
++	C.free(unsafe.Pointer(p))
++}
++
++// BngStop stops the core and closes its listeners.
++//
++//export BngStop
++func BngStop() {
++	mu.Lock()
++	defer mu.Unlock()
++	if srv != nil {
++		srv.Close()
++		srv = nil
++	}
++	if svc != nil {
++		svc.Close()
++		svc = nil
++	}
++}
++
++// resultJSON renders a result.
++func resultJSON(r startResult) *C.char {
++	data, err := json.Marshal(r)
++	if err != nil {
++		return C.CString(`{"error":"encode failed"}`)
++	}
++	return C.CString(string(data))
++}
++
++func main() {
++	// A c-shared library is not meant to run as a program; keep it quiet
++	// when it is loaded instead.
++	log.SetOutput(os.Stderr)
++}
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+new file mode 100644
+index 0000000..95945f9
+--- /dev/null
++++ b/docs/FLUTTER.md
+@@ -0,0 +1,245 @@
++# Flutter 界面 + 无头 Go 后端
++
++从这一版起，BaiduNetGo 的界面改用 **Flutter**（桌面与 Android 共用同一套 UI），
++Go 代码只当后端：它不再创建窗口、不绘制任何控件，而是把 `internal/` 里已有的
++登录、网盘、传输、备份、查重、更新等能力通过本机 HTTP/JSON + SSE 暴露出来。
++`app/`（MyGo 原生界面）仍留在仓库里给旧版桌面构建用，但新界面不再经过它。
++
++- Flutter 源码：`flutter/`
++- Go 后端：`internal/service`（业务层）+ `internal/webapi`（HTTP）+ `cmd/bngcorelib`
++  （`-buildmode=c-shared` 的 FFI 入口，Android 与桌面共用）
++- 桌面独立运行的后端：`cmd/bngcore`（调试用，可选）
++- 设计参考：[123panNextGen/123pan](https://github.com/123panNextGen/123pan)、
++  [crmmc/123pan-open](https://github.com/crmmc/123pan-open)
++
++## 1. 进程与传输
++
++```
++┌────────────────────────────── 一个进程 ──────────────────────────────┐
++│  Flutter (Dart)                                                      │
++│    ├─ 打开 libbngcore.so（dart:ffi）→ BngStart(configJson)           │
++│    │     返回 {"port":…,"token":…,"streamPort":…}                     │
++│    ├─ HTTP/JSON  → 127.0.0.1:<port>/api/…   （X-BNG-Token 鉴权）      │
++│    ├─ SSE        → 127.0.0.1:<port>/api/events                       │
++│    └─ 播放器     → 127.0.0.1:<streamPort>/…（Go 的 internal/stream）  │
++│  Go 核心（同一进程，goroutine）                                       │
++│    ├─ internal/service  业务状态（会话/设置/传输/备份/查重/更新）      │
++│    ├─ internal/webapi   net/http 路由与 SSE 广播                      │
++│    └─ internal/baidu, transfer, backup, dedup, pgp, stream, updates…  │
++└──────────────────────────────────────────────────────────────────────┘
++```
++
++- **Android**：`libbngcore.so` 由 NDK 交叉编译（`CGO_ENABLED=1`，纯 Go 逻辑，
++  cgo 只为 c-shared 外壳），打进 `jniLibs`，Dart 直接 `DynamicLibrary.open`。
++- **桌面**：同一份 `libbngcore.so`（Linux）/`.dylib`（macOS）/`.dll`（Windows），
++  与 Flutter 可执行文件同目录分发；Dart 按可执行文件路径查找。
++- 端口随机（127.0.0.1:0），token 每次启动随机生成，只在这个进程的父子之间传递；
++  后端拒绝来自其他程序的请求。
++- 断线重连：Flutter 侧 `ApiClient` 在 SSE 断开后 1s 重连，HTTP 请求直接重试一次。
++
++### FFI 契约（`cmd/bngcorelib`）
++
++```c
++// cfgJson: {"dataDir":"…","cacheDir":"…","fake":false,"version":"0.9.1"}
++// 返回 malloc 出来的 UTF-8 JSON：
++//   成功 {"port":12345,"streamPort":23456,"token":"…","version":"0.9.1"}
++//   失败 {"error":"…"}
++char *BngStart(char *cfgJson);
++void  BngFree(char *s);
++void  BngStop(void);
++```
++
++## 2. 数据目录（与旧版兼容）
++
++| 文件 | 内容 | 兼容 |
++| --- | --- | --- |
++| `session.enc` | `internal/auth` 加密的会话（BDUSS/STOKEN/cookies） | 同旧版；密钥在无系统钥匙串时放 `session.key`（0600） |
++| `settings.json` | 设置（字段名与 `app/settings.go` 相同） | 同旧版 |
++| `transfers.json` | `internal/transfer` 的任务队列 | 同旧版 |
++| `backup-state.json` | 备份引擎的增量状态 + 上次运行结果 | 同旧版 |
++| `backup-key.enc` / `backup-key.key` | 备份口令（AES-GCM 密封） | 同旧版 |
++| `backup-recipients.asc` / `backup-signer.asc` | 收件人公钥 / 签名私钥 | 同旧版 |
++| `dedup-gen.json` | 查重缓存对应的网盘代数 | 同旧版 |
++
++- 桌面：`~/.config/BaiduNetGo`（`XDG_CONFIG_HOME` 下的 `BaiduNetGo`，
++  也可用 `BAIDUNETGO_PROFILE` 覆盖；`BAIDUNETGO_CACHE` 覆盖缓存目录）。
++- Android：应用私有 `filesDir`（`…/files`）与 `cacheDir`，由 Kotlin 侧通过
++  `MethodChannel` 传给 Dart，再传给 `BngStart`。
++- 桌面旧版的会话密钥在系统钥匙串里（`com.pengstem.baidunetgo`）。无头核心
++  读不到钥匙串，因此第一次运行新界面需要重新登录一次；登录后写的是
++  `session.key` 文件。后续可加 `secret-tool`/Keychain/Keystore 适配。
++
++## 3. HTTP API（v1）
++
++Base：`http://127.0.0.1:<port>/api`，全部请求带 `X-BNG-Token`。
++返回 JSON；错误为 HTTP 4xx/5xx + `{"error":"中文原因","code":"not_logged_in"}`。
++
++| 方法 | 路径 | 说明 |
++| --- | --- | --- |
++| GET | `/ping` | `{ok,version,fake}`（不需要 token） |
++| GET | `/status` | `{phase:"booting\|login\|ready", fake, version, user?, quota?}` |
++| POST | `/login/cookie` | `{cookie}` → 登录并返回 `/status` |
++| GET | `/login/qr` | `{image:"<base64 png>",created}` |
++| POST | `/login/qr/poll` | `{state:"waiting\|scanned\|confirmed\|expired",status}` |
++| POST | `/login/fake` | 登录假网盘演示（调试用，不需要账号） |
++| POST | `/logout` | 清会话 |
++| GET | `/events` | SSE：`status` / `transfers` / `backup` / `dedup` / `notice` |
++| GET | `/user` | `{name,avatarUrl,vip,vipUntil,used,total}` |
++| GET | `/settings` / PATCH `/settings` | 设置对象（见 §4） |
++| GET | `/list?dir=/&by=name&desc=0` | `{files:[File]}` |
++| GET | `/search?dir=/&q=…` | `{files,more}` |
++| POST | `/mkdir` | `{dir,name}` |
++| POST | `/newfile` | `{dir,name}` |
++| POST | `/rename` | `{path,name}` |
++| POST | `/move` / `/copy` | `{paths,dir}` |
++| POST | `/delete` | `{paths}`（进回收站） |
++| GET | `/recycle` | `{items:[{id,name,path,size,ctime}]}` |
++| POST | `/recycle/restore` / `/recycle/purge` | `{ids}` |
++| POST | `/recycle/empty` | 清空回收站 |
++| GET | `/shares` | `{items:[Share]}` |
++| POST | `/shares` | `{paths,pwd,days}` → `{link}` |
++| POST | `/shares/cancel` | `{ids}` |
++| POST | `/share/open` | `{link,pwd}` → `{token,name,files}` |
++| GET | `/share/list?token=&dir=` | 分享目录 |
++| POST | `/share/save` | `{token,fsIds,dir}` |
++| POST | `/offline` | `{source,dir}`；GET `/offline` 列表；POST `/offline/cancel\|delete` |
++| POST | `/upload` | `{locals:[绝对路径],dir}` |
++| POST | `/upload/fd?dir=&name=&size=` | 请求体是文件内容（Android SAF/相册用 /proc/self/fd） |
++| POST | `/download` | `{paths,dir}` |
++| GET | `/transfers` | `{tasks,down,up,queued,speed}` |
++| POST | `/transfers/pause\|resume\|cancel\|retry\|remove` | `{ids}` |
++| POST | `/transfers/clear` | 清已完成 |
++| GET | `/detail?path=` | `{file}` |
++| GET | `/thumb?path=` | 缩略图字节（image/*） |
++| GET | `/preview?path=` | `{kind:"image\|text\|other",url?,text?,tooLarge?}` |
++| POST | `/video/session` | `{path}` → `{url,qualities:[{name,type}],duration?}` |
++| GET | `/backup` | `{running,progress,lastRun,state,keys:{recipients,signer,passSet},settings}` |
++| POST | `/backup/run` | `{folders?}`（相册备份由 Flutter 传 `items`） |
++| POST | `/backup/cancel` | 停止 |
++| POST | `/backup/passphrase` | `{passphrase}` 或 `{}` 清除 |
++| POST | `/backup/keys/import` | `{kind:"recipient"\|"signer",data,passphrase?}` |
++| POST | `/backup/keys/remove` | `{kind,id}` |
++| POST | `/backup/conflicts` | `{runId,decisions:[0=覆盖,1=跳过]}` |
++| POST | `/dedup/scan` | `{dir,exclude?}` 开始扫描 |
++| GET | `/dedup` | `{running,progress,groups,skipped,cachedAt}` |
++| POST | `/dedup/delete` | `{paths}` |
++| GET | `/updates/check` | `{current,latest,notes,canInstall}` |
++| POST | `/updates/download` | 下载安装包 |
++| POST | `/quit` | 关闭后端 |
++
++`File`：
++
++```json
++{"name":"照片.png","path":"/相册/照片.png","isDir":false,"size":1234,
++ "md5":"…","mtime":1700000000,"ctime":1700000000,
++ "thumb":"https://…","category":3,"fsId":123}
++```
++
++SSE 事件（`data:` 一行 JSON）：
++
++```
++event: status      {"phase":"ready"}
++event: transfers   {"tasks":[…],"down":1,"up":0,"queued":2,"speed":12345.6}
++event: backup      {"running":true,"progress":{…}}
++event: dedup       {"running":true,"progress":{…}}
++event: notice      {"level":"error","text":"…"}
++```
++
++## 3a. 手机号登录（Android）
++
++百度账号的登录流程（短信验证码、滑块、设备校验）由官方页面处理，客户端不
++复刻 passport 协议：`screens/web_login.dart` 用应用内 WebView（Kotlin 侧
++`BngWebView` 平台视图，`viewType: bng/webview`）打开 <https://pan.baidu.com/>，
++用户在官方页面用手机号 + 短信验证码或密码登录。`onPageFinished` 检测到
++`pan.baidu.com` 且 Cookie 里已有 `BDUSS` 与 `STOKEN` 时，通过
++`com.pengstem.baidunetgo/webview` 通道把整段 Cookie 交给 Dart，再走普通
++`POST /api/login/cookie` 保存会话；AppBar 上还有「已登录，读取」按钮可以手动
++抓取。桌面版没有 WebView，仍用扫码或 Cookie 登录。
++
++WebView 的 Cookie 是 Android 系统 WebView 的共享存储：设备上其他应用登录过
++百度账号时，页面会直接显示「短信验证码至 134****」这一步，属于预期行为；
++不想用已有账号可以选「换个账号」。
++
++## 4. 设置对象
++
++与 `app/settings.go` 的 JSON 字段一致（`download_dir`、`threads`、`parallel`、
++`upload`、`preview_mb`、`down_limit`、`up_limit`、`manual_transfer`、`tune`、
++`skip_pcs_import`、`share_dest`、`follow_system_font`、`auto_update`、
++`update_url`、`update_channel`、`accent_color`、`backup`）。Flutter 的设置页
++读写它；`backup` 子对象里 `dest`、`interval`、`encrypt`、`encrypt_mode`、
++`sign`、`folders`、`auto` 的语义与桌面版相同。Android 专有的键
++（`wifi_only`、`gallery_auto`、`gallery_albums`、`gallery_encrypt`）追加在
++同一个文件里，桌面版忽略未知键。
++
++## 5. Flutter 工程
++
++```
++flutter/
++  lib/
++    main.dart                 入口：等平台目录 → 启动后端 → runApp
++    app.dart                  MaterialApp + 主题 + 路由
++    core/api.dart             ApiClient（HTTP + SSE + token）
++    core/models.dart          File/User/Settings/Transfer/Conflict…
++    core/store.dart           AppStore（ChangeNotifier：状态、动作、事件）
++    core/core_host.dart       平台：DesktopHost / AndroidHost（FFI、目录、通道）
++    design/tokens.dart        颜色/圆角/间距/字号/动画
++    design/components.dart    通用卡片、列表行、按钮、对话框、空状态
++    design/shell.dart         自适应外壳（侧栏/底部导航/标题栏）
++    screens/login.dart        登录（Cookie / 扫码）
++    screens/files.dart        文件（面包屑、列表/网格、多选、搜索、操作）
++    screens/transfers.dart    传输
++    screens/backup.dart       备份（文件夹/相册）
++    screens/dedup.dart        查重
++    screens/settings.dart     设置
++    screens/preview.dart      图片/文本预览、视频（Android 平台视图；桌面 mpv）
++  android/ …                  Flutter 的 Android 工程（Kotlin 平台通道）
++  linux/ …                    Flutter 的 Linux 工程
++```
++
++### 平台通道（`com.pengstem.baidunetgo/platform`）
++
++| 方法 | 说明 |
++| --- | --- |
++| `appDirs` | `{files,cache}`；Android 用 `filesDir/cacheDir`，桌面用数据目录 |
++| `pickFiles` / `pickFolder` | Android SAF；桌面用系统对话框（桌面版可先只支持拖拽/路径输入） |
++| `mediaAlbums` | Android MediaStore 相册列表（id/name/count/cover） |
++| `mediaItems(albumId)` | 相册里的图片/视频条目（path/size/mtime/name/mime） |
++| `openFile` / `share` | 交给系统查看器 / 分享 |
++| `notify` | 前台服务通知（备份进度） |
++| `keepAwake` | 备份/传输进行中保持唤醒 |
++
++Android 的 SAF 选择结果以 `/proc/self/fd/<n>` 路径交给 Go（同一进程，
++文件描述符有效），因此大文件不需要先复制到缓存。
++
++## 6. 构建
++
++```bash
++# Go 侧
++cd desktop/baidunetgo-clone
++go test ./internal/... ./cmd/...
++CGO_ENABLED=1 go build -buildmode=c-shared -o build/libbngcore.so ./cmd/bngcorelib
++
++# Android（NDK 交叉编译 + Flutter）
++./scripts/build-bngcore-android.sh          # 生成 android/app/src/main/jniLibs
++cd flutter && ../../.toolchain/flutter.sh build apk --release
++```
++
++`scripts/build-baidunetgo-flutter.sh` 把两步合起来并输出到 `dist/`
++（与 `build-baidunetgo-android.sh` 相同的签名/版本规则）。桌面（Linux）用
++`tools/build-bngcore-desktop.sh` 生成 `libbngcore.so`，再 `flutter build linux`，
++CMake 会把它装进 bundle 的 `lib/`。
++
++## 7. 当前完成度（v1）
++
++已可用：登录（扫码 / 手机号网页 / Cookie）、文件浏览（列表/网格、排序、面包屑、
++搜索、多选、新建文件夹、上传、下载、重命名、复制/移动、删除、详情、图片/文本/
++视频预览、分享链接）、传输（队列、进度、速度、暂停/继续/取消/重试、清空）、
++备份（文件夹、相册、自动/间隔、加密密码/收件人/签名、进度、冲突询问、上次
++结果）、查重（扫描、按组/按文件夹、默认选择、移入回收站）、设置（账户与容量、
++传输并发/限速/下载目录、主题与强调色、更新检查、备份入口、关于、退出）、
++回收站与离线下载的接口。
++
++尚未补齐（后续）：桌面端 WebView 手机号登录、撤销栈、同名冲突三选一（目前由
++网盘自动改名保留两者）、PDF 内置阅读、音频播放、FUSE 挂载页、字体跟随系统、
++Android 前台服务/WorkManager 定时备份与通知、APK 内更新安装、Windows/macOS
++打包。
+diff --git a/go.mod b/go.mod
+index 46f642f..f198a7b 100644
+--- a/go.mod
++++ b/go.mod
+@@ -9,6 +9,7 @@ require (
+ 	github.com/klippa-app/go-pdfium v1.21.3
+ 	github.com/qjfoidnh/BaiduPCS-Go v0.0.0-20260909034501-1b9131817aaf
+ 	github.com/qjfoidnh/baidu-tools v1.2.0
++	github.com/tetratelabs/wazero v1.12.0
+ 	golang.org/x/sys v0.48.0
+ 	golang.org/x/text v0.43.0
+ )
+@@ -36,7 +37,6 @@ require (
+ 	github.com/olekukonko/tablewriter v0.0.4 // indirect
+ 	github.com/qjfoidnh/Baidu-Login v1.4.1 // indirect
+ 	github.com/rs/dnscache v0.0.0-20230804202142-fc85eb664529 // indirect
+-	github.com/tetratelabs/wazero v1.12.0 // indirect
+ 	github.com/tidwall/gjson v1.18.0 // indirect
+ 	github.com/tidwall/match v1.1.1 // indirect
+ 	github.com/tidwall/pretty v1.2.0 // indirect
+diff --git a/internal/cloudfs/mount_linux.go b/internal/cloudfs/mount_linux.go
+index 1f0cf5c..8faf27b 100644
+--- a/internal/cloudfs/mount_linux.go
++++ b/internal/cloudfs/mount_linux.go
+@@ -1,4 +1,4 @@
+-//go:build linux
++//go:build linux && !android
+ 
+ package cloudfs
+ 
+diff --git a/internal/cloudfs/mount_linux_test.go b/internal/cloudfs/mount_linux_test.go
+index b6308f6..046624a 100644
+--- a/internal/cloudfs/mount_linux_test.go
++++ b/internal/cloudfs/mount_linux_test.go
+@@ -1,4 +1,4 @@
+-//go:build linux
++//go:build linux && !android
+ 
+ package cloudfs
+ 
+diff --git a/internal/cloudfs/mount_other.go b/internal/cloudfs/mount_other.go
+index 237818a..b96282f 100644
+--- a/internal/cloudfs/mount_other.go
++++ b/internal/cloudfs/mount_other.go
+@@ -1,4 +1,4 @@
+-//go:build !linux
++//go:build !linux || android
+ 
+ package cloudfs
+ 
+diff --git a/internal/cloudfs/mount_other_test.go b/internal/cloudfs/mount_other_test.go
+index 38f66a5..2d4dac7 100644
+--- a/internal/cloudfs/mount_other_test.go
++++ b/internal/cloudfs/mount_other_test.go
+@@ -1,4 +1,4 @@
+-//go:build !linux
++//go:build !linux || android
+ 
+ package cloudfs
+ 
+diff --git a/internal/pdf/pdf.go b/internal/pdf/pdf.go
+index abc18bc..682d7af 100644
+--- a/internal/pdf/pdf.go
++++ b/internal/pdf/pdf.go
+@@ -14,6 +14,7 @@ import (
+ 	"github.com/klippa-app/go-pdfium/references"
+ 	"github.com/klippa-app/go-pdfium/requests"
+ 	"github.com/klippa-app/go-pdfium/webassembly"
++	"github.com/tetratelabs/wazero"
+ )
+ 
+ var (
+@@ -28,7 +29,17 @@ func Warm() { go instancePool() }
+ 
+ func instancePool() (pdfium.Pool, error) {
+ 	poolOnce.Do(func() {
+-		pool, poolErr = webassembly.Init(webassembly.Config{MinIdle: 0, MaxIdle: 1, MaxTotal: 2})
++		cfg := webassembly.Config{
++			MinIdle:  0,
++			MaxIdle:  1,
++			MaxTotal: 2,
++			// 不给 PDFium 挂任何宿主目录：库的默认值是 WithDirMount("/", "/")，
++			// 在 Android 上应用进程连 stat 根目录都会被 SELinux 拒绝，WASI 初始化
++			// 的 fd_prestat_get 因此报 permission denied，PDF 直接打不开。PDFium
++			// 渲染内存里的文档用不到文件系统。
++			FSConfig: wazero.NewFSConfig(),
++		}
++		pool, poolErr = webassembly.Init(cfg)
+ 	})
+ 	return pool, poolErr
+ }
+diff --git a/internal/service/backup.go b/internal/service/backup.go
+new file mode 100644
+index 0000000..52d96b9
+--- /dev/null
++++ b/internal/service/backup.go
+@@ -0,0 +1,971 @@
++package service
++
++import (
++	"context"
++	"crypto/aes"
++	"crypto/cipher"
++	"crypto/rand"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"io/fs"
++	"log"
++	"os"
++	"path"
++	"path/filepath"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++	"github.com/pengstem/baidunetgo/internal/baidu"
++	"github.com/pengstem/baidunetgo/internal/pgp"
++)
++
++// Files the backup engine and its keys live in, in the data directory.
++const (
++	backupStateName      = "backup-state.json"
++	backupTempPrefix     = ".backup-state-"
++	backupKeyFile        = "backup-key.enc"
++	backupKeyFallback    = "backup-key.key"
++	backupKeyName        = "backup-key"
++	backupRecipientsFile = "backup-recipients.asc"
++	backupSignerFile     = "backup-signer.asc"
++	// backupKeysPlaceholder stands in for the passphrase of a run that
++	// encrypts to recipient keys only; the EncryptStream ignores it.
++	backupKeysPlaceholder = "recipient-keys"
++	// backupFirstDelay is how long after launch the first automatic run
++	// waits, as the desktop app waited.
++	backupFirstDelay = 4 * time.Second
++)
++
++// errNoBackupPass says no passphrase is saved.
++var errNoBackupPass = errors.New("backup: no saved passphrase")
++
++// backupSecret is what backup-key.enc holds.
++type backupSecret struct {
++	Passphrase       string `json:"passphrase"`
++	SignerPassphrase string `json:"signer_passphrase,omitempty"`
++}
++
++// backupState is the 备份 page's state and the run under way.
++type backupState struct {
++	mu              sync.Mutex
++	running         bool
++	cancelFn        context.CancelFunc
++	progress        backup.Progress
++	lastPub         time.Time
++	loaded          bool
++	st              *backup.State
++	lastRun         time.Time
++	uploaded        int
++	skipped         int
++	failed          int
++	errs            []string
++	lastErr         string
++	conflictCount   int
++	conflictSkipped int
++
++	pass    string
++	passSet bool
++
++	recipients []pgp.Key
++	recRaw     string
++	signer     pgp.Key
++	signerPass string
++
++	// The run's conflict question: the files it found, the channel the
++	// answer goes back on, and a counter so a stale answer is ignored.
++	conflicts []backup.Conflict
++	answer    chan []backup.Action
++	runID     uint64
++
++	scheduler *time.Timer
++	nextRun   time.Time
++}
++
++// backupStateFile is what backup-state.json holds: the engine's state plus
++// what the page says about the last run, the same layout the desktop app
++// wrote.
++type backupStateFile struct {
++	backup.State
++	LastRun         time.Time                 `json:"last_run,omitempty"`
++	Uploaded        int                       `json:"uploaded,omitempty"`
++	Skipped         int                       `json:"skipped,omitempty"`
++	Failed          int                       `json:"failed,omitempty"`
++	LastError       string                    `json:"last_error,omitempty"`
++	Errors          []string                  `json:"errors,omitempty"`
++	Folders         map[string]backupFolderAt `json:"folders,omitempty"`
++	Conflicts       int                       `json:"conflicts,omitempty"`
++	ConflictSkipped int                       `json:"conflict_skipped,omitempty"`
++}
++
++// backupFolderAt is what the state file keeps of one local folder.
++type backupFolderAt struct {
++	Files int       `json:"files"`
++	At    time.Time `json:"at"`
++}
++
++// backupClient adapts the netdisk client to the engine's Client.
++type backupClient struct {
++	c        *baidu.Client
++	parallel int
++}
++
++// List returns the entries of a netdisk directory.
++func (b backupClient) List(ctx context.Context, dir string) ([]backup.RemoteFile, error) {
++	files, err := b.c.List(ctx, dir, baidu.Order{By: "name"})
++	if err != nil {
++		return nil, err
++	}
++	out := make([]backup.RemoteFile, 0, len(files))
++	for _, f := range files {
++		out = append(out, backup.RemoteFile{
++			Name: f.Name, Size: f.Size, MD5: f.MD5, IsDir: f.IsDir,
++			CTime: f.Ctime, MTime: f.Mtime,
++		})
++	}
++	return out, nil
++}
++
++// Mkdir makes one netdisk directory.
++func (b backupClient) Mkdir(ctx context.Context, dir string) error {
++	return b.c.Mkdir(ctx, dir)
++}
++
++// Upload sends a local file to a netdisk path, overwriting it.
++func (b backupClient) Upload(ctx context.Context, local, remote string, progress func(done, total int64)) error {
++	return b.c.Upload(ctx, local, remote, b.parallel, progress, nil, nil)
++}
++
++// backupDir is where backups keep what outlasts the app; "" writes nothing
++// (the fake netdisk keeps no files on disk).
++func (s *Service) backupDir() string {
++	if s.cfg.Fake {
++		return ""
++	}
++	return s.cfg.DataDir
++}
++
++// backupStatePath is where the state file goes, "" for nowhere.
++func (s *Service) backupStatePath() string {
++	if d := s.backupDir(); d != "" {
++		return filepath.Join(d, backupStateName)
++	}
++	return ""
++}
++
++// BackupProgress is the run's latest report.
++type BackupProgress struct {
++	Folder    string `json:"folder,omitempty"`
++	File      string `json:"file,omitempty"`
++	Remote    string `json:"remote,omitempty"`
++	Done      int64  `json:"done"`
++	Total     int64  `json:"total"`
++	Files     int    `json:"files"`
++	Uploaded  int    `json:"uploaded"`
++	Skipped   int    `json:"skipped"`
++	Failed    int    `json:"failed"`
++	Encrypted bool   `json:"encrypted"`
++}
++
++// BackupKey is one key the backup can use.
++type BackupKey struct {
++	ID    string `json:"id"`
++	Name  string `json:"name,omitempty"`
++	Email string `json:"email,omitempty"`
++}
++
++// BackupStatus is what the 备份 page draws.
++type BackupStatus struct {
++	Running   bool           `json:"running"`
++	Progress  BackupProgress `json:"progress"`
++	LastRun   string         `json:"lastRun,omitempty"`
++	Uploaded  int            `json:"uploaded"`
++	Skipped   int            `json:"skipped"`
++	Failed    int            `json:"failed"`
++	LastError string         `json:"lastError,omitempty"`
++	Errors    []string       `json:"errors,omitempty"`
++	Conflicts int            `json:"conflicts,omitempty"`
++	NextRun   string         `json:"nextRun,omitempty"`
++	// State sums what the engine has recorded, for the page's summary.
++	Entries int `json:"entries"`
++	// Keys the encrypted runs may use.
++	PassSet    bool        `json:"passSet"`
++	Recipients []BackupKey `json:"recipients"`
++	Signer     *BackupKey  `json:"signer,omitempty"`
++}
++
++// BackupStatus returns the page's state, loading the state file and the
++// keys once.
++func (s *Service) BackupStatus() BackupStatus {
++	b := &s.backup
++	b.mu.Lock()
++	s.loadBackupStateLocked()
++	s.loadBackupKeysLocked()
++	out := BackupStatus{
++		Running:    b.running,
++		Progress:   progressDTO(b.progress),
++		LastRun:    timestamp(b.lastRun),
++		Uploaded:   b.uploaded,
++		Skipped:    b.skipped,
++		Failed:     b.failed,
++		LastError:  b.lastErr,
++		Errors:     append([]string(nil), b.errs...),
++		Conflicts:  b.conflictCount,
++		PassSet:    b.passSet,
++		Recipients: keyInfos(b.recipients),
++	}
++	if b.st != nil {
++		out.Entries = len(b.st.Entries)
++	}
++	if !b.nextRun.IsZero() {
++		out.NextRun = timestamp(b.nextRun)
++	}
++	if b.signer != nil {
++		k := keyInfo(b.signer)
++		out.Signer = &k
++	}
++	b.mu.Unlock()
++	return out
++}
++
++// progressDTO converts a report.
++func progressDTO(p backup.Progress) BackupProgress {
++	return BackupProgress{
++		Folder: p.Folder, File: p.File, Remote: p.Remote, Done: p.Done, Total: p.Total,
++		Files: p.Files, Uploaded: p.Uploaded, Skipped: p.Skipped, Failed: p.Failed, Encrypted: p.Encrypted,
++	}
++}
++
++// keyInfos converts keys for the UI.
++func keyInfos(keys []pgp.Key) []BackupKey {
++	out := make([]BackupKey, 0, len(keys))
++	for _, k := range keys {
++		out = append(out, keyInfo(k))
++	}
++	return out
++}
++
++// keyInfo names one key.
++func keyInfo(k pgp.Key) BackupKey {
++	out := BackupKey{ID: shortKeyID(k.PrimaryKey.KeyId)}
++	if id := k.PrimaryIdentity(); id != nil {
++		out.Name = id.Name
++		if id.UserId != nil {
++			out.Email = id.UserId.Email
++		}
++	}
++	return out
++}
++
++// shortKeyID formats the last 8 hex digits of a key's ID.
++func shortKeyID(id uint64) string {
++	return fmt.Sprintf("%08X", id&0xFFFFFFFF)
++}
++
++// loadBackupStateLocked reads backup-state.json once.
++func (s *Service) loadBackupStateLocked() {
++	b := &s.backup
++	if b.loaded {
++		return
++	}
++	b.loaded = true
++	b.st = backup.NewState()
++	p := s.backupStatePath()
++	if p == "" {
++		return
++	}
++	data, err := os.ReadFile(p)
++	if err != nil {
++		return
++	}
++	var f backupStateFile
++	if err := json.Unmarshal(data, &f); err != nil {
++		return
++	}
++	if f.State.Version == backup.StateVersion {
++		st := backup.NewState()
++		if f.State.Entries != nil {
++			st.Entries = f.State.Entries
++		}
++		if f.State.RemoteMD5 != nil {
++			st.RemoteMD5 = f.State.RemoteMD5
++		}
++		if f.State.Decisions != nil {
++			st.Decisions = f.State.Decisions
++		}
++		b.st = st
++	}
++	b.lastRun = f.LastRun
++	b.uploaded, b.skipped, b.failed = f.Uploaded, f.Skipped, f.Failed
++	b.lastErr = f.LastError
++	b.errs = f.Errors
++	b.conflictCount = f.Conflicts
++	b.conflictSkipped = f.ConflictSkipped
++}
++
++// saveBackupStateLocked writes backup-state.json atomically.
++func (s *Service) saveBackupStateLocked() {
++	p := s.backupStatePath()
++	if p == "" || s.backup.st == nil {
++		return
++	}
++	b := &s.backup
++	f := backupStateFile{
++		State:           *b.st,
++		LastRun:         b.lastRun,
++		Uploaded:        b.uploaded,
++		Skipped:         b.skipped,
++		Failed:          b.failed,
++		LastError:       b.lastErr,
++		Errors:          b.errs,
++		Conflicts:       b.conflictCount,
++		ConflictSkipped: b.conflictSkipped,
++	}
++	f.State.Version = backup.StateVersion
++	data, err := json.MarshalIndent(f, "", "  ")
++	if err != nil {
++		return
++	}
++	tmp := filepath.Join(filepath.Dir(p), backupTempPrefix+fmt.Sprint(os.Getpid()))
++	if err := os.WriteFile(tmp, data, 0o600); err != nil {
++		log.Printf("service: save backup state: %v", err)
++		return
++	}
++	if err := os.Rename(tmp, p); err != nil {
++		log.Printf("service: save backup state: %v", err)
++	}
++}
++
++// loadBackupKeysLocked reads the passphrase and the key files once.
++func (s *Service) loadBackupKeysLocked() {
++	b := &s.backup
++	if b.passSet || b.recipients != nil {
++		return
++	}
++	dir := s.backupDir()
++	if dir == "" {
++		return
++	}
++	if pass, err := readBackupPass(dir); err == nil {
++		b.pass, b.passSet = pass, pass != ""
++	}
++	rec, raw := loadBackupRecipients(dir)
++	b.recipients, b.recRaw = rec, raw
++	b.signer = loadBackupSigner(dir)
++	b.signerPass, _ = readBackupSignerPass(dir)
++}
++
++// StartBackup starts a run over folders (or the configured ones when empty)
++// and returns once it is under way.
++func (s *Service) StartBackup(folders []backup.Folder) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	b := &s.backup
++	b.mu.Lock()
++	s.loadBackupStateLocked()
++	s.loadBackupKeysLocked()
++	if b.running {
++		b.mu.Unlock()
++		return errors.New("备份正在进行")
++	}
++	set := s.Settings()
++	if len(folders) == 0 {
++		folders = set.Backup.Folders
++	}
++	if len(folders) == 0 {
++		b.mu.Unlock()
++		return errors.New("还没有选择要备份的文件夹")
++	}
++	if b.st == nil {
++		b.st = backup.NewState()
++	}
++	mode := set.BackupEncryptMode()
++	if mode != "" && b.pass == "" && (mode == BackupModePassphrase || mode == BackupModeBoth) {
++		b.mu.Unlock()
++		return errors.New("请先设置加密密码")
++	}
++	if (mode == BackupModeKeys || mode == BackupModeBoth) && len(b.recipients) == 0 {
++		b.mu.Unlock()
++		return errors.New("请先导入收件人公钥")
++	}
++	if set.Backup.Sign && b.signer == nil {
++		b.mu.Unlock()
++		return errors.New("请先导入签名私钥")
++	}
++
++	encrypt := mode != ""
++	cfg := backup.Config{
++		Dest:     set.BackupDest(),
++		Folders:  append([]backup.Folder(nil), folders...),
++		Encrypt:  encrypt,
++		Parallel: set.UploadOrDefault(),
++	}
++	pass := b.pass
++	if mode == BackupModeKeys {
++		pass = backupKeysPlaceholder
++	}
++	signOn := set.Backup.Sign
++	if encrypt && (mode == BackupModeKeys || mode == BackupModeBoth || signOn) {
++		recipients := b.recipients
++		signer := b.signer
++		signerPass := b.signerPass
++		streamPass := ""
++		if mode != BackupModeKeys {
++			streamPass = pass
++		}
++		cfg.EncryptStream = func(dst io.Writer, src io.Reader, _ string) error {
++			return pgp.EncryptKeys(dst, src, streamPass, recipients, signer, signerPass)
++		}
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	b.running = true
++	b.cancelFn = cancel
++	b.progress = backup.Progress{}
++	b.runID++
++	runID := b.runID
++	if b.scheduler != nil {
++		b.scheduler.Stop()
++		b.scheduler = nil
++		b.nextRun = time.Time{}
++	}
++	// The conflicts question belongs to this run.
++	b.conflicts = nil
++	b.answer = nil
++	st := b.st
++	b.mu.Unlock()
++
++	s.publish("backup", s.BackupStatus())
++
++	cfg.ResolveConflicts = func(ctx context.Context, cs []backup.Conflict) ([]backup.Action, error) {
++		return s.askConflicts(ctx, runID, cs)
++	}
++
++	cl := backupClient{c: c, parallel: cfg.Parallel}
++	go func() {
++		report := func(p backup.Progress) {
++			b.mu.Lock()
++			b.progress = p
++			pub := time.Since(b.lastPub) > 150*time.Millisecond
++			if pub {
++				b.lastPub = time.Now()
++			}
++			b.mu.Unlock()
++			if pub {
++				s.publish("backup", s.BackupStatus())
++			}
++		}
++		startSet := s.Settings()
++		res, err := backup.Run(ctx, cl, cfg, st, pass, report)
++		b.mu.Lock()
++		b.running = false
++		b.cancelFn = nil
++		b.lastRun = time.Now()
++		b.uploaded, b.skipped, b.failed = res.Uploaded, res.Skipped, res.Failed
++		b.conflictCount, b.conflictSkipped = res.Conflicts, res.ConflictSkipped
++		b.errs = b.errs[:0]
++		for _, fe := range res.Errors {
++			b.errs = append(b.errs, fe.Error())
++		}
++		b.lastErr = ""
++		if err != nil && !errors.Is(err, context.Canceled) {
++			b.lastErr = err.Error()
++		}
++		b.conflicts = nil
++		b.answer = nil
++		s.saveBackupStateLocked()
++		b.mu.Unlock()
++		s.publish("backup", s.BackupStatus())
++		switch {
++		case err != nil && !errors.Is(err, context.Canceled):
++			s.notice("error", "备份失败："+err.Error())
++		case res.Failed > 0:
++			s.notice("warning", fmt.Sprintf("备份完成，%d 个文件失败", res.Failed))
++		default:
++			s.notice("done", fmt.Sprintf("备份完成：上传 %d，跳过 %d", res.Uploaded, res.Skipped))
++		}
++		// Arrange the next automatic run, if any.
++		if startSet.Backup.Auto && startSet.Backup.Interval > 0 {
++			s.scheduleBackup()
++		}
++	}()
++	return nil
++}
++
++// askConflicts puts the run's conflicts to the UI and waits for its answer.
++func (s *Service) askConflicts(ctx context.Context, runID uint64, cs []backup.Conflict) ([]backup.Action, error) {
++	if len(cs) == 0 {
++		return nil, nil
++	}
++	b := &s.backup
++	ch := make(chan []backup.Action, 1)
++	b.mu.Lock()
++	if b.runID != runID || !b.running {
++		b.mu.Unlock()
++		return nil, errors.New("备份已停止")
++	}
++	b.conflicts = cs
++	b.answer = ch
++	dtos := make([]Conflict, 0, len(cs))
++	for _, c := range cs {
++		dtos = append(dtos, Conflict{
++			Local: c.Local, Remote: c.Remote, Rel: c.Rel, Folder: c.Folder,
++			LocalSize: c.LocalSize, RemoteSize: c.RemoteSize,
++			LocalMod: now(c.LocalModTime), RemoteMod: now(c.RemoteModTime),
++		})
++	}
++	b.mu.Unlock()
++	s.publish("backup-conflicts", map[string]any{"runId": runID, "conflicts": dtos})
++	select {
++	case acts := <-ch:
++		if len(acts) != len(cs) {
++			return nil, errors.New("冲突选择数量不对")
++		}
++		return acts, nil
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	}
++}
++
++// Conflict is one file whose netdisk copy is not the app's last upload.
++type Conflict struct {
++	Folder     string `json:"folder"`
++	Local      string `json:"local"`
++	Rel        string `json:"rel"`
++	Remote     string `json:"remote"`
++	LocalSize  int64  `json:"localSize"`
++	RemoteSize int64  `json:"remoteSize"`
++	LocalMod   string `json:"localMod,omitempty"`
++	RemoteMod  string `json:"remoteMod,omitempty"`
++}
++
++// ResolveBackupConflicts answers the run's conflict question.
++func (s *Service) ResolveBackupConflicts(runID uint64, decisions []int) error {
++	b := &s.backup
++	b.mu.Lock()
++	if b.runID != runID || b.answer == nil {
++		b.mu.Unlock()
++		return errors.New("这次备份已经没有在等待选择")
++	}
++	acts := make([]backup.Action, 0, len(decisions))
++	for _, d := range decisions {
++		if d == 0 {
++			acts = append(acts, backup.Overwrite)
++		} else {
++			acts = append(acts, backup.Skip)
++		}
++	}
++	ch := b.answer
++	b.answer = nil
++	b.mu.Unlock()
++	select {
++	case ch <- acts:
++		return nil
++	default:
++		return errors.New("选择没有送出")
++	}
++}
++
++// CancelBackup stops the run under way.
++func (s *Service) CancelBackup() {
++	b := &s.backup
++	b.mu.Lock()
++	cancel := b.cancelFn
++	b.cancelFn = nil
++	b.mu.Unlock()
++	if cancel != nil {
++		cancel()
++	}
++}
++
++// cancel stops the run and any scheduled run, for sign-out and quit.
++func (b *backupState) cancel() {
++	b.mu.Lock()
++	cancel := b.cancelFn
++	b.cancelFn = nil
++	if b.scheduler != nil {
++		b.scheduler.Stop()
++		b.scheduler = nil
++		b.nextRun = time.Time{}
++	}
++	b.answer = nil
++	b.mu.Unlock()
++	if cancel != nil {
++		cancel()
++	}
++}
++
++// scheduleBackup arranges the next automatic run.
++func (s *Service) scheduleBackup() {
++	set := s.Settings()
++	if !set.Backup.Auto || set.Backup.Interval <= 0 {
++		return
++	}
++	interval := time.Duration(set.Backup.Interval) * time.Minute
++	b := &s.backup
++	b.mu.Lock()
++	if !b.loaded {
++		s.loadBackupStateLocked()
++	}
++	delay := interval
++	if b.lastRun.IsZero() || time.Since(b.lastRun) >= interval {
++		delay = backupFirstDelay
++	} else {
++		delay = time.Until(b.lastRun.Add(interval))
++	}
++	if b.scheduler != nil {
++		b.scheduler.Stop()
++	}
++	b.nextRun = time.Now().Add(delay)
++	b.scheduler = time.AfterFunc(delay, func() {
++		if err := s.StartBackup(nil); err != nil {
++			log.Printf("service: automatic backup: %v", err)
++		}
++	})
++	next := b.nextRun
++	b.mu.Unlock()
++	_ = next
++}
++
++// SetBackupPassphrase saves (or clears, when empty) the backup passphrase.
++func (s *Service) SetBackupPassphrase(pass string) error {
++	dir := s.backupDir()
++	if dir == "" {
++		return errors.New("假网盘不保存任何文件")
++	}
++	if err := writeBackupPass(dir, pass); err != nil {
++		return err
++	}
++	s.backup.mu.Lock()
++	s.backup.pass, s.backup.passSet = pass, pass != ""
++	s.backup.mu.Unlock()
++	return nil
++}
++
++// ImportBackupKey imports an armored public key (recipient) or private key
++// (signer).
++func (s *Service) ImportBackupKey(kind, data, passphrase string) error {
++	dir := s.backupDir()
++	if dir == "" {
++		return errors.New("假网盘不保存任何文件")
++	}
++	data = strings.TrimSpace(data)
++	switch kind {
++	case "recipient":
++		keys, raw, err := recipientsFromArmored(data)
++		if err != nil {
++			return err
++		}
++		b := &s.backup
++		b.mu.Lock()
++		existing := b.recRaw
++		b.mu.Unlock()
++		merged := existing
++		if strings.TrimSpace(merged) != "" {
++			merged += "\n\n"
++		}
++		merged += raw
++		if err := os.WriteFile(filepath.Join(dir, backupRecipientsFile), []byte(merged), 0o600); err != nil {
++			return err
++		}
++		b.mu.Lock()
++		b.recipients = append(b.recipients, keys...)
++		b.recRaw = merged
++		b.mu.Unlock()
++		return nil
++	case "signer":
++		key, err := pgp.ReadPrivateKey(strings.NewReader(data), passphrase)
++		if err != nil {
++			return fmt.Errorf("无法读取私钥：%w", err)
++		}
++		if err := os.WriteFile(filepath.Join(dir, backupSignerFile), []byte(data+"\n"), 0o600); err != nil {
++			return err
++		}
++		if err := writeBackupSignerPass(dir, passphrase); err != nil {
++			return err
++		}
++		b := &s.backup
++		b.mu.Lock()
++		b.signer, b.signerPass = key, passphrase
++		b.mu.Unlock()
++		return nil
++	}
++	return errors.New("未知的密钥类型")
++}
++
++// RemoveBackupKey removes one recipient by short key ID, or the signer
++// when kind is "signer".
++func (s *Service) RemoveBackupKey(kind, id string) error {
++	dir := s.backupDir()
++	if dir == "" {
++		return errors.New("假网盘不保存任何文件")
++	}
++	b := &s.backup
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	switch kind {
++	case "recipient":
++		kept := make([]pgp.Key, 0, len(b.recipients))
++		for _, k := range b.recipients {
++			if shortKeyID(k.PrimaryKey.KeyId) != id {
++				kept = append(kept, k)
++			}
++		}
++		if len(kept) == len(b.recipients) {
++			return errors.New("没有这个收件人")
++		}
++		b.recipients = kept
++		var blocks []string
++		for _, k := range kept {
++			blocks = append(blocks, armoredPublicKey(k))
++		}
++		b.recRaw = strings.Join(blocks, "\n\n")
++		if err := os.WriteFile(filepath.Join(dir, backupRecipientsFile), []byte(b.recRaw), 0o600); err != nil {
++			return err
++		}
++		return nil
++	case "signer":
++		b.signer, b.signerPass = nil, ""
++		os.Remove(filepath.Join(dir, backupSignerFile))
++		writeBackupSignerPass(dir, "")
++		return nil
++	}
++	return errors.New("未知的密钥类型")
++}
++
++// GenerateBackupKeyPair makes a new key pair, imports the private half as
++// the signer and returns the public half.
++func (s *Service) GenerateBackupKeyPair(name, email, passphrase string) (string, error) {
++	if strings.TrimSpace(name) == "" {
++		return "", errors.New("请输入名字")
++	}
++	pub, priv, err := pgp.GenerateKeyPair(name, email, passphrase)
++	if err != nil {
++		return "", err
++	}
++	if err := s.ImportBackupKey("signer", priv, passphrase); err != nil {
++		return "", err
++	}
++	return pub, nil
++}
++
++// armoredPublicKey exports a key's public half, armored.
++func armoredPublicKey(k pgp.Key) string {
++	var b strings.Builder
++	if err := k.Serialize(&b); err != nil {
++		return ""
++	}
++	return b.String()
++}
++
++// recipientsFromArmored parses every armored public key block of text.
++func recipientsFromArmored(text string) ([]pgp.Key, string, error) {
++	if strings.Contains(text, "-----BEGIN PGP PRIVATE KEY BLOCK-----") {
++		return nil, "", errors.New("这是私钥：收件人需要公钥，请用 gpg --armor --export 导出后再添加")
++	}
++	keys, err := pgp.ReadPublicKeys(strings.NewReader(text))
++	if err != nil {
++		return nil, "", fmt.Errorf("无法识别的密钥：%w", err)
++	}
++	if len(keys) == 0 {
++		return nil, "", errors.New("没有找到 OpenPGP 公钥块")
++	}
++	var blocks []string
++	seen := map[uint64]bool{}
++	kept := make([]pgp.Key, 0, len(keys))
++	for _, k := range keys {
++		if k.PrivateKey != nil {
++			return nil, "", errors.New("这是私钥：收件人需要公钥")
++		}
++		if seen[k.PrimaryKey.KeyId] {
++			continue
++		}
++		seen[k.PrimaryKey.KeyId] = true
++		kept = append(kept, k)
++		blocks = append(blocks, armoredPublicKey(k))
++	}
++	return kept, strings.Join(blocks, "\n\n"), nil
++}
++
++// loadBackupRecipients reads the recipients file.
++func loadBackupRecipients(dir string) ([]pgp.Key, string) {
++	data, err := os.ReadFile(filepath.Join(dir, backupRecipientsFile))
++	if err != nil {
++		return nil, ""
++	}
++	keys, raw, err := recipientsFromArmored(string(data))
++	if err != nil {
++		return nil, ""
++	}
++	return keys, raw
++}
++
++// loadBackupSigner reads the signer's private key without unlocking it.
++func loadBackupSigner(dir string) pgp.Key {
++	data, err := os.ReadFile(filepath.Join(dir, backupSignerFile))
++	if err != nil {
++		return nil
++	}
++	key, err := pgp.ReadPrivateKey(strings.NewReader(string(data)), "")
++	if err != nil {
++		return nil
++	}
++	return key
++}
++
++// readBackupSecret decrypts the sealed secret file.
++func readBackupSecret(dir string) (backupSecret, error) {
++	data, err := os.ReadFile(filepath.Join(dir, backupKeyFile))
++	if errors.Is(err, fs.ErrNotExist) {
++		return backupSecret{}, errNoBackupPass
++	}
++	if err != nil {
++		return backupSecret{}, err
++	}
++	key, err := backupKey(dir, false)
++	if err != nil {
++		return backupSecret{}, err
++	}
++	plain, err := openSealed(key, data)
++	if err != nil {
++		return backupSecret{}, err
++	}
++	var sec backupSecret
++	if err := json.Unmarshal(plain, &sec); err != nil {
++		return backupSecret{}, err
++	}
++	return sec, nil
++}
++
++// readBackupPass returns the saved passphrase.
++func readBackupPass(dir string) (string, error) {
++	sec, err := readBackupSecret(dir)
++	return sec.Passphrase, err
++}
++
++// readBackupSignerPass returns the saved signer passphrase.
++func readBackupSignerPass(dir string) (string, error) {
++	sec, err := readBackupSecret(dir)
++	return sec.SignerPassphrase, err
++}
++
++// writeBackupPass seals the passphrase, keeping the signer's beside it.
++func writeBackupPass(dir, pass string) error {
++	sec, err := readBackupSecret(dir)
++	if err != nil {
++		sec = backupSecret{}
++	}
++	sec.Passphrase = pass
++	return writeBackupSecret(dir, sec)
++}
++
++// writeBackupSignerPass seals the signer passphrase, keeping the backup
++// passphrase beside it.
++func writeBackupSignerPass(dir, pass string) error {
++	sec, err := readBackupSecret(dir)
++	if err != nil {
++		sec = backupSecret{}
++	}
++	sec.SignerPassphrase = pass
++	return writeBackupSecret(dir, sec)
++}
++
++// writeBackupSecret seals sec into backup-key.enc, 0600.
++func writeBackupSecret(dir string, sec backupSecret) error {
++	key, err := backupKey(dir, true)
++	if err != nil {
++		return err
++	}
++	plain, err := json.Marshal(sec)
++	if err != nil {
++		return err
++	}
++	sealed, err := sealSecret(key, plain)
++	if err != nil {
++		return err
++	}
++	if err := os.MkdirAll(dir, 0o700); err != nil {
++		return err
++	}
++	p := filepath.Join(dir, backupKeyFile)
++	tmp := p + ".tmp"
++	if err := os.WriteFile(tmp, sealed, 0o600); err != nil {
++		return err
++	}
++	return os.Rename(tmp, p)
++}
++
++// backupKey returns the key the secret is sealed with, making one when
++// create is set.
++func backupKey(dir string, create bool) ([]byte, error) {
++	p := filepath.Join(dir, backupKeyFallback)
++	k, err := os.ReadFile(p)
++	if err == nil && len(k) == 32 {
++		return k, nil
++	}
++	if !create {
++		return nil, errNoBackupPass
++	}
++	k = make([]byte, 32)
++	rand.Read(k)
++	if err := os.MkdirAll(dir, 0o700); err != nil {
++		return nil, err
++	}
++	return k, os.WriteFile(p, k, 0o600)
++}
++
++// sealSecret encrypts plain with key, bound to backup-key.enc.
++func sealSecret(key, plain []byte) ([]byte, error) {
++	block, err := aes.NewCipher(key)
++	if err != nil {
++		return nil, err
++	}
++	gcm, err := cipher.NewGCM(block)
++	if err != nil {
++		return nil, err
++	}
++	nonce := make([]byte, gcm.NonceSize())
++	if _, err := rand.Read(nonce); err != nil {
++		return nil, err
++	}
++	return gcm.Seal(nonce, nonce, plain, []byte(backupKeyFile)), nil
++}
++
++// openSealed decrypts what sealSecret sealed.
++func openSealed(key, sealed []byte) ([]byte, error) {
++	block, err := aes.NewCipher(key)
++	if err != nil {
++		return nil, err
++	}
++	gcm, err := cipher.NewGCM(block)
++	if err != nil {
++		return nil, err
++	}
++	if len(sealed) < gcm.NonceSize() {
++		return nil, errors.New("备份密码文件太短")
++	}
++	return gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], []byte(backupKeyFile))
++}
++
++// backupFolderDirs lists the local folders the backup mirrors, for the
++// summary the page shows.
++func backupFolderDirs(folders []backup.Folder) []string {
++	out := make([]string, 0, len(folders))
++	for _, f := range folders {
++		out = append(out, f.Local)
++	}
++	return out
++}
++
++// backupRemotePath joins a destination and a folder's relative path, for
++// the UI's preview of where files land.
++func backupRemotePath(dest, remote string) string {
++	if strings.TrimSpace(remote) == "" {
++		return dest
++	}
++	return path.Join(dest, remote)
++}
+diff --git a/internal/service/dedup.go b/internal/service/dedup.go
+new file mode 100644
+index 0000000..5c7af36
+--- /dev/null
++++ b/internal/service/dedup.go
+@@ -0,0 +1,535 @@
++package service
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"log"
++	"os"
++	"path"
++	"path/filepath"
++	"sync"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/baidu"
++	"github.com/pengstem/baidunetgo/internal/dedup"
++)
++
++// Dedup files in the data directory.
++const (
++	dedupCacheName = "dedup.json"
++	dedupGenName   = "dedup-gen.json"
++	// dedupCacheAge is how long results describe the netdisk: changes made
++	// from another device are not counted.
++	dedupCacheAge = 7 * 24 * time.Hour
++	dedupVersion  = 1
++)
++
++// dedupState is the 查重 page's state and the scan under way.
++type dedupState struct {
++	mu       sync.Mutex
++	running  bool
++	cancelFn context.CancelFunc
++	progress dedup.Progress
++	lastPub  time.Time
++
++	loaded    bool
++	root      string
++	scannedAt time.Time
++	dirs      int
++	files     int
++	skipped   int
++	failed    int
++	truncated bool
++	groups    []dedup.Group
++	stale     bool // the netdisk changed since the scan
++	loadedGen uint64
++}
++
++// dedupCache is what a scan found, as it is kept: the groups only.
++type dedupCache struct {
++	Version   int               `json:"version"`
++	UID       uint64            `json:"uid"`
++	Gen       uint64            `json:"gen"`
++	Root      string            `json:"root"`
++	ScannedAt time.Time         `json:"scanned_at"`
++	Dirs      int               `json:"dirs"`
++	Files     int               `json:"files"`
++	Skipped   int               `json:"skipped,omitempty"`
++	Failed    int               `json:"failed,omitempty"`
++	Truncated bool              `json:"truncated,omitempty"`
++	Groups    []dedupCacheGroup `json:"groups"`
++}
++
++// dedupCacheGroup is one group as the cache keeps it.
++type dedupCacheGroup struct {
++	Size  int64            `json:"size"`
++	MD5   string           `json:"md5"`
++	Files []dedupCacheFile `json:"files"`
++}
++
++// dedupCacheFile is one file of a group as the cache keeps it.
++type dedupCacheFile struct {
++	FsID  int64  `json:"id"`
++	Path  string `json:"path"`
++	Name  string `json:"name"`
++	Size  int64  `json:"size"`
++	MD5   string `json:"md5"`
++	Mtime int64  `json:"mtime"`
++}
++
++// dedupGen is the netdisk generation as kept.
++type dedupGen struct {
++	Version int    `json:"version"`
++	UID     uint64 `json:"uid"`
++	Gen     uint64 `json:"gen"`
++}
++
++// DedupProgress is how far a scan has got.
++type DedupProgress struct {
++	Dir   string `json:"dir,omitempty"`
++	Dirs  int    `json:"dirs"`
++	Files int    `json:"files"`
++}
++
++// DedupGroup is one group of duplicates.
++type DedupGroup struct {
++	Size    int64  `json:"size"`
++	MD5     string `json:"md5"`
++	Reclaim int64  `json:"reclaim"`
++	Files   []File `json:"files"`
++}
++
++// DedupStatus is what the 查重 page draws.
++type DedupStatus struct {
++	Running   bool          `json:"running"`
++	Progress  DedupProgress `json:"progress"`
++	Root      string        `json:"root"`
++	ScannedAt string        `json:"scannedAt,omitempty"`
++	Dirs      int           `json:"dirs"`
++	Files     int           `json:"files"`
++	Skipped   int           `json:"skipped"`
++	Failed    int           `json:"failed"`
++	Truncated bool          `json:"truncated"`
++	Stale     bool          `json:"stale"`
++	Groups    []DedupGroup  `json:"groups"`
++	// Reclaim is what deleting every copy but one would free, in bytes.
++	Reclaim int64 `json:"reclaim"`
++}
++
++// DedupStatus returns the page's state, loading the cache once.
++func (s *Service) DedupStatus() DedupStatus {
++	d := &s.dedup
++	d.mu.Lock()
++	s.loadDedupCacheLocked()
++	out := DedupStatus{
++		Running: d.running, Progress: DedupProgress{Dir: d.progress.Dir, Dirs: d.progress.Dirs, Files: d.progress.Files},
++		Root: d.root, ScannedAt: timestamp(d.scannedAt), Dirs: d.dirs, Files: d.files,
++		Skipped: d.skipped, Failed: d.failed, Truncated: d.truncated, Stale: d.stale,
++	}
++	out.Groups = make([]DedupGroup, 0, len(d.groups))
++	for _, g := range d.groups {
++		files := make([]File, 0, len(g.Files))
++		for _, f := range g.Files {
++			files = append(files, fileDTO(f))
++		}
++		out.Groups = append(out.Groups, DedupGroup{Size: g.Key.Size, MD5: g.Key.MD5, Reclaim: g.Reclaim, Files: files})
++		out.Reclaim += g.Reclaim
++	}
++	d.mu.Unlock()
++	return out
++}
++
++// dedupCachePath is where the cache lives, "" for nowhere.
++func (s *Service) dedupCachePath() string {
++	if s.cfg.Fake {
++		return ""
++	}
++	return filepath.Join(s.cfg.DataDir, dedupCacheName)
++}
++
++// dedupGenPath is where the generation lives, "" for nowhere.
++func (s *Service) dedupGenPath() string {
++	if s.cfg.Fake {
++		return ""
++	}
++	return filepath.Join(s.cfg.DataDir, dedupGenName)
++}
++
++// loadDedupCacheLocked reads the cache once if it still describes the
++// netdisk.
++func (s *Service) loadDedupCacheLocked() {
++	d := &s.dedup
++	if d.loaded {
++		return
++	}
++	d.loaded = true
++	d.root = "/"
++	p := s.dedupCachePath()
++	if p == "" {
++		return
++	}
++	data, err := os.ReadFile(p)
++	if err != nil {
++		return
++	}
++	var c dedupCache
++	if err := json.Unmarshal(data, &c); err != nil || c.Version != dedupVersion {
++		return
++	}
++	uid := s.accountUID()
++	gen := s.netdiskGeneration()
++	if c.UID != uid || c.Gen != gen || time.Since(c.ScannedAt) > dedupCacheAge {
++		return
++	}
++	d.root = c.Root
++	d.scannedAt = c.ScannedAt
++	d.dirs, d.files, d.skipped, d.failed, d.truncated = c.Dirs, c.Files, c.Skipped, c.Failed, c.Truncated
++	d.loadedGen = c.Gen
++	d.groups = groupsOfCache(c)
++}
++
++// saveDedupCacheLocked writes the cache atomically.
++func (s *Service) saveDedupCacheLocked() {
++	p := s.dedupCachePath()
++	if p == "" || s.dedup.groups == nil {
++		return
++	}
++	d := &s.dedup
++	c := dedupCache{
++		Version: dedupVersion, UID: s.accountUID(), Gen: s.netdiskGeneration(), Root: d.root,
++		ScannedAt: d.scannedAt, Dirs: d.dirs, Files: d.files, Skipped: d.skipped,
++		Failed: d.failed, Truncated: d.truncated,
++	}
++	for _, g := range d.groups {
++		if len(g.Files) < 2 {
++			continue
++		}
++		cg := dedupCacheGroup{Size: g.Key.Size, MD5: g.Key.MD5, Files: make([]dedupCacheFile, 0, len(g.Files))}
++		for _, f := range g.Files {
++			cg.Files = append(cg.Files, dedupCacheFile{
++				FsID: f.FsID, Path: f.Path, Name: f.Name, Size: f.Size, MD5: f.MD5, Mtime: f.Mtime,
++			})
++		}
++		c.Groups = append(c.Groups, cg)
++	}
++	data, err := json.MarshalIndent(c, "", "  ")
++	if err != nil {
++		return
++	}
++	tmp := p + ".tmp"
++	if err := os.WriteFile(tmp, data, 0o600); err != nil {
++		log.Printf("service: save dedup cache: %v", err)
++		return
++	}
++	if err := os.Rename(tmp, p); err != nil {
++		log.Printf("service: save dedup cache: %v", err)
++	}
++}
++
++// groupsOfCache turns a cache back into groups, the most to free first.
++func groupsOfCache(c dedupCache) []dedup.Group {
++	out := make([]dedup.Group, 0, len(c.Groups))
++	for _, cg := range c.Groups {
++		if cg.Size <= 0 || len(cg.Files) < 2 {
++			continue
++		}
++		g := dedup.Group{Key: dedup.Key{Size: cg.Size, MD5: cg.MD5}}
++		for _, cf := range cg.Files {
++			if cf.Path == "" || cf.Size != cg.Size || cf.MD5 != cg.MD5 {
++				continue
++			}
++			name := cf.Name
++			if name == "" {
++				name = path.Base(cf.Path)
++			}
++			g.Files = append(g.Files, baidu.File{
++				FsID: cf.FsID, Path: cf.Path, Name: name, Size: cf.Size, MD5: cf.MD5, Mtime: cf.Mtime,
++			})
++		}
++		if len(g.Files) < 2 {
++			continue
++		}
++		sortFilesByMtime(g.Files)
++		g.Reclaim = g.Key.Size * int64(len(g.Files)-1)
++		out = append(out, g)
++	}
++	sortGroupsByReclaim(out)
++	return out
++}
++
++// sortFilesByMtime puts a group's earliest modified copy first.
++func sortFilesByMtime(files []baidu.File) {
++	for i := 1; i < len(files); i++ {
++		for j := i; j > 0; j-- {
++			a, b := files[j-1], files[j]
++			if a.Mtime < b.Mtime || (a.Mtime == b.Mtime && a.Path <= b.Path) {
++				break
++			}
++			files[j-1], files[j] = b, a
++		}
++	}
++}
++
++// sortGroupsByReclaim puts the groups freeing the most first.
++func sortGroupsByReclaim(groups []dedup.Group) {
++	for i := 1; i < len(groups); i++ {
++		for j := i; j > 0; j-- {
++			a, b := groups[j-1], groups[j]
++			if a.Reclaim > b.Reclaim {
++				break
++			}
++			if a.Reclaim == b.Reclaim {
++				if a.Key.Size > b.Key.Size || (a.Key.Size == b.Key.Size && a.Key.MD5 < b.Key.MD5) {
++					break
++				}
++			}
++			groups[j-1], groups[j] = b, a
++		}
++	}
++}
++
++// ScanDuplicates starts a scan of root in the background.
++func (s *Service) ScanDuplicates(root string) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	root = cleanPath(root)
++	if root == "" {
++		root = "/"
++	}
++	d := &s.dedup
++	d.mu.Lock()
++	if d.running {
++		d.mu.Unlock()
++		return errors.New("查重正在进行")
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	d.running = true
++	d.cancelFn = cancel
++	d.progress = dedup.Progress{}
++	d.root = root
++	gen := s.netdiskGeneration()
++	uid := s.accountUID()
++	d.mu.Unlock()
++	s.publish("dedup", s.DedupStatus())
++
++	go func() {
++		report := func(p dedup.Progress) {
++			d.mu.Lock()
++			d.progress = p
++			pub := time.Since(d.lastPub) > 180*time.Millisecond
++			if pub {
++				d.lastPub = time.Now()
++			}
++			d.mu.Unlock()
++			if pub {
++				s.publish("dedup", s.DedupStatus())
++			}
++		}
++		res, err := dedup.Scan(ctx, c, dedup.Options{Root: root, Report: report})
++		groups, skipped := dedup.Groups(res.Files)
++		d.mu.Lock()
++		d.running = false
++		d.cancelFn = nil
++		changed := s.netdiskGeneration() != gen || s.accountUID() != uid
++		d.stale = changed
++		if err == nil || errors.Is(err, context.Canceled) && len(groups) > 0 {
++			d.groups = groups
++			d.skipped = skipped
++			d.dirs = res.Dirs
++			d.files = len(res.Files)
++			d.failed = len(res.Failed)
++			d.truncated = res.Truncated
++			d.scannedAt = time.Now()
++			d.loadedGen = gen
++			if !changed {
++				s.saveDedupCacheLocked()
++			}
++		}
++		d.mu.Unlock()
++		s.publish("dedup", s.DedupStatus())
++		switch {
++		case err != nil && !errors.Is(err, context.Canceled):
++			s.notice("error", "查重失败："+err.Error())
++		case changed:
++			s.notice("warning", "扫描期间网盘有变动，建议重新扫描")
++		default:
++			s.notice("done", "查重完成")
++		}
++	}()
++	return nil
++}
++
++// CancelDedup stops the scan under way.
++func (s *Service) CancelDedup() {
++	d := &s.dedup
++	d.mu.Lock()
++	cancel := d.cancelFn
++	d.cancelFn = nil
++	d.mu.Unlock()
++	if cancel != nil {
++		cancel()
++	}
++}
++
++// DeleteDuplicates moves the chosen copies to the recycle bin, keeping at
++// least one copy of every group and checking each file is still what the
++// scan found.
++func (s *Service) DeleteDuplicates(paths []string) (int, error) {
++	c, err := s.client()
++	if err != nil {
++		return 0, err
++	}
++	d := &s.dedup
++	d.mu.Lock()
++	s.loadDedupCacheLocked()
++	groups := make([]dedup.Group, len(d.groups))
++	for i, g := range d.groups {
++		g.Files = append([]baidu.File(nil), g.Files...)
++		groups[i] = g
++	}
++	d.mu.Unlock()
++	if len(groups) == 0 {
++		return 0, errors.New("还没有查重结果")
++	}
++	chosen := map[string]bool{}
++	for _, p := range paths {
++		chosen[p] = true
++	}
++	for _, g := range groups {
++		n := 0
++		for _, f := range g.Files {
++			if chosen[f.Path] {
++				n++
++			}
++		}
++		if n == len(g.Files) {
++			return 0, errors.New("每组至少保留一份，请少选一些副本")
++		}
++	}
++	safe := dedupStillThere(context.Background(), c, groups, chosen)
++	if len(safe) == 0 {
++		return 0, errors.New("这些文件已经变了，请重新扫描")
++	}
++	if err := c.Delete(context.Background(), safe); err != nil {
++		return 0, wrapNetdisk("删除重复文件", err)
++	}
++	s.netdiskChanged()
++
++	gone := map[string]bool{}
++	for _, p := range safe {
++		gone[p] = true
++	}
++	kept := dedup.Without(groups, gone)
++	d.mu.Lock()
++	d.groups = kept
++	d.scannedAt = time.Now()
++	s.saveDedupCacheLocked()
++	d.mu.Unlock()
++	s.publish("dedup", s.DedupStatus())
++	return len(safe), nil
++}
++
++// dedupStillThere re-reads each chosen file's folder and keeps the copies
++// that are still the scan's; a group that would lose every copy keeps one.
++func dedupStillThere(ctx context.Context, c *baidu.Client, groups []dedup.Group, chosen map[string]bool) (safe []string) {
++	parents := map[string]map[string]baidu.File{}
++	for _, g := range groups {
++		for _, f := range g.Files {
++			if !chosen[f.Path] {
++				continue
++			}
++			dir := path.Dir(f.Path)
++			list, ok := parents[dir]
++			if !ok {
++				files, err := c.List(ctx, dir, baidu.Order{By: "name"})
++				if err != nil {
++					continue
++				}
++				list = map[string]baidu.File{}
++				for _, lf := range files {
++					if lf.Path == "" {
++						lf.Path = path.Join(dir, lf.Name)
++					}
++					list[lf.Path] = lf
++				}
++				parents[dir] = list
++			}
++			cur, ok := list[f.Path]
++			if !ok || cur.FsID != f.FsID || cur.Size != f.Size || cur.MD5 != f.MD5 {
++				continue
++			}
++			safe = append(safe, f.Path)
++		}
++	}
++	return safe
++}
++
++// accountUID is the signed-in account's id, 0 before signing in.
++func (s *Service) accountUID() uint64 {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.user == nil {
++		return 0
++	}
++	return s.user.UID
++}
++
++// netdiskGeneration returns the current netdisk change counter.
++func (s *Service) netdiskGeneration() uint64 {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.recycleGen
++}
++
++// loadNetdiskGen restores the generation counted for the account.
++func (s *Service) loadNetdiskGen() {
++	p := s.dedupGenPath()
++	if p == "" {
++		return
++	}
++	data, err := os.ReadFile(p)
++	if err != nil {
++		return
++	}
++	var g dedupGen
++	if err := json.Unmarshal(data, &g); err != nil || g.Version != dedupVersion {
++		return
++	}
++	if g.UID != s.accountUID() {
++		return
++	}
++	s.mu.Lock()
++	s.recycleGen = g.Gen
++	s.mu.Unlock()
++}
++
++// saveNetdiskGen writes the generation.
++func (s *Service) saveNetdiskGen() {
++	p := s.dedupGenPath()
++	if p == "" {
++		return
++	}
++	g := dedupGen{Version: dedupVersion, UID: s.accountUID(), Gen: s.netdiskGeneration()}
++	data, err := json.Marshal(g)
++	if err != nil {
++		return
++	}
++	if err := os.WriteFile(p, data, 0o600); err != nil {
++		log.Printf("service: save dedup generation: %v", err)
++	}
++}
++
++// markNetdiskChanged counts a change the app made, invalidating cached
++// dedup results.
++func (s *Service) markNetdiskChanged() {
++	s.mu.Lock()
++	s.recycleGen++
++	s.mu.Unlock()
++	s.saveNetdiskGen()
++	s.dedup.mu.Lock()
++	s.dedup.stale = true
++	s.dedup.mu.Unlock()
++}
+diff --git a/internal/service/files.go b/internal/service/files.go
+new file mode 100644
+index 0000000..9aed175
+--- /dev/null
++++ b/internal/service/files.go
+@@ -0,0 +1,738 @@
++package service
++
++import (
++	"context"
++	"crypto/rand"
++	"errors"
++	"fmt"
++	"path"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/baidu"
++	"github.com/pengstem/baidunetgo/internal/remote"
++	"github.com/pengstem/baidunetgo/internal/stream"
++)
++
++// File is a netdisk entry as the UI reads it.
++type File struct {
++	Name     string `json:"name"`
++	Path     string `json:"path"`
++	IsDir    bool   `json:"isDir"`
++	Size     int64  `json:"size"`
++	MD5      string `json:"md5,omitempty"`
++	MTime    int64  `json:"mtime"`
++	CTime    int64  `json:"ctime"`
++	Thumb    string `json:"thumb,omitempty"`
++	Category int    `json:"category"`
++	FsID     int64  `json:"fsId"`
++}
++
++// fileDTO converts a netdisk file.
++func fileDTO(f baidu.File) File {
++	return File{
++		Name: f.Name, Path: f.Path, IsDir: f.IsDir, Size: f.Size, MD5: f.MD5,
++		MTime: f.Mtime, CTime: f.Ctime, Thumb: f.Thumb, Category: f.Category, FsID: f.FsID,
++	}
++}
++
++// List returns a directory's entries, directories first, as the netdisk
++// sorts them.
++func (s *Service) List(dir, by string, desc bool) ([]File, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	dir = cleanPath(dir)
++	order := baidu.Order{By: by, Desc: desc}
++	switch order.By {
++	case "name", "time", "size":
++	default:
++		order.By = "name"
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
++	defer cancel()
++	files, err := c.List(ctx, dir, order)
++	if err != nil {
++		return nil, wrapNetdisk("读取目录", err)
++	}
++	out := make([]File, 0, len(files))
++	for _, f := range files {
++		if f.Path == "" {
++			f.Path = path.Join(dir, f.Name)
++		}
++		out = append(out, fileDTO(f))
++	}
++	return out, nil
++}
++
++// Search finds files whose names contain q under dir.
++func (s *Service) Search(dir, q string) (files []File, more bool, err error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, false, err
++	}
++	q = strings.TrimSpace(q)
++	if q == "" {
++		return nil, false, errors.New("请输入搜索内容")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
++	defer cancel()
++	res, more, err := c.Search(ctx, cleanPath(dir), q)
++	if err != nil {
++		return nil, false, wrapNetdisk("搜索", err)
++	}
++	files = make([]File, 0, len(res))
++	for _, f := range res {
++		files = append(files, fileDTO(f))
++	}
++	return files, more, nil
++}
++
++// Detail returns one entry by its full path.
++func (s *Service) Detail(p string) (File, error) {
++	p = cleanPath(p)
++	f, err := s.fileAt(p)
++	if err != nil {
++		return File{}, err
++	}
++	return fileDTO(f), nil
++}
++
++// fileAt finds an entry by its full netdisk path, reading its parent
++// directory as the netdisk has no single-file lookup the app uses.
++func (s *Service) fileAt(p string) (baidu.File, error) {
++	c, err := s.client()
++	if err != nil {
++		return baidu.File{}, err
++	}
++	p = cleanPath(p)
++	if p == "/" {
++		return baidu.File{Name: "我的网盘", Path: "/", IsDir: true}, nil
++	}
++	parent, name := path.Split(p)
++	parent = cleanPath(parent)
++	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
++	defer cancel()
++	files, err := c.List(ctx, parent, baidu.Order{By: "name"})
++	if err != nil {
++		return baidu.File{}, wrapNetdisk("读取目录", err)
++	}
++	for _, f := range files {
++		fp := f.Path
++		if fp == "" {
++			fp = path.Join(parent, f.Name)
++		}
++		if fp == p || f.Name == name {
++			if f.Path == "" {
++				f.Path = fp
++			}
++			return f, nil
++		}
++	}
++	return baidu.File{}, fmt.Errorf("找不到「%s」", name)
++}
++
++// Mkdir makes one directory inside dir.
++func (s *Service) Mkdir(dir, name string) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	name = strings.TrimSpace(name)
++	if name == "" {
++		return errors.New("请输入文件夹名称")
++	}
++	if strings.ContainsAny(name, "/") {
++		return errors.New("名称不能包含 /")
++	}
++	p := path.Join(cleanPath(dir), name)
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	if err := c.Mkdir(ctx, p); err != nil {
++		return wrapNetdisk("新建文件夹", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// Rename renames one entry to name, in the same directory.
++func (s *Service) Rename(p, name string) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	name = strings.TrimSpace(name)
++	if name == "" {
++		return errors.New("请输入新名称")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	if err := c.Rename(ctx, cleanPath(p), name); err != nil {
++		return wrapNetdisk("重命名", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// Move moves entries into dir.
++func (s *Service) Move(paths []string, dir string) error {
++	return s.fileOp("移动", dir, func(c *baidu.Client, ctx context.Context, ps []string, d string) error {
++		return c.Move(ctx, ps, d)
++	}, paths)
++}
++
++// Copy copies entries into dir.
++func (s *Service) Copy(paths []string, dir string) error {
++	return s.fileOp("复制", dir, func(c *baidu.Client, ctx context.Context, ps []string, d string) error {
++		return c.Copy(ctx, ps, d)
++	}, paths)
++}
++
++// fileOp runs one move or copy after checking its arguments.
++func (s *Service) fileOp(label, dir string, fn func(*baidu.Client, context.Context, []string, string) error, paths []string) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	if len(paths) == 0 {
++		return errors.New("没有选择文件")
++	}
++	dir = cleanPath(dir)
++	for i, p := range paths {
++		paths[i] = cleanPath(p)
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
++	defer cancel()
++	if err := fn(c, ctx, paths, dir); err != nil {
++		return wrapNetdisk(label, err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// Delete moves entries to the recycle bin.
++func (s *Service) Delete(paths []string) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	if len(paths) == 0 {
++		return errors.New("没有选择文件")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
++	defer cancel()
++	if err := c.Delete(ctx, paths); err != nil {
++		return wrapNetdisk("删除", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// Recycled is one entry of the recycle bin.
++type Recycled struct {
++	File
++	LeftDays int   `json:"leftDays"`
++	ID       int64 `json:"id"`
++}
++
++// Recycle lists the recycle bin.
++func (s *Service) Recycle() ([]Recycled, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	items, err := c.RecycleList(ctx)
++	if err != nil {
++		return nil, wrapNetdisk("读取回收站", err)
++	}
++	out := make([]Recycled, 0, len(items))
++	for _, it := range items {
++		f := fileDTO(it.File)
++		out = append(out, Recycled{File: f, LeftDays: it.LeftDays, ID: it.FsID})
++	}
++	return out, nil
++}
++
++// RestoreRecycle restores entries by id.
++func (s *Service) RestoreRecycle(ids []int64) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
++	defer cancel()
++	if err := c.Restore(ctx, ids); err != nil {
++		return wrapNetdisk("还原", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// PurgeRecycle deletes entries from the recycle bin for good.
++func (s *Service) PurgeRecycle(ids []int64) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
++	defer cancel()
++	if err := c.Purge(ctx, ids); err != nil {
++		return wrapNetdisk("彻底删除", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// EmptyRecycle empties the recycle bin.
++func (s *Service) EmptyRecycle() error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
++	defer cancel()
++	if err := c.EmptyRecycle(ctx); err != nil {
++		return wrapNetdisk("清空回收站", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// Share is one of the account's share links.
++type Share struct {
++	ID      int64  `json:"id"`
++	Link    string `json:"link"`
++	Path    string `json:"path"`
++	Status  int    `json:"status"`
++	Expires int64  `json:"expires"`
++	Views   int    `json:"views"`
++	Created int64  `json:"created"`
++	Expired bool   `json:"expired"`
++}
++
++// Shares lists the account's share links.
++func (s *Service) Shares() ([]Share, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	items, err := c.Shares(ctx)
++	if err != nil {
++		return nil, wrapNetdisk("读取分享", err)
++	}
++	out := make([]Share, 0, len(items))
++	for _, sh := range items {
++		out = append(out, Share{
++			ID: sh.ID, Link: sh.Link, Path: sh.Path, Status: sh.Status,
++			Expires: sh.Expires, Views: sh.Views, Created: sh.Created, Expired: sh.Expired(time.Now()),
++		})
++	}
++	return out, nil
++}
++
++// CreateShare shares entries and returns the link.
++func (s *Service) CreateShare(paths []string, pwd string, days int) (string, error) {
++	c, err := s.client()
++	if err != nil {
++		return "", err
++	}
++	if len(paths) == 0 {
++		return "", errors.New("没有选择文件")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
++	defer cancel()
++	link, err := c.CreateShare(ctx, paths, pwd, days)
++	if err != nil {
++		return "", wrapNetdisk("创建分享", err)
++	}
++	s.netdiskChanged()
++	return link, nil
++}
++
++// CancelShares cancels share links by id.
++func (s *Service) CancelShares(ids []int64) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	if err := c.CancelShares(ctx, ids); err != nil {
++		return wrapNetdisk("取消分享", err)
++	}
++	return nil
++}
++
++// Shared is a share link someone opened.
++type Shared struct {
++	Token   string `json:"token"`
++	Link    string `json:"link"`
++	Owner   string `json:"owner,omitempty"`
++	Avatar  string `json:"avatar,omitempty"`
++	Created int64  `json:"created"`
++	Expires int64  `json:"expires"`
++	Mine    bool   `json:"mine"`
++	Files   []File `json:"files"`
++}
++
++// openShares keeps the share links the UI opened, by token, so that the
++// share's calls can carry the password's sekey.
++var openShares = struct {
++	mu sync.Mutex
++	m  map[string]*shareEntry
++}{m: map[string]*shareEntry{}}
++
++type shareEntry struct {
++	sh   *baidu.Shared
++	when time.Time
++}
++
++// OpenShare opens a share link, trading the password for access.
++func (s *Service) OpenShare(link, pwd string) (*Shared, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	sh, err := c.OpenShare(ctx, link, pwd)
++	if err != nil {
++		return nil, wrapNetdisk("打开分享", err)
++	}
++	tok := shareToken()
++	openShares.mu.Lock()
++	openShares.m[tok] = &shareEntry{sh: sh, when: time.Now()}
++	openShares.mu.Unlock()
++	files := make([]File, 0, len(sh.Files))
++	for _, f := range sh.Files {
++		files = append(files, fileDTO(f))
++	}
++	return &Shared{
++		Token: tok, Link: sh.Link, Owner: sh.Owner, Avatar: sh.Avatar,
++		Created: sh.Created, Expires: sh.Expires, Mine: sh.Mine, Files: files,
++	}, nil
++}
++
++// ShareList lists a directory of an opened share.
++func (s *Service) ShareList(tok, dir string) ([]File, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	openShares.mu.Lock()
++	e, ok := openShares.m[tok]
++	openShares.mu.Unlock()
++	if !ok {
++		return nil, errors.New("分享链接已过期，请重新打开")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	files, err := c.SharedDir(ctx, e.sh, cleanPath(dir))
++	if err != nil {
++		return nil, wrapNetdisk("读取分享目录", err)
++	}
++	out := make([]File, 0, len(files))
++	for _, f := range files {
++		out = append(out, fileDTO(f))
++	}
++	return out, nil
++}
++
++// SaveShared saves entries of an opened share into dir.
++func (s *Service) SaveShared(tok string, fsIDs []int64, dir string) (int, error) {
++	c, err := s.client()
++	if err != nil {
++		return 0, err
++	}
++	openShares.mu.Lock()
++	e, ok := openShares.m[tok]
++	openShares.mu.Unlock()
++	if !ok {
++		return 0, errors.New("分享链接已过期，请重新打开")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
++	defer cancel()
++	n, err := c.SaveShared(ctx, e.sh, fsIDs, cleanPath(dir))
++	if err != nil {
++		return 0, wrapNetdisk("保存分享", err)
++	}
++	s.netdiskChanged()
++	return n, nil
++}
++
++// Offline is one offline download task.
++type Offline struct {
++	ID         int64  `json:"id"`
++	Name       string `json:"name"`
++	Source     string `json:"source"`
++	SavePath   string `json:"savePath"`
++	Size       int64  `json:"size"`
++	Done       int64  `json:"done"`
++	Status     int    `json:"status"`
++	StatusText string `json:"statusText"`
++	Created    int64  `json:"created"`
++}
++
++// Offlines lists the offline download tasks.
++func (s *Service) Offlines() ([]Offline, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	items, err := c.Offlines(ctx)
++	if err != nil {
++		return nil, wrapNetdisk("读取离线下载", err)
++	}
++	out := make([]Offline, 0, len(items))
++	for _, o := range items {
++		out = append(out, Offline{
++			ID: o.ID, Name: o.Name, Source: o.Source, SavePath: o.SavePath,
++			Size: o.Size, Done: o.Done, Status: o.Status, StatusText: o.StatusText(), Created: o.Created,
++		})
++	}
++	return out, nil
++}
++
++// AddOffline adds one offline download task.
++func (s *Service) AddOffline(source, dir string) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	if err := c.AddOffline(ctx, source, cleanPath(dir)); err != nil {
++		return wrapNetdisk("新建离线下载", err)
++	}
++	s.netdiskChanged()
++	return nil
++}
++
++// CancelOffline cancels an offline task.
++func (s *Service) CancelOffline(id int64) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	if err := c.CancelOffline(ctx, id); err != nil {
++		return wrapNetdisk("取消离线下载", err)
++	}
++	return nil
++}
++
++// DeleteOffline removes an offline task record.
++func (s *Service) DeleteOffline(id int64) error {
++	c, err := s.client()
++	if err != nil {
++		return err
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
++	defer cancel()
++	if err := c.DeleteOffline(ctx, id); err != nil {
++		return wrapNetdisk("删除离线任务", err)
++	}
++	return nil
++}
++
++// Preview is what the preview pane shows for a file.
++type Preview struct {
++	Kind     string `json:"kind"` // "image", "text", "video", "other"
++	URL      string `json:"url,omitempty"`
++	Text     string `json:"text,omitempty"`
++	TooLarge bool   `json:"tooLarge,omitempty"`
++	Size     int64  `json:"size"`
++	Name     string `json:"name"`
++	Mime     string `json:"mime,omitempty"`
++}
++
++// textExtensions are previewed as text when small enough.
++var textExtensions = map[string]bool{
++	".txt": true, ".md": true, ".markdown": true, ".json": true, ".xml": true,
++	".yml": true, ".yaml": true, ".toml": true, ".ini": true, ".conf": true,
++	".csv": true, ".log": true, ".go": true, ".py": true, ".js": true, ".ts": true,
++	".c": true, ".h": true, ".cc": true, ".cpp": true, ".rs": true, ".java": true,
++	".kt": true, ".sh": true, ".css": true, ".html": true, ".htm": true, ".svg": true,
++}
++
++// imageExtensions are previewed as pictures.
++var imageExtensions = map[string]bool{
++	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
++	".bmp": true, ".avif": true, ".heic": true,
++}
++
++// videoExtensions are played through the stream server.
++var videoExtensions = map[string]bool{
++	".mp4": true, ".mkv": true, ".mov": true, ".avi": true, ".flv": true,
++	".ts": true, ".m4v": true, ".webm": true, ".wmv": true,
++}
++
++// Preview prepares the preview of a file without downloading pictures or
++// videos: they are served by the loopback stream server.
++func (s *Service) Preview(p string) (*Preview, error) {
++	f, err := s.fileAt(p)
++	if err != nil {
++		return nil, err
++	}
++	if f.IsDir {
++		return &Preview{Kind: "other", Size: 0, Name: f.Name}, nil
++	}
++	ext := strings.ToLower(path.Ext(f.Name))
++	out := &Preview{Size: f.Size, Name: f.Name}
++	switch {
++	case imageExtensions[ext]:
++		str, err := s.streamServer()
++		if err != nil {
++			return nil, err
++		}
++		out.Kind = "image"
++		out.URL = str.URL(cleanPath(p), f.Size)
++		out.Mime = mimeFor(ext)
++	case videoExtensions[ext]:
++		str, err := s.streamServer()
++		if err != nil {
++			return nil, err
++		}
++		out.Kind = "video"
++		out.URL = str.URL(cleanPath(p), f.Size)
++		out.Mime = mimeFor(ext)
++	case textExtensions[ext]:
++		set := s.Settings()
++		limit := int64(set.PreviewMBOrDefault()) << 20
++		if f.Size > limit {
++			out.Kind = "text"
++			out.TooLarge = true
++			return out, nil
++		}
++		c, err := s.client()
++		if err != nil {
++			return nil, err
++		}
++		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
++		defer cancel()
++		data, err := remote.ReadAll(ctx, c, func(err error) bool {
++			return errors.Is(err, baidu.ErrNotLoggedIn)
++		}, cleanPath(p), f.Size, limit, nil)
++		if err != nil {
++			return nil, wrapNetdisk("预览", err)
++		}
++		out.Kind = "text"
++		out.Text = strings.ToValidUTF8(string(data), "\uFFFD")
++	default:
++		out.Kind = "other"
++	}
++	return out, nil
++}
++
++// VideoQuality is one transcoded stream of a video.
++type VideoQuality struct {
++	Type  string `json:"type"`
++	Label string `json:"label"`
++	URL   string `json:"url"`
++}
++
++// VideoSession registers a video's streams on the loopback server.
++func (s *Service) VideoSession(p string) ([]VideoQuality, error) {
++	c, err := s.client()
++	if err != nil {
++		return nil, err
++	}
++	str, err := s.streamServer()
++	if err != nil {
++		return nil, err
++	}
++	f, err := s.fileAt(p)
++	if err != nil {
++		return nil, err
++	}
++	set := s.Settings()
++	vip := 0
++	s.mu.Lock()
++	if s.user != nil {
++		vip = s.user.VIP
++	}
++	s.mu.Unlock()
++	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
++	defer cancel()
++	quals, qerr := c.VideoQualities(ctx, cleanPath(p), vip)
++	out := []VideoQuality{{Type: "original", Label: "原画", URL: str.URL(cleanPath(p), f.Size)}}
++	if qerr != nil || len(quals) == 0 {
++		return out, nil
++	}
++	hls := make([]stream.HLSQuality, 0, len(quals))
++	for _, q := range quals {
++		hls = append(hls, stream.HLSQuality{Type: q.Type, Label: q.Label})
++	}
++	urls := str.AddHLS(cleanPath(p), hls, func(ctx context.Context, typ string) ([]byte, error) {
++		return c.VideoPlaylist(ctx, cleanPath(p), typ, vip)
++	})
++	for _, q := range quals {
++		if u := urls[q.Type]; u != "" {
++			out = append(out, VideoQuality{Type: q.Type, Label: q.Label, URL: u})
++		}
++	}
++	_ = set
++	return out, nil
++}
++
++// mimeFor guesses a picture or video's type from its extension.
++func mimeFor(ext string) string {
++	switch ext {
++	case ".jpg", ".jpeg":
++		return "image/jpeg"
++	case ".png":
++		return "image/png"
++	case ".gif":
++		return "image/gif"
++	case ".webp":
++		return "image/webp"
++	case ".bmp":
++		return "image/bmp"
++	case ".avif":
++		return "image/avif"
++	case ".mp4", ".m4v":
++		return "video/mp4"
++	case ".webm":
++		return "video/webm"
++	case ".mkv":
++		return "video/x-matroska"
++	case ".mov":
++		return "video/quicktime"
++	}
++	return ""
++}
++
++// netdiskChanged notes that the netdisk changed, which invalidates cached
++// dedup results.
++func (s *Service) netdiskChanged() { s.markNetdiskChanged() }
++
++// wrapNetdisk turns a netdisk error into a Chinese message with its cause.
++func wrapNetdisk(op string, err error) error {
++	if err == nil {
++		return nil
++	}
++	if errors.Is(err, baidu.ErrNotLoggedIn) {
++		return ErrNotLoggedIn
++	}
++	var apiErr *baidu.APIError
++	if errors.As(err, &apiErr) {
++		return fmt.Errorf("%s失败：%s", op, apiErr.Error())
++	}
++	return fmt.Errorf("%s失败：%w", op, err)
++}
++
++// shareToken makes a random token for an opened share link.
++func shareToken() string {
++	b := make([]byte, 12)
++	rand.Read(b)
++	return fmt.Sprintf("%x", b)
++}
+diff --git a/internal/service/localfs.go b/internal/service/localfs.go
+new file mode 100644
+index 0000000..448cbd8
+--- /dev/null
++++ b/internal/service/localfs.go
+@@ -0,0 +1,90 @@
++package service
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"sort"
++	"strings"
++)
++
++// LocalDir is one directory of this computer, for the desktop folder
++// pickers.
++type LocalDir struct {
++	Name string `json:"name"`
++	Path string `json:"path"`
++}
++
++// LocalListing is what a local directory picker shows.
++type LocalListing struct {
++	Path   string     `json:"path"`
++	Parent string     `json:"parent,omitempty"`
++	Dirs   []LocalDir `json:"dirs"`
++	Files  []LocalDir `json:"files,omitempty"`
++	Places []LocalDir `json:"places"`
++}
++
++// LocalFS lists the directories under path, with the usual places as
++// shortcuts. An empty path starts at the home directory. It is what the
++// Flutter desktop build uses instead of asking the user to type a path.
++func (s *Service) LocalFS(path string, withFiles bool) (LocalListing, error) {
++	home, _ := os.UserHomeDir()
++	if path == "" {
++		path = home
++	}
++	path = filepath.Clean(path)
++	if !filepath.IsAbs(path) {
++		return LocalListing{}, errors.New("需要绝对路径")
++	}
++	st, err := os.Stat(path)
++	if err != nil {
++		return LocalListing{}, err
++	}
++	if !st.IsDir() {
++		return LocalListing{}, errors.New("不是一个文件夹")
++	}
++	entries, err := os.ReadDir(path)
++	if err != nil {
++		return LocalListing{}, err
++	}
++	out := LocalListing{Path: path, Places: localPlaces(home), Dirs: []LocalDir{}}
++	parent := filepath.Dir(path)
++	if parent != path {
++		out.Parent = parent
++	}
++	for _, e := range entries {
++		if strings.HasPrefix(e.Name(), ".") {
++			continue
++		}
++		item := LocalDir{Name: e.Name(), Path: filepath.Join(path, e.Name())}
++		if e.IsDir() {
++			out.Dirs = append(out.Dirs, item)
++		} else if withFiles {
++			out.Files = append(out.Files, item)
++		}
++	}
++	sort.Slice(out.Dirs, func(i, j int) bool { return out.Dirs[i].Name < out.Dirs[j].Name })
++	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
++	return out, nil
++}
++
++// localPlaces returns the shortcut directories that exist.
++func localPlaces(home string) []LocalDir {
++	candidates := []LocalDir{
++		{Name: "主目录", Path: home},
++		{Name: "下载", Path: filepath.Join(home, "Downloads")},
++		{Name: "桌面", Path: filepath.Join(home, "Desktop")},
++		{Name: "文档", Path: filepath.Join(home, "Documents")},
++		{Name: "图片", Path: filepath.Join(home, "Pictures")},
++	}
++	out := make([]LocalDir, 0, len(candidates))
++	for _, c := range candidates {
++		if c.Path == "" {
++			continue
++		}
++		if st, err := os.Stat(c.Path); err == nil && st.IsDir() {
++			out = append(out, c)
++		}
++	}
++	return out
++}
+diff --git a/internal/service/service.go b/internal/service/service.go
+new file mode 100644
+index 0000000..697355e
+--- /dev/null
++++ b/internal/service/service.go
+@@ -0,0 +1,654 @@
++package service
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"log"
++	"os"
++	"path"
++	"path/filepath"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/auth"
++	"github.com/pengstem/baidunetgo/internal/baidu"
++	"github.com/pengstem/baidunetgo/internal/fakepan"
++	"github.com/pengstem/baidunetgo/internal/stream"
++	"github.com/pengstem/baidunetgo/internal/transfer"
++)
++
++// Phase is where the core is in signing in.
++type Phase string
++
++const (
++	PhaseBooting Phase = "booting" // reading the saved session
++	PhaseLogin   Phase = "login"   // waiting for the user to sign in
++	PhaseReady   Phase = "ready"   // signed in
++)
++
++// Config starts the core.
++type Config struct {
++	// DataDir holds the session, settings, transfer state and backup state,
++	// like the desktop app's user data directory.
++	DataDir string
++	// CacheDir holds thumbnails and temporary preview copies.
++	CacheDir string
++	// Fake signs in to the in-process fake netdisk instead of Baidu.
++	Fake bool
++	// Version is the build's version, reported to the UI.
++	Version string
++}
++
++// Service is the headless core. Its methods are safe from any goroutine;
++// state that a request changes is guarded by mu and published to the UI as
++// an SSE event.
++type Service struct {
++	cfg     Config
++	version string
++
++	mu       sync.Mutex
++	settings Settings
++	store    *auth.Store
++	phase    Phase
++	nd       *baidu.Client
++	user     *baidu.User
++	quota    baidu.Quota
++	lastErr  string
++	fakeSrv  *fakepan.Server
++	xfer     *transfer.Manager
++	stream   *stream.Server
++	qr       *baidu.QRLogin
++	closed   bool
++
++	backup     backupState
++	dedup      dedupState
++	updates    updateState
++	recycleGen uint64
++
++	hub *Hub
++
++	// autoUpdateOnce stops the launch's silent update check from running
++	// more than once.
++	autoUpdateOnce sync.Once
++}
++
++// New loads the settings and makes a core; Start boots it.
++func New(cfg Config) (*Service, error) {
++	if cfg.DataDir == "" {
++		return nil, errors.New("service: no data directory")
++	}
++	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
++		return nil, err
++	}
++	if cfg.CacheDir == "" {
++		cfg.CacheDir = filepath.Join(cfg.DataDir, "cache")
++	}
++	os.MkdirAll(cfg.CacheDir, 0o700)
++	s := &Service{
++		cfg:      cfg,
++		version:  cfg.Version,
++		settings: LoadSettings(cfg.DataDir),
++		phase:    PhaseBooting,
++		hub:      NewHub(),
++	}
++	// The session is sealed with a keyring key when there is one; a headless
++	// core has none, so auth.Store falls back to a 0600 session.key beside
++	// it.
++	s.store = &auth.Store{Dir: cfg.DataDir}
++	return s, nil
++}
++
++// Start boots the session in the background and returns.
++func (s *Service) Start() {
++	go s.boot()
++}
++
++// Close shuts the core down: it saves the transfer queue and settings and
++// stops the stream server.
++func (s *Service) Close() {
++	s.mu.Lock()
++	if s.closed {
++		s.mu.Unlock()
++		return
++	}
++	s.closed = true
++	xfer := s.xfer
++	str := s.stream
++	srv := s.fakeSrv
++	s.mu.Unlock()
++
++	s.backup.cancel()
++	if xfer != nil {
++		xfer.Close()
++	}
++	if str != nil {
++		str.Close()
++	}
++	if srv != nil {
++		srv.Close()
++	}
++	s.hub.Close()
++}
++
++// Hub returns the event hub the web layer subscribes to.
++func (s *Service) Hub() *Hub { return s.hub }
++
++// DataDir is the profile directory.
++func (s *Service) DataDir() string { return s.cfg.DataDir }
++
++// Version is the build's version.
++func (s *Service) Version() string { return s.version }
++
++// Status is the state the UI draws its shell from.
++type Status struct {
++	Phase   Phase     `json:"phase"`
++	Fake    bool      `json:"fake"`
++	Version string    `json:"version"`
++	Error   string    `json:"error,omitempty"`
++	User    *UserInfo `json:"user,omitempty"`
++	Quota   *Quota    `json:"quota,omitempty"`
++}
++
++// UserInfo is the signed-in account.
++type UserInfo struct {
++	UID       uint64 `json:"uid"`
++	Name      string `json:"name"`
++	AvatarURL string `json:"avatarUrl,omitempty"`
++	VIP       int    `json:"vip"`
++	VIPLabel  string `json:"vipLabel,omitempty"`
++	VIPUntil  string `json:"vipUntil,omitempty"`
++}
++
++// Quota is the netdisk's space.
++type Quota struct {
++	Used  int64 `json:"used"`
++	Total int64 `json:"total"`
++}
++
++// Status returns the current phase and account.
++func (s *Service) Status() Status {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	st := Status{Phase: s.phase, Fake: s.cfg.Fake, Version: s.version, Error: s.lastErr}
++	if s.user != nil {
++		u := UserInfo{
++			UID: s.user.UID, Name: s.user.Name, AvatarURL: s.user.Avatar,
++			VIP: s.user.VIP, VIPLabel: s.user.VIPLabel(),
++		}
++		if !s.user.VIPUntil.IsZero() {
++			u.VIPUntil = s.user.VIPUntil.Format(time.RFC3339)
++		}
++		st.User = &u
++	}
++	if s.phase == PhaseReady {
++		st.Quota = &Quota{Used: s.quota.Used, Total: s.quota.Total}
++	}
++	return st
++}
++
++// publish sends an event to every subscriber; it never blocks.
++func (s *Service) publish(typ string, data any) {
++	s.hub.Publish(Event{Type: typ, Data: data})
++}
++
++// notice shows a toast in the UI.
++func (s *Service) notice(level, text string) {
++	s.publish("notice", map[string]string{"level": level, "text": text})
++}
++
++// Settings returns a copy of the current settings.
++func (s *Service) Settings() Settings {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.settings
++}
++
++// UpdateSettings changes the settings through fn, saves them and publishes
++// the new object.
++func (s *Service) UpdateSettings(fn func(*Settings)) error {
++	s.mu.Lock()
++	fn(&s.settings)
++	next := s.settings
++	s.mu.Unlock()
++	if err := next.Save(s.cfg.DataDir); err != nil {
++		return err
++	}
++	s.applyTransferSettings(next)
++	s.publish("settings", next)
++	return nil
++}
++
++// applyTransferSettings pushes the transfer related settings into the
++// manager, when it exists.
++func (s *Service) applyTransferSettings(set Settings) {
++	s.mu.Lock()
++	m := s.xfer
++	s.mu.Unlock()
++	if m == nil {
++		return
++	}
++	m.Threads = set.ThreadsOrDefault()
++	m.Parallel = set.ParallelOrDefault()
++	m.Upload = set.UploadOrDefault()
++	m.SetLimits(int64(set.DownLimit)*1<<20, int64(set.UpLimit)*1<<20)
++}
++
++// client returns the signed-in client or ErrNotLoggedIn.
++func (s *Service) client() (*baidu.Client, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.nd == nil {
++		return nil, ErrNotLoggedIn
++	}
++	return s.nd, nil
++}
++
++// ErrNotLoggedIn is what operations return before signing in, or after the
++// session expired.
++var ErrNotLoggedIn = errors.New("登录已失效，请重新登录")
++
++// boot signs in with the saved session, else asks the user to sign in.
++func (s *Service) boot() {
++	defer func() {
++		if r := recover(); r != nil {
++			log.Printf("service: boot: %v", r)
++			s.setPhaseError(PhaseLogin, fmt.Sprint(r))
++		}
++	}()
++	if s.cfg.Fake {
++		srv := fakepan.New()
++		s.mu.Lock()
++		s.fakeSrv = srv
++		s.mu.Unlock()
++		s.signInWith(baidu.OpenAt(baidu.Credentials{BDUSS: "fake", UID: 1}, srv.URL), true)
++		return
++	}
++	var cr baidu.Credentials
++	err := s.store.Load(&cr)
++	if err != nil {
++		if !errors.Is(err, auth.ErrNoSession) {
++			log.Printf("service: session: %v", err)
++		}
++		s.setPhase(PhaseLogin)
++		return
++	}
++	c := baidu.Open(cr)
++	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
++	defer cancel()
++	u, err := c.User(ctx)
++	if err != nil {
++		if errors.Is(err, baidu.ErrNotLoggedIn) {
++			s.setPhaseError(PhaseLogin, "登录已失效，请重新登录")
++			return
++		}
++		// Offline, say: keep the saved session for the next try.
++		s.setPhaseError(PhaseLogin, "无法连接百度网盘："+err.Error())
++		return
++	}
++	s.attach(c, u)
++}
++
++// setPhase changes the phase and publishes the status.
++func (s *Service) setPhase(p Phase) {
++	s.mu.Lock()
++	s.phase = p
++	s.lastErr = ""
++	s.mu.Unlock()
++	s.publish("status", s.Status())
++}
++
++// setPhaseError changes the phase with a message for the login screen.
++func (s *Service) setPhaseError(p Phase, msg string) {
++	s.mu.Lock()
++	s.phase = p
++	s.lastErr = msg
++	s.mu.Unlock()
++	s.publish("status", s.Status())
++}
++
++// attach wires a verified client: session, quota, transfers and the stream
++// server.
++func (s *Service) attach(c *baidu.Client, u *baidu.User) {
++	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
++	q, _ := c.Quota(ctx)
++	cancel()
++
++	expired := func(err error) bool { return errors.Is(err, baidu.ErrNotLoggedIn) }
++	m := transfer.New(c, expired, filepath.Join(s.cfg.DataDir, "transfers.json"))
++	m.OnChange = func() { s.publishTransfers() }
++	m.OnFinish = func(t transfer.Task) {
++		s.publishTransfers()
++		if t.State == transfer.Done && t.Kind == transfer.Download {
++			s.notice("done", "下载完成："+t.Name)
++		}
++	}
++	str, err := stream.Start(c, expired)
++	if err != nil {
++		log.Printf("service: stream: %v", err)
++	}
++
++	s.mu.Lock()
++	s.nd = c
++	s.user = u
++	s.quota = baidu.Quota{Total: q.Total, Used: q.Used}
++	s.phase = PhaseReady
++	s.lastErr = ""
++	if s.xfer != nil {
++		s.xfer.Close()
++	}
++	s.xfer = m
++	if s.stream != nil {
++		s.stream.Close()
++	}
++	s.stream = str
++	set := s.settings
++	s.mu.Unlock()
++
++	m.Threads = set.ThreadsOrDefault()
++	m.Parallel = set.ParallelOrDefault()
++	m.Upload = set.UploadOrDefault()
++	m.SetLimits(int64(set.DownLimit)*1<<20, int64(set.UpLimit)*1<<20)
++
++	s.loadNetdiskGen()
++	// Keep the session's cookies fresh: the netdisk rotates them.
++	c.OnChange(func() { s.persistSession(c) })
++	s.persistSession(c)
++	s.publish("status", s.Status())
++	s.publishTransfers()
++}
++
++// persistSession seals the credentials into the data directory.
++func (s *Service) persistSession(c *baidu.Client) {
++	if s.cfg.Fake || s.store == nil {
++		return
++	}
++	if err := s.store.Save(c.Credentials()); err != nil {
++		log.Printf("service: save session: %v", err)
++	}
++}
++
++// signInWith checks the credentials and attaches the client.
++func (s *Service) signInWith(c *baidu.Client, fresh bool) {
++	s.mu.Lock()
++	s.phase = PhaseBooting
++	s.mu.Unlock()
++	s.publish("status", s.Status())
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	u, err := c.User(ctx)
++	if err != nil {
++		if errors.Is(err, baidu.ErrNotLoggedIn) {
++			s.setPhaseError(PhaseLogin, "Cookie 已失效，请重新登录")
++		} else {
++			s.setPhaseError(PhaseLogin, "登录失败："+err.Error())
++		}
++		return
++	}
++	s.attach(c, u)
++}
++
++// SignInCookie signs in with a pasted cookie header or BDUSS.
++func (s *Service) SignInCookie(cookie string) error {
++	cr, err := baidu.ParseCredentials(cookie)
++	if err != nil {
++		return err
++	}
++	c := baidu.Open(cr)
++	s.mu.Lock()
++	s.phase = PhaseBooting
++	s.mu.Unlock()
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	u, err := c.User(ctx)
++	if err != nil {
++		if errors.Is(err, baidu.ErrNotLoggedIn) {
++			return errors.New("Cookie 已失效，请重新登录")
++		}
++		return fmt.Errorf("登录失败：%w", err)
++	}
++	s.attach(c, u)
++	return nil
++}
++
++// SignInFake signs in to the in-process fake netdisk, for demos and tests:
++// no account, no network, a small sample tree.
++func (s *Service) SignInFake() error {
++	srv := fakepan.New()
++	s.mu.Lock()
++	if s.fakeSrv != nil {
++		s.fakeSrv.Close()
++	}
++	s.fakeSrv = srv
++	s.mu.Unlock()
++	s.signInWith(baidu.OpenAt(baidu.Credentials{BDUSS: "fake", UID: 1}, srv.URL), true)
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.phase != PhaseReady {
++		return errors.New("假网盘登录失败")
++	}
++	return nil
++}
++
++// QRLogin is the QR sign-in state.
++type QRLogin struct {
++	Image   []byte `json:"-"` // the PNG, served separately
++	Sign    string `json:"sign,omitempty"`
++	Created string `json:"created,omitempty"`
++}
++
++// QRState is where a QR sign-in is.
++type QRState string
++
++const (
++	QRWaiting   QRState = "waiting"
++	QRScanned   QRState = "scanned"
++	QRConfirmed QRState = "confirmed"
++	QRExpired   QRState = "expired"
++)
++
++// StartQR asks Baidu for a QR code.
++func (s *Service) StartQR() (*QRLogin, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	q, err := baidu.NewQRLogin(ctx)
++	if err != nil {
++		return nil, err
++	}
++	s.mu.Lock()
++	s.qr = q
++	s.mu.Unlock()
++	return &QRLogin{Image: q.Image, Created: time.Now().Format(time.RFC3339)}, nil
++}
++
++// PollQR polls the QR code once; confirmed signs the user in.
++func (s *Service) PollQR() (QRState, error) {
++	s.mu.Lock()
++	q := s.qr
++	s.mu.Unlock()
++	if q == nil {
++		return QRExpired, errors.New("没有二维码，请重新获取")
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
++	defer cancel()
++	st, err := q.Poll(ctx)
++	if err != nil {
++		// A network hiccup reads as waiting, as the desktop app reads it.
++		return QRWaiting, nil
++	}
++	switch st {
++	case baidu.QRScanned:
++		return QRScanned, nil
++	case baidu.QRExpired:
++		return QRExpired, nil
++	case baidu.QRConfirmed:
++		cr, err := q.Finish(ctx)
++		if err != nil {
++			return QRExpired, err
++		}
++		c := baidu.Open(cr)
++		s.mu.Lock()
++		s.qr = nil
++		s.mu.Unlock()
++		s.signInWith(c, true)
++		s.mu.Lock()
++		phase := s.phase
++		s.mu.Unlock()
++		if phase != PhaseReady {
++			return QRExpired, errors.New("扫码登录失败，请重试")
++		}
++		return QRConfirmed, nil
++	}
++	return QRWaiting, nil
++}
++
++// SignOut forgets the session and returns to the login screen.
++func (s *Service) SignOut() error {
++	s.backup.cancel()
++	s.mu.Lock()
++	xfer := s.xfer
++	s.xfer = nil
++	str := s.stream
++	s.stream = nil
++	s.nd = nil
++	s.user = nil
++	s.quota = baidu.Quota{}
++	s.phase = PhaseLogin
++	s.lastErr = ""
++	set := s.settings
++	set.SkipImport = true
++	s.settings = set
++	store := s.store
++	s.mu.Unlock()
++
++	if xfer != nil {
++		xfer.Close()
++	}
++	if str != nil {
++		str.Close()
++	}
++	if err := set.Save(s.cfg.DataDir); err != nil {
++		log.Printf("service: save settings: %v", err)
++	}
++	if store != nil {
++		if err := store.Clear(); err != nil {
++			log.Printf("service: clear session: %v", err)
++		}
++	}
++	s.publish("status", s.Status())
++	return nil
++}
++
++// streamServer returns the loopback stream server, or an error when the
++// loopback listener could not start.
++func (s *Service) streamServer() (*stream.Server, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.stream == nil {
++		return nil, errors.New("播放服务未就绪")
++	}
++	return s.stream, nil
++}
++
++// jsonString renders v as JSON, for the cache files and for logging.
++func jsonString(v any) string {
++	data, err := json.Marshal(v)
++	if err != nil {
++		return ""
++	}
++	return string(data)
++}
++
++// now formats a time for the UI, or "" for the zero time.
++func now(t time.Time) string {
++	if t.IsZero() {
++		return ""
++	}
++	return t.Format(time.RFC3339)
++}
++
++// cleanPath makes a netdisk path absolute and clean.
++func cleanPath(p string) string {
++	p = strings.TrimSpace(p)
++	if p == "" {
++		return "/"
++	}
++	if !strings.HasPrefix(p, "/") {
++		p = "/" + p
++	}
++	return path.Clean(p)
++}
++
++// Event is one SSE message.
++type Event struct {
++	Type string
++	Data any
++}
++
++// Hub fans events out to the web layer's SSE connections.
++type Hub struct {
++	mu     sync.Mutex
++	nextID int
++	subs   map[int]chan Event
++	closed bool
++}
++
++// NewHub makes an event hub.
++func NewHub() *Hub {
++	return &Hub{subs: map[int]chan Event{}}
++}
++
++// Subscribe registers a listener; the returned channel is closed when the
++// hub closes.
++func (h *Hub) Subscribe() (int, <-chan Event) {
++	ch := make(chan Event, 64)
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if h.closed {
++		close(ch)
++		return 0, ch
++	}
++	h.nextID++
++	id := h.nextID
++	h.subs[id] = ch
++	return id, ch
++}
++
++// Unsubscribe drops a listener.
++func (h *Hub) Unsubscribe(id int) {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if ch, ok := h.subs[id]; ok {
++		delete(h.subs, id)
++		close(ch)
++	}
++}
++
++// Publish sends e to every listener, dropping it for a listener whose
++// buffer is full instead of blocking the caller.
++func (h *Hub) Publish(e Event) {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	for _, ch := range h.subs {
++		select {
++		case ch <- e:
++		default:
++		}
++	}
++}
++
++// Close closes every listener channel.
++func (h *Hub) Close() {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if h.closed {
++		return
++	}
++	h.closed = true
++	for id, ch := range h.subs {
++		delete(h.subs, id)
++		close(ch)
++	}
++}
+diff --git a/internal/service/service_test.go b/internal/service/service_test.go
+new file mode 100644
+index 0000000..ce76110
+--- /dev/null
++++ b/internal/service/service_test.go
+@@ -0,0 +1,82 @@
++package service
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++)
++
++func TestUniqueName(t *testing.T) {
++	taken := map[string]bool{"a.txt": true, "a (1).txt": true}
++	if got := uniqueName("a.txt", taken); got != "a (2).txt" {
++		t.Errorf("uniqueName = %q, want a (2).txt", got)
++	}
++	taken = map[string]bool{"报告.pdf": true}
++	if got := uniqueName("报告.pdf", taken); got != "报告 (1).pdf" {
++		t.Errorf("uniqueName = %q, want 报告 (1).pdf", got)
++	}
++	taken = map[string]bool{"README": true}
++	if got := uniqueName("README", taken); got != "README (1)" {
++		t.Errorf("uniqueName = %q, want README (1)", got)
++	}
++}
++
++func TestSettingsRoundTrip(t *testing.T) {
++	dir := t.TempDir()
++	in := Settings{Threads: 8, Parallel: 3, Upload: 2, AccentColor: "#abcdef"}
++	in.Backup = BackupSettings{Auto: true, Interval: 60, Encrypt: true, EncryptMode: BackupModeBoth}
++	in.Backup.Folders = append(in.Backup.Folders, backup.Folder{Local: filepath.Join(dir, "docs")})
++	if err := in.Save(dir); err != nil {
++		t.Fatalf("Save: %v", err)
++	}
++	got := LoadSettings(dir)
++	if got.Threads != 8 || got.Parallel != 3 || got.Upload != 2 || got.AccentColor != "#abcdef" {
++		t.Errorf("settings round trip = %+v", got)
++	}
++	if !got.Backup.Auto || got.Backup.Interval != 60 || !got.Backup.Encrypt || got.Backup.EncryptMode != BackupModeBoth {
++		t.Errorf("backup settings round trip = %+v", got.Backup)
++	}
++	if len(got.Backup.Folders) != 1 || got.Backup.Folders[0].Local != filepath.Join(dir, "docs") {
++		t.Errorf("backup folders = %+v", got.Backup.Folders)
++	}
++	if got.ThreadsOrDefault() != 8 || got.ParallelOrDefault() != 3 || got.UploadOrDefault() != 2 {
++		t.Errorf("defaults apply over set values")
++	}
++	// 缺省值。
++	zero := Settings{}
++	if zero.ThreadsOrDefault() != DefaultThreads || zero.ParallelOrDefault() != DefaultParallel ||
++		zero.UploadOrDefault() != DefaultUpload || zero.PreviewMBOrDefault() != DefaultPreviewMB {
++		t.Errorf("defaults = %d/%d/%d/%d", zero.ThreadsOrDefault(), zero.ParallelOrDefault(), zero.UploadOrDefault(), zero.PreviewMBOrDefault())
++	}
++	if got := (Settings{}).BackupDest(); got != DefaultBackupDest {
++		t.Errorf("BackupDest = %q, want %q", got, DefaultBackupDest)
++	}
++}
++
++func TestCleanPath(t *testing.T) {
++	cases := map[string]string{
++		"":          "/",
++		"/":         "/",
++		"a/b":       "/a/b",
++		"/a//b/":    "/a/b",
++		"/照片/2024/": "/照片/2024",
++	}
++	for in, want := range cases {
++		if got := cleanPath(in); got != want {
++			t.Errorf("cleanPath(%q) = %q, want %q", in, got, want)
++		}
++	}
++}
++
++func TestLoadMissingSettings(t *testing.T) {
++	if got := LoadSettings(""); got.Threads != 0 {
++		t.Errorf("LoadSettings(\"\") = %+v", got)
++	}
++	dir := t.TempDir()
++	os.RemoveAll(dir)
++	if got := LoadSettings(dir); got.Threads != 0 {
++		t.Errorf("LoadSettings(missing) = %+v", got)
++	}
++}
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+new file mode 100644
+index 0000000..f12fb76
+--- /dev/null
++++ b/internal/service/settings.go
+@@ -0,0 +1,234 @@
++// Package service is BaiduNetGo's headless core: it holds the business state
++// the old MyGo UI kept in package app (session, settings, transfers, backup
++// runs, dedup scans, update checks) and exposes it to a UI over plain Go
++// values. internal/webapi turns those values into HTTP/JSON + SSE for the
++// Flutter frontend; nothing here imports a UI toolkit.
++package service
++
++import (
++	"encoding/json"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++	"github.com/pengstem/baidunetgo/internal/tune"
++)
++
++// Settings is the user's choices, kept as JSON in the data directory with
++// exactly the field names app/settings.go wrote, so a profile keeps its
++// settings whichever UI opened it last.
++type Settings struct {
++	MPV          string      `json:"mpv,omitempty"`
++	VideoApp     string      `json:"video_app,omitempty"`
++	ImageApp     string      `json:"image_app,omitempty"`
++	VideoQuality string      `json:"video_quality,omitempty"`
++	Mounts       []MountSpec `json:"mounts,omitempty"`
++	DownloadDir  string      `json:"download_dir,omitempty"`
++	Threads      int         `json:"threads,omitempty"`
++	Parallel     int         `json:"parallel,omitempty"`
++	Upload       int         `json:"upload,omitempty"`
++	PreviewMB    int         `json:"preview_mb,omitempty"`
++	DownLimit    int         `json:"down_limit,omitempty"`
++	UpLimit      int         `json:"up_limit,omitempty"`
++	Manual       bool        `json:"manual_transfer,omitempty"`
++	Tune         *TuneRecord `json:"tune,omitempty"`
++	SkipImport   bool        `json:"skip_pcs_import,omitempty"`
++	ShareDest    string      `json:"share_dest,omitempty"`
++	// FollowSystemFont, AutoUpdate: nil means yes, as the desktop app read
++	// them; kept so a profile round-trips unchanged.
++	FollowSystemFont *bool          `json:"follow_system_font,omitempty"`
++	AutoUpdate       *bool          `json:"auto_update,omitempty"`
++	UpdateURL        string         `json:"update_url,omitempty"`
++	UpdateChannel    string         `json:"update_channel,omitempty"`
++	AccentColor      string         `json:"accent_color,omitempty"`
++	Backup           BackupSettings `json:"backup,omitempty"`
++
++	// Keys the Android client keeps in the same file; the desktop app
++	// ignored unknown keys and so does this layer.
++	WifiOnly       *bool    `json:"wifi_only,omitempty"`
++	GalleryAuto    *bool    `json:"gallery_auto,omitempty"`
++	GalleryAlbums  []string `json:"gallery_albums,omitempty"`
++	GalleryEncrypt *bool    `json:"gallery_encrypt,omitempty"`
++}
++
++// MountSpec is one netdisk folder mounted under a local directory.
++type MountSpec struct {
++	Remote   string `json:"remote"`
++	Local    string `json:"local"`
++	ReadOnly bool   `json:"read_only,omitempty"`
++	Auto     bool   `json:"auto,omitempty"`
++}
++
++// TuneRecord is the last measurement of download speeds.
++type TuneRecord struct {
++	VIP    int          `json:"vip"`
++	Result *tune.Result `json:"result"`
++}
++
++// BackupSettings is the automatic folder backup's settings. The passphrase
++// is not here: it lives in backup-key.enc.
++type BackupSettings struct {
++	Auto        bool            `json:"auto,omitempty"`
++	Dest        string          `json:"dest,omitempty"`
++	Interval    int             `json:"interval,omitempty"`
++	Encrypt     bool            `json:"encrypt,omitempty"`
++	EncryptMode string          `json:"encrypt_mode,omitempty"`
++	Sign        bool            `json:"sign,omitempty"`
++	Folders     []backup.Folder `json:"folders,omitempty"`
++}
++
++// How an encrypted run encrypts; "" on an older settings file reads as the
++// passphrase-only mode.
++const (
++	BackupModePassphrase = "passphrase"
++	BackupModeKeys       = "keys"
++	BackupModeBoth       = "both"
++)
++
++// DefaultBackupDest is the netdisk folder backups go to when none was
++// chosen.
++const DefaultBackupDest = "/备份"
++
++// Defaults of the transfer settings, the same values app/settings.go used.
++const (
++	DefaultThreads   = 4
++	DefaultParallel  = 2
++	DefaultUpload    = 4
++	DefaultPreviewMB = 50
++)
++
++// settingsFile is where the JSON lives under the data directory.
++const settingsFile = "settings.json"
++
++// LoadSettings reads the settings file; a missing or corrupt file is the
++// zero Settings, as the desktop app read it.
++func LoadSettings(dataDir string) Settings {
++	var s Settings
++	if dataDir == "" {
++		return s
++	}
++	data, err := os.ReadFile(filepath.Join(dataDir, settingsFile))
++	if err != nil {
++		return s
++	}
++	_ = json.Unmarshal(data, &s)
++	return s
++}
++
++// Save writes the settings to the data directory atomically, 0600 like the
++// desktop app's file.
++func (s Settings) Save(dataDir string) error {
++	if dataDir == "" {
++		return errors.New("service: no data directory")
++	}
++	if err := os.MkdirAll(dataDir, 0o700); err != nil {
++		return err
++	}
++	data, err := json.MarshalIndent(s, "", "  ")
++	if err != nil {
++		return err
++	}
++	tmp := filepath.Join(dataDir, settingsFile+".tmp")
++	if err := os.WriteFile(tmp, data, 0o600); err != nil {
++		return err
++	}
++	return os.Rename(tmp, filepath.Join(dataDir, settingsFile))
++}
++
++// ThreadsOrDefault is the connections a download uses.
++func (s Settings) ThreadsOrDefault() int {
++	if s.Threads <= 0 {
++		return DefaultThreads
++	}
++	return s.Threads
++}
++
++// ParallelOrDefault is how many transfers run at once.
++func (s Settings) ParallelOrDefault() int {
++	if s.Parallel <= 0 {
++		return DefaultParallel
++	}
++	return s.Parallel
++}
++
++// UploadOrDefault is the connections an upload uses.
++func (s Settings) UploadOrDefault() int {
++	if s.Upload <= 0 {
++		return DefaultUpload
++	}
++	return s.Upload
++}
++
++// PreviewMBOrDefault bounds the text and pictures previewed in memory.
++func (s Settings) PreviewMBOrDefault() int {
++	if s.PreviewMB <= 0 {
++		return DefaultPreviewMB
++	}
++	return s.PreviewMB
++}
++
++// DownloadDirOrDefault is where downloads go when the user named none.
++func (s Settings) DownloadDirOrDefault() string {
++	if d := strings.TrimSpace(s.DownloadDir); d != "" {
++		return d
++	}
++	if home, err := os.UserHomeDir(); err == nil {
++		return filepath.Join(home, "Downloads")
++	}
++	return "."
++}
++
++// BackupDest is the netdisk destination, an absolute path.
++func (s Settings) BackupDest() string {
++	d := strings.TrimSpace(s.Backup.Dest)
++	if d == "" {
++		return DefaultBackupDest
++	}
++	if !strings.HasPrefix(d, "/") {
++		d = "/" + d
++	}
++	return d
++}
++
++// BackupFolderDest is where folder i is mirrored into: its own directory
++// when it has one, else the shared destination.
++func (s Settings) BackupFolderDest(i int) string {
++	if i < 0 || i >= len(s.Backup.Folders) {
++		return s.BackupDest()
++	}
++	d := strings.TrimSpace(s.Backup.Folders[i].Dest)
++	if d == "" {
++		return s.BackupDest()
++	}
++	if !strings.HasPrefix(d, "/") {
++		d = "/" + d
++	}
++	return d
++}
++
++// BackupConfiguredEncryptMode is the mode the user chose, whether or not
++// encryption is on; "" reads as passphrase-only.
++func (s Settings) BackupConfiguredEncryptMode() string {
++	switch s.Backup.EncryptMode {
++	case BackupModeKeys, BackupModeBoth:
++		return s.Backup.EncryptMode
++	default:
++		return BackupModePassphrase
++	}
++}
++
++// BackupEncryptMode is how runs encrypt now, "" for none.
++func (s Settings) BackupEncryptMode() string {
++	if !s.Backup.Encrypt {
++		return ""
++	}
++	return s.BackupConfiguredEncryptMode()
++}
++
++// BackupIntervals are the 间隔 choices, in minutes; 0 is only by hand.
++var BackupIntervals = []int{0, 15, 30, 60, 360, 1440}
++
++// BackupIntervalLabels name them for the UI.
++var BackupIntervalLabels = []string{"仅手动", "15 分钟", "30 分钟", "1 小时", "6 小时", "24 小时"}
+diff --git a/internal/service/transfers.go b/internal/service/transfers.go
+new file mode 100644
+index 0000000..ebd1c87
+--- /dev/null
++++ b/internal/service/transfers.go
+@@ -0,0 +1,273 @@
++package service
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"os"
++	"path"
++	"strings"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/baidu"
++	"github.com/pengstem/baidunetgo/internal/transfer"
++)
++
++// Transfer is one upload or download as the UI shows it.
++type Transfer struct {
++	ID       int64   `json:"id"`
++	Kind     string  `json:"kind"`  // "download" or "upload"
++	State    string  `json:"state"` // "queued", "running", "paused", "done", "failed"
++	Name     string  `json:"name"`
++	Remote   string  `json:"remote"`
++	Local    string  `json:"local"`
++	Size     int64   `json:"size"`
++	Done     int64   `json:"done"`
++	Speed    float64 `json:"speed"`
++	Err      string  `json:"err,omitempty"`
++	Created  string  `json:"created,omitempty"`
++	Finished string  `json:"finished,omitempty"`
++	Retries  int     `json:"retries,omitempty"`
++}
++
++// TransferState is the whole queue plus its counters.
++type TransferState struct {
++	Tasks  []Transfer `json:"tasks"`
++	Down   int        `json:"down"`
++	Up     int        `json:"up"`
++	Queued int        `json:"queued"`
++	Speed  float64    `json:"speed"`
++}
++
++// Transfers returns the queue.
++func (s *Service) Transfers() TransferState {
++	m := s.xferManager()
++	st := TransferState{Tasks: []Transfer{}}
++	if m == nil {
++		return st
++	}
++	tasks := m.Tasks()
++	out := make([]Transfer, 0, len(tasks))
++	for _, t := range tasks {
++		out = append(out, transferDTO(t))
++		switch t.State {
++		case transfer.Running:
++			if t.Kind == transfer.Download {
++				st.Down++
++			} else {
++				st.Up++
++			}
++			st.Speed += t.Speed
++		case transfer.Queued:
++			st.Queued++
++		}
++	}
++	st.Tasks = out
++	return st
++}
++
++// transferDTO converts one task.
++func transferDTO(t transfer.Task) Transfer {
++	kind := "download"
++	if t.Kind == transfer.Upload {
++		kind = "upload"
++	}
++	state := "queued"
++	switch t.State {
++	case transfer.Running:
++		state = "running"
++	case transfer.Paused:
++		state = "paused"
++	case transfer.Done:
++		state = "done"
++	case transfer.Failed:
++		state = "failed"
++	}
++	return Transfer{
++		ID: t.ID, Kind: kind, State: state, Name: t.Name, Remote: t.Remote, Local: t.Local,
++		Size: t.Size, Done: t.Done, Speed: t.Speed, Err: t.Err,
++		Created: now(t.Created), Finished: now(t.Finished), Retries: t.Retries,
++	}
++}
++
++// xferManager returns the queue, nil before signing in.
++func (s *Service) xferManager() *transfer.Manager {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.xfer
++}
++
++// publishTransfers pushes the queue to every UI.
++func (s *Service) publishTransfers() {
++	s.publish("transfers", s.Transfers())
++}
++
++// Upload queues local files into a netdisk directory.
++func (s *Service) Upload(locals []string, dir string) error {
++	m := s.xferManager()
++	if m == nil {
++		return ErrNotLoggedIn
++	}
++	if len(locals) == 0 {
++		return errors.New("没有选择文件")
++	}
++	clean := make([]string, 0, len(locals))
++	for _, p := range locals {
++		p = strings.TrimSpace(p)
++		if p != "" {
++			clean = append(clean, p)
++		}
++	}
++	if len(clean) == 0 {
++		return errors.New("没有选择文件")
++	}
++	// 同名文件不覆盖云端已有的那一份：默认改名成「name (1).ext」保留两者，
++	// 与桌面版「保留两者」的默认选择一致。目录按文件夹合并，不改名。
++	names := map[string]string{}
++	if c, err := s.client(); err == nil {
++		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
++		existing, lerr := c.List(ctx, cleanPath(dir), baidu.Order{By: "name"})
++		cancel()
++		if lerr == nil {
++			taken := map[string]bool{}
++			for _, f := range existing {
++				taken[f.Name] = true
++			}
++			for _, p := range clean {
++				st, serr := os.Stat(p)
++				if serr != nil || st.IsDir() {
++					continue
++				}
++				base := path.Base(p)
++				if !taken[base] {
++					taken[base] = true
++					continue
++				}
++				name := uniqueName(base, taken)
++				taken[name] = true
++				names[p] = name
++			}
++		}
++	}
++	m.AddUploads(clean, cleanPath(dir), names)
++	s.publishTransfers()
++	return nil
++}
++
++// uniqueName returns "name (1).ext", "name (2).ext", … the first name not
++// in taken, with taken updated by the caller.
++func uniqueName(name string, taken map[string]bool) string {
++	ext := ""
++	stem := name
++	if i := strings.LastIndex(name, "."); i > 0 {
++		stem, ext = name[:i], name[i:]
++	}
++	for n := 1; ; n++ {
++		candidate := fmt.Sprintf("%s (%d)%s", stem, n, ext)
++		if !taken[candidate] {
++			return candidate
++		}
++	}
++}
++
++// Download queues netdisk entries into a local directory; folders are
++// walked and their files queued.
++func (s *Service) Download(paths []string, dir string) error {
++	m := s.xferManager()
++	if m == nil {
++		return ErrNotLoggedIn
++	}
++	if len(paths) == 0 {
++		return errors.New("没有选择文件")
++	}
++	files := make([]baidu.File, 0, len(paths))
++	for _, p := range paths {
++		f, err := s.fileAt(p)
++		if err != nil {
++			return err
++		}
++		files = append(files, f)
++	}
++	if strings.TrimSpace(dir) == "" {
++		dir = s.Settings().DownloadDirOrDefault()
++	}
++	m.AddDownloads(files, dir)
++	s.publishTransfers()
++	return nil
++}
++
++// TransferAction is what a transfer button does.
++type TransferAction string
++
++const (
++	ActionPause  TransferAction = "pause"
++	ActionResume TransferAction = "resume"
++	ActionCancel TransferAction = "cancel"
++	ActionRetry  TransferAction = "retry"
++	ActionRemove TransferAction = "remove"
++)
++
++// Do transfers runs one action on each id.
++func (s *Service) DoTransfers(action TransferAction, ids []int64) error {
++	m := s.xferManager()
++	if m == nil {
++		return ErrNotLoggedIn
++	}
++	for _, id := range ids {
++		switch action {
++		case ActionPause:
++			m.Pause(id)
++		case ActionResume:
++			m.Resume(id)
++		case ActionCancel, ActionRemove:
++			m.Remove(id)
++		case ActionRetry:
++			m.Resume(id)
++		default:
++			return errors.New("未知的传输操作")
++		}
++	}
++	s.publishTransfers()
++	return nil
++}
++
++// ClearTransfers drops the finished tasks.
++func (s *Service) ClearTransfers() error {
++	m := s.xferManager()
++	if m == nil {
++		return ErrNotLoggedIn
++	}
++	m.ClearFinished()
++	s.publishTransfers()
++	return nil
++}
++
++// PauseAllTransfers pauses every running task.
++func (s *Service) PauseAllTransfers() {
++	if m := s.xferManager(); m != nil {
++		m.PauseAll()
++		s.publishTransfers()
++	}
++}
++
++// ResumeAllTransfers resumes every paused task.
++func (s *Service) ResumeAllTransfers() {
++	if m := s.xferManager(); m != nil {
++		m.ResumeAll()
++		s.publishTransfers()
++	}
++}
++
++// transferDownloadDir is where downloads go, for the settings page.
++func (s *Service) transferDownloadDir() string {
++	return s.Settings().DownloadDirOrDefault()
++}
++
++// fileForPath is used by the backup runner and the dedup page to turn a
++// netdisk path into an entry.
++func (s *Service) fileForPath(p string) (baidu.File, error) {
++	return s.fileAt(path.Clean(cleanPath(p)))
++}
++
++// timestamp is a small helper for the API's time fields.
++func timestamp(t time.Time) string { return now(t) }
+diff --git a/internal/service/updates.go b/internal/service/updates.go
+new file mode 100644
+index 0000000..8af047f
+--- /dev/null
++++ b/internal/service/updates.go
+@@ -0,0 +1,134 @@
++package service
++
++import (
++	"context"
++	"errors"
++	"os"
++	"sync"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/updates"
++)
++
++// UpdateInfo is what the 更新 section shows.
++type UpdateInfo struct {
++	Current    string `json:"current"`
++	Latest     string `json:"latest"`
++	Notes      string `json:"notes,omitempty"`
++	Newer      bool   `json:"newer"`
++	CanInstall bool   `json:"canInstall"`
++	Feed       string `json:"feed,omitempty"`
++	URL        string `json:"url,omitempty"`
++}
++
++// updateState is the check's state.
++type updateState struct {
++	mu       sync.Mutex
++	info     *updates.Info
++	busy     bool
++	err      string
++	file     string
++	progress float64
++}
++
++// updateFeed is the feed this build checks: the setting, else the feed
++// baked into the build.
++func (s *Service) updateFeed() string {
++	set := s.Settings()
++	if u := set.UpdateURL; u != "" {
++		return u
++	}
++	return updates.DefaultFeed()
++}
++
++// CheckUpdate asks the feed for a newer build.
++func (s *Service) CheckUpdate() (*UpdateInfo, error) {
++	feed := s.updateFeed()
++	if feed == "" {
++		return nil, updates.ErrNotConfigured
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	info, err := updates.Check(ctx, feed, s.version)
++	if err != nil {
++		return nil, err
++	}
++	s.updates.mu.Lock()
++	s.updates.info = info
++	s.updates.err = ""
++	s.updates.mu.Unlock()
++	return &UpdateInfo{
++		Current: s.version, Latest: info.Version, Notes: info.Notes, Newer: info.Newer,
++		CanInstall: updates.CanInstall(), Feed: feed, URL: info.URL,
++	}, nil
++}
++
++// DownloadUpdate fetches the newer build into the download directory and
++// reports progress as an SSE event.
++func (s *Service) DownloadUpdate() (string, error) {
++	s.updates.mu.Lock()
++	info := s.updates.info
++	if s.updates.busy {
++		s.updates.mu.Unlock()
++		return "", errors.New("正在下载更新")
++	}
++	if info == nil || !info.Newer {
++		s.updates.mu.Unlock()
++		return "", errors.New("没有可下载的更新，请先检查更新")
++	}
++	s.updates.busy = true
++	s.updates.progress = 0
++	s.updates.mu.Unlock()
++
++	dest := s.Settings().DownloadDirOrDefault()
++	os.MkdirAll(dest, 0o755)
++	var lastPub time.Time
++	path, err := updates.Download(context.Background(), info, dest, func(done, total int64) {
++		s.updates.mu.Lock()
++		if total > 0 {
++			s.updates.progress = float64(done) / float64(total)
++		}
++		pub := time.Since(lastPub) > 250*time.Millisecond
++		if pub {
++			lastPub = time.Now()
++		}
++		s.updates.mu.Unlock()
++		if pub {
++			s.publish("update", map[string]any{"progress": s.updateProgress()})
++		}
++	})
++	s.updates.mu.Lock()
++	s.updates.busy = false
++	if err != nil {
++		s.updates.err = err.Error()
++	}
++	s.updates.file = path
++	s.updates.mu.Unlock()
++	if err != nil {
++		return "", err
++	}
++	s.publish("update", map[string]any{"progress": 1.0, "file": path})
++	return path, nil
++}
++
++// updateProgress reads the download's progress.
++func (s *Service) updateProgress() float64 {
++	s.updates.mu.Lock()
++	defer s.updates.mu.Unlock()
++	return s.updates.progress
++}
++
++// InstallUpdate installs a downloaded package over the running app, on the
++// platforms that support it (Linux).
++func (s *Service) InstallUpdate() (string, error) {
++	s.updates.mu.Lock()
++	path := s.updates.file
++	s.updates.mu.Unlock()
++	if path == "" {
++		return "", errors.New("还没有下载更新包")
++	}
++	if !updates.CanInstall() {
++		return "", errors.New("这个平台需要手动安装下载好的更新包")
++	}
++	return updates.Install(path)
++}
+diff --git a/internal/webapi/doc.go b/internal/webapi/doc.go
+new file mode 100644
+index 0000000..cfe3f9e
+--- /dev/null
++++ b/internal/webapi/doc.go
+@@ -0,0 +1,5 @@
++// Package webapi is the HTTP/JSON face of the headless core: the Flutter
++// frontend calls it on every platform, and cmd/bngcore serves the same API
++// for debugging from a browser or curl. See docs/FLUTTER.md for the
++// endpoint list and the event stream.
++package webapi
+diff --git a/internal/webapi/server.go b/internal/webapi/server.go
+new file mode 100644
+index 0000000..4bf22c9
+--- /dev/null
++++ b/internal/webapi/server.go
+@@ -0,0 +1,1075 @@
++// Package webapi exposes the headless core over HTTP/JSON on the loopback
++// interface, with a token the UI is given at startup and an SSE stream of
++// state changes. It is what the Flutter frontend talks to on every
++// platform; the Go core runs in the same process (Android via c-shared, the
++// desktop through the same library) or as cmd/bngcore for debugging.
++package webapi
++
++import (
++	"bufio"
++	"crypto/rand"
++	"encoding/base64"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"io"
++	"log"
++	"net"
++	"net/http"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++	"github.com/pengstem/baidunetgo/internal/service"
++)
++
++// Server serves the core's API.
++type Server struct {
++	svc   *service.Service
++	token string
++	mux   *http.ServeMux
++	ln    net.Listener
++	srv   *http.Server
++}
++
++// Start listens on a random loopback port and serves the core's API.
++func Start(svc *service.Service) (*Server, error) {
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		return nil, err
++	}
++	s := &Server{
++		svc:   svc,
++		token: randomToken(),
++		mux:   http.NewServeMux(),
++		ln:    ln,
++	}
++	s.routes()
++	s.srv = &http.Server{
++		Handler:           s.withAuth(s.mux),
++		ReadHeaderTimeout: 10 * time.Second,
++	}
++	go func() {
++		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
++			log.Printf("webapi: serve: %v", err)
++		}
++	}()
++	return s, nil
++}
++
++// Port is the port the API listens on.
++func (s *Server) Port() int {
++	if a, ok := s.ln.Addr().(*net.TCPAddr); ok {
++		return a.Port
++	}
++	return 0
++}
++
++// Token is the access token every request must carry.
++func (s *Server) Token() string { return s.token }
++
++// URL is where the API answers.
++func (s *Server) URL() string {
++	return "http://" + s.ln.Addr().String()
++}
++
++// Close stops the server.
++func (s *Server) Close() error { return s.srv.Close() }
++
++// randomToken makes a token no other program can guess.
++func randomToken() string {
++	b := make([]byte, 24)
++	rand.Read(b)
++	return hex.EncodeToString(b)
++}
++
++// withAuth checks the token, except on the ping route the UI uses to detect
++// the backend before it knows anything else.
++func (s *Server) withAuth(next http.Handler) http.Handler {
++	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/api/ping" {
++			next.ServeHTTP(w, r)
++			return
++		}
++		if r.Header.Get("X-BNG-Token") != s.token {
++			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
++			return
++		}
++		next.ServeHTTP(w, r)
++	})
++}
++
++// routes registers every endpoint.
++func (s *Server) routes() {
++	m := s.mux
++	m.HandleFunc("/api/ping", s.handlePing)
++	m.HandleFunc("/api/status", s.handleStatus)
++	m.HandleFunc("/api/events", s.handleEvents)
++
++	m.HandleFunc("/api/login/cookie", s.handleLoginCookie)
++	m.HandleFunc("/api/login/qr", s.handleLoginQR)
++	m.HandleFunc("/api/login/qr/poll", s.handleLoginQRPoll)
++	m.HandleFunc("/api/login/fake", s.handleLoginFake)
++	m.HandleFunc("/api/logout", s.handleLogout)
++
++	m.HandleFunc("/api/user", s.handleUser)
++	m.HandleFunc("/api/settings", s.handleSettings)
++
++	m.HandleFunc("/api/list", s.handleList)
++	m.HandleFunc("/api/search", s.handleSearch)
++	m.HandleFunc("/api/detail", s.handleDetail)
++	m.HandleFunc("/api/preview", s.handlePreview)
++	m.HandleFunc("/api/localfs", s.handleLocalFS)
++	m.HandleFunc("/api/video/session", s.handleVideoSession)
++	m.HandleFunc("/api/mkdir", s.handleMkdir)
++	m.HandleFunc("/api/rename", s.handleRename)
++	m.HandleFunc("/api/move", s.handleMove)
++	m.HandleFunc("/api/copy", s.handleCopy)
++	m.HandleFunc("/api/delete", s.handleDelete)
++	m.HandleFunc("/api/recycle", s.handleRecycle)
++	m.HandleFunc("/api/recycle/restore", s.handleRecycleRestore)
++	m.HandleFunc("/api/recycle/purge", s.handleRecyclePurge)
++	m.HandleFunc("/api/recycle/empty", s.handleRecycleEmpty)
++	m.HandleFunc("/api/shares", s.handleShares)
++	m.HandleFunc("/api/shares/cancel", s.handleSharesCancel)
++	m.HandleFunc("/api/share/open", s.handleShareOpen)
++	m.HandleFunc("/api/share/list", s.handleShareList)
++	m.HandleFunc("/api/share/save", s.handleShareSave)
++	m.HandleFunc("/api/offline", s.handleOffline)
++	m.HandleFunc("/api/offline/cancel", s.handleOfflineCancel)
++	m.HandleFunc("/api/offline/delete", s.handleOfflineDelete)
++
++	m.HandleFunc("/api/upload", s.handleUpload)
++	m.HandleFunc("/api/download", s.handleDownload)
++	m.HandleFunc("/api/transfers", s.handleTransfers)
++	m.HandleFunc("/api/transfers/action", s.handleTransferAction)
++	m.HandleFunc("/api/transfers/clear", s.handleTransfersClear)
++	m.HandleFunc("/api/transfers/pause-all", s.handleTransfersPauseAll)
++	m.HandleFunc("/api/transfers/resume-all", s.handleTransfersResumeAll)
++
++	m.HandleFunc("/api/backup", s.handleBackup)
++	m.HandleFunc("/api/backup/run", s.handleBackupRun)
++	m.HandleFunc("/api/backup/cancel", s.handleBackupCancel)
++	m.HandleFunc("/api/backup/passphrase", s.handleBackupPassphrase)
++	m.HandleFunc("/api/backup/keys/import", s.handleBackupKeyImport)
++	m.HandleFunc("/api/backup/keys/remove", s.handleBackupKeyRemove)
++	m.HandleFunc("/api/backup/keys/generate", s.handleBackupKeyGenerate)
++	m.HandleFunc("/api/backup/conflicts", s.handleBackupConflicts)
++
++	m.HandleFunc("/api/dedup", s.handleDedup)
++	m.HandleFunc("/api/dedup/scan", s.handleDedupScan)
++	m.HandleFunc("/api/dedup/delete", s.handleDedupDelete)
++	m.HandleFunc("/api/dedup/cancel", s.handleDedupCancel)
++
++	m.HandleFunc("/api/updates/check", s.handleUpdatesCheck)
++	m.HandleFunc("/api/updates/download", s.handleUpdatesDownload)
++	m.HandleFunc("/api/updates/install", s.handleUpdatesInstall)
++}
++
++// --- helpers ---------------------------------------------------------
++
++// writeJSON answers with v.
++func writeJSON(w http.ResponseWriter, v any) {
++	w.Header().Set("Content-Type", "application/json; charset=utf-8")
++	w.Header().Set("Cache-Control", "no-store")
++	if err := json.NewEncoder(w).Encode(v); err != nil {
++		log.Printf("webapi: encode: %v", err)
++	}
++}
++
++// fail answers with an error the UI shows as is.
++func fail(w http.ResponseWriter, err error) {
++	status := http.StatusBadRequest
++	if errors.Is(err, service.ErrNotLoggedIn) {
++		status = http.StatusUnauthorized
++	}
++	w.Header().Set("Content-Type", "application/json; charset=utf-8")
++	w.WriteHeader(status)
++	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
++}
++
++// decode reads a JSON body into v.
++func decode(r *http.Request, v any) error {
++	defer r.Body.Close()
++	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
++	if err != nil {
++		return err
++	}
++	if len(data) == 0 {
++		return nil
++	}
++	return json.Unmarshal(data, v)
++}
++
++// query returns a query parameter with a default.
++func query(r *http.Request, name, def string) string {
++	if v := r.URL.Query().Get(name); v != "" {
++		return v
++	}
++	return def
++}
++
++// wantMethod rejects a request of the wrong method.
++func wantMethod(w http.ResponseWriter, r *http.Request, method string) bool {
++	if r.Method != method {
++		w.Header().Set("Allow", method)
++		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
++		return false
++	}
++	return true
++}
++
++// --- status and login ------------------------------------------------
++
++func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
++	writeJSON(w, map[string]any{"ok": true, "version": s.svc.Version()})
++}
++
++func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	writeJSON(w, s.svc.Status())
++}
++
++func (s *Server) handleUser(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	writeJSON(w, s.svc.Status())
++}
++
++func (s *Server) handleLoginCookie(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Cookie string `json:"cookie"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.SignInCookie(body.Cookie); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Status())
++}
++
++func (s *Server) handleLoginQR(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	q, err := s.svc.StartQR()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{
++		"image":   base64.StdEncoding.EncodeToString(q.Image),
++		"created": q.Created,
++	})
++}
++
++func (s *Server) handleLoginQRPoll(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	state, err := s.svc.PollQR()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"state": string(state), "status": s.svc.Status()})
++}
++
++func (s *Server) handleLoginFake(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	if err := s.svc.SignInFake(); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Status())
++}
++
++func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	if err := s.svc.SignOut(); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Status())
++}
++
++// --- settings --------------------------------------------------------
++
++func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
++	switch r.Method {
++	case http.MethodGet:
++		writeJSON(w, s.svc.Settings())
++	case http.MethodPatch, http.MethodPut, http.MethodPost:
++		var next service.Settings
++		if err := decode(r, &next); err != nil {
++			fail(w, err)
++			return
++		}
++		if err := s.svc.UpdateSettings(func(st *service.Settings) { *st = next }); err != nil {
++			fail(w, err)
++			return
++		}
++		writeJSON(w, s.svc.Settings())
++	default:
++		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
++	}
++}
++
++// --- files -----------------------------------------------------------
++
++func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	dir := query(r, "dir", "/")
++	by := query(r, "by", "name")
++	desc := query(r, "desc", "0") == "1" || query(r, "desc", "") == "true"
++	files, err := s.svc.List(dir, by, desc)
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"dir": dir, "files": files})
++}
++
++func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	files, more, err := s.svc.Search(query(r, "dir", "/"), query(r, "q", ""))
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"files": files, "more": more})
++}
++
++func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	f, err := s.svc.Detail(query(r, "path", ""))
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, f)
++}
++
++func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	p, err := s.svc.Preview(query(r, "path", ""))
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, p)
++}
++
++func (s *Server) handleLocalFS(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	listing, err := s.svc.LocalFS(query(r, "path", ""), query(r, "files", "") == "1")
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, listing)
++}
++
++func (s *Server) handleVideoSession(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Path string `json:"path"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	qualities, err := s.svc.VideoSession(body.Path)
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"qualities": qualities})
++}
++
++func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Dir  string `json:"dir"`
++		Name string `json:"name"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.Mkdir(body.Dir, body.Name); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Path string `json:"path"`
++		Name string `json:"name"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.Rename(body.Path, body.Name); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
++	s.handlePathsOp(w, r, s.svc.Move)
++}
++
++func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
++	s.handlePathsOp(w, r, s.svc.Copy)
++}
++
++func (s *Server) handlePathsOp(w http.ResponseWriter, r *http.Request, fn func([]string, string) error) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Paths []string `json:"paths"`
++		Dir   string   `json:"dir"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := fn(body.Paths, body.Dir); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Paths []string `json:"paths"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.Delete(body.Paths); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleRecycle(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	items, err := s.svc.Recycle()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"items": items})
++}
++
++func (s *Server) handleRecycleRestore(w http.ResponseWriter, r *http.Request) {
++	s.handleIDs(w, r, s.svc.RestoreRecycle)
++}
++
++func (s *Server) handleRecyclePurge(w http.ResponseWriter, r *http.Request) {
++	s.handleIDs(w, r, s.svc.PurgeRecycle)
++}
++
++func (s *Server) handleRecycleEmpty(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	if err := s.svc.EmptyRecycle(); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleIDs(w http.ResponseWriter, r *http.Request, fn func([]int64) error) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		IDs []int64 `json:"ids"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := fn(body.IDs); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleShares(w http.ResponseWriter, r *http.Request) {
++	switch r.Method {
++	case http.MethodGet:
++		items, err := s.svc.Shares()
++		if err != nil {
++			fail(w, err)
++			return
++		}
++		writeJSON(w, map[string]any{"items": items})
++	case http.MethodPost:
++		var body struct {
++			Paths []string `json:"paths"`
++			Pwd   string   `json:"pwd"`
++			Days  int      `json:"days"`
++		}
++		if err := decode(r, &body); err != nil {
++			fail(w, err)
++			return
++		}
++		link, err := s.svc.CreateShare(body.Paths, body.Pwd, body.Days)
++		if err != nil {
++			fail(w, err)
++			return
++		}
++		writeJSON(w, map[string]any{"link": link})
++	default:
++		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
++	}
++}
++
++func (s *Server) handleSharesCancel(w http.ResponseWriter, r *http.Request) {
++	s.handleIDs(w, r, s.svc.CancelShares)
++}
++
++func (s *Server) handleShareOpen(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Link string `json:"link"`
++		Pwd  string `json:"pwd"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	sh, err := s.svc.OpenShare(body.Link, body.Pwd)
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, sh)
++}
++
++func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	files, err := s.svc.ShareList(query(r, "token", ""), query(r, "dir", "/"))
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"files": files})
++}
++
++func (s *Server) handleShareSave(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Token string  `json:"token"`
++		FsIDs []int64 `json:"fsIds"`
++		Dir   string  `json:"dir"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	n, err := s.svc.SaveShared(body.Token, body.FsIDs, body.Dir)
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"saved": n})
++}
++
++func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request) {
++	switch r.Method {
++	case http.MethodGet:
++		items, err := s.svc.Offlines()
++		if err != nil {
++			fail(w, err)
++			return
++		}
++		writeJSON(w, map[string]any{"items": items})
++	case http.MethodPost:
++		var body struct {
++			Source string `json:"source"`
++			Dir    string `json:"dir"`
++		}
++		if err := decode(r, &body); err != nil {
++			fail(w, err)
++			return
++		}
++		if err := s.svc.AddOffline(body.Source, body.Dir); err != nil {
++			fail(w, err)
++			return
++		}
++		writeJSON(w, map[string]bool{"ok": true})
++	default:
++		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
++	}
++}
++
++func (s *Server) handleOfflineCancel(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		ID int64 `json:"id"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.CancelOffline(body.ID); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++func (s *Server) handleOfflineDelete(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		ID int64 `json:"id"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.DeleteOffline(body.ID); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++// --- transfers -------------------------------------------------------
++
++func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Locals []string `json:"locals"`
++		Dir    string   `json:"dir"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.Upload(body.Locals, body.Dir); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Transfers())
++}
++
++func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Paths []string `json:"paths"`
++		Dir   string   `json:"dir"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.Download(body.Paths, body.Dir); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Transfers())
++}
++
++func (s *Server) handleTransfers(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	writeJSON(w, s.svc.Transfers())
++}
++
++func (s *Server) handleTransferAction(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Action string  `json:"action"`
++		IDs    []int64 `json:"ids"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.DoTransfers(service.TransferAction(body.Action), body.IDs); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Transfers())
++}
++
++func (s *Server) handleTransfersClear(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	if err := s.svc.ClearTransfers(); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.Transfers())
++}
++
++func (s *Server) handleTransfersPauseAll(w http.ResponseWriter, r *http.Request) {
++	s.svc.PauseAllTransfers()
++	writeJSON(w, s.svc.Transfers())
++}
++
++func (s *Server) handleTransfersResumeAll(w http.ResponseWriter, r *http.Request) {
++	s.svc.ResumeAllTransfers()
++	writeJSON(w, s.svc.Transfers())
++}
++
++// --- backup ----------------------------------------------------------
++
++func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	writeJSON(w, s.svc.BackupStatus())
++}
++
++func (s *Server) handleBackupRun(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Folders []backup.Folder `json:"folders"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.StartBackup(body.Folders); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.BackupStatus())
++}
++
++func (s *Server) handleBackupCancel(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	s.svc.CancelBackup()
++	writeJSON(w, s.svc.BackupStatus())
++}
++
++func (s *Server) handleBackupPassphrase(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Passphrase string `json:"passphrase"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.SetBackupPassphrase(body.Passphrase); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.BackupStatus())
++}
++
++func (s *Server) handleBackupKeyImport(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Kind       string `json:"kind"`
++		Data       string `json:"data"`
++		Passphrase string `json:"passphrase"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.ImportBackupKey(body.Kind, body.Data, body.Passphrase); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.BackupStatus())
++}
++
++func (s *Server) handleBackupKeyRemove(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Kind string `json:"kind"`
++		ID   string `json:"id"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.RemoveBackupKey(body.Kind, body.ID); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.BackupStatus())
++}
++
++func (s *Server) handleBackupKeyGenerate(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Name       string `json:"name"`
++		Email      string `json:"email"`
++		Passphrase string `json:"passphrase"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	pub, err := s.svc.GenerateBackupKeyPair(body.Name, body.Email, body.Passphrase)
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"public": pub, "status": s.svc.BackupStatus()})
++}
++
++func (s *Server) handleBackupConflicts(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		RunID     uint64 `json:"runId"`
++		Decisions []int  `json:"decisions"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.ResolveBackupConflicts(body.RunID, body.Decisions); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]bool{"ok": true})
++}
++
++// --- dedup -----------------------------------------------------------
++
++func (s *Server) handleDedup(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	writeJSON(w, s.svc.DedupStatus())
++}
++
++func (s *Server) handleDedupScan(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Root string `json:"root"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	if err := s.svc.ScanDuplicates(body.Root); err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, s.svc.DedupStatus())
++}
++
++func (s *Server) handleDedupDelete(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	var body struct {
++		Paths []string `json:"paths"`
++	}
++	if err := decode(r, &body); err != nil {
++		fail(w, err)
++		return
++	}
++	n, err := s.svc.DeleteDuplicates(body.Paths)
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"deleted": n, "status": s.svc.DedupStatus()})
++}
++
++func (s *Server) handleDedupCancel(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	s.svc.CancelDedup()
++	writeJSON(w, s.svc.DedupStatus())
++}
++
++// --- updates ---------------------------------------------------------
++
++func (s *Server) handleUpdatesCheck(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodGet) {
++		return
++	}
++	info, err := s.svc.CheckUpdate()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, info)
++}
++
++func (s *Server) handleUpdatesDownload(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	path, err := s.svc.DownloadUpdate()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"file": path})
++}
++
++func (s *Server) handleUpdatesInstall(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	path, err := s.svc.InstallUpdate()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, map[string]any{"file": path})
++}
++
++// --- events ----------------------------------------------------------
++
++// handleEvents streams state changes as server-sent events. A subscriber
++// that goes away is dropped; the UI reconnects after a second.
++func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
++	flusher, ok := w.(http.Flusher)
++	if !ok {
++		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
++		return
++	}
++	h := w.Header()
++	h.Set("Content-Type", "text/event-stream; charset=utf-8")
++	h.Set("Cache-Control", "no-store")
++	h.Set("Connection", "keep-alive")
++	h.Set("X-Accel-Buffering", "no")
++	w.WriteHeader(http.StatusOK)
++	flusher.Flush()
++
++	id, ch := s.svc.Hub().Subscribe()
++	defer s.svc.Hub().Unsubscribe(id)
++
++	bw := bufio.NewWriter(w)
++	// The first event is the state as it is now, so a UI that just
++	// connected does not wait for the next change.
++	writeSSE(bw, "status", s.svc.Status())
++	bw.Flush()
++	flusher.Flush()
++
++	keep := time.NewTicker(20 * time.Second)
++	defer keep.Stop()
++	for {
++		select {
++		case <-r.Context().Done():
++			return
++		case <-keep.C:
++			io.WriteString(bw, ": keep-alive\n\n")
++			if bw.Flush() != nil {
++				return
++			}
++			flusher.Flush()
++		case ev, ok := <-ch:
++			if !ok {
++				return
++			}
++			writeSSE(bw, ev.Type, ev.Data)
++			if err := bw.Flush(); err != nil {
++				return
++			}
++			flusher.Flush()
++		}
++	}
++}
++
++// writeSSE writes one event.
++func writeSSE(w *bufio.Writer, typ string, data any) {
++	payload, err := json.Marshal(data)
++	if err != nil {
++		return
++	}
++	if typ != "" {
++		w.WriteString("event: ")
++		w.WriteString(typ)
++		w.WriteString("\n")
++	}
++	w.WriteString("data: ")
++	w.Write(payload)
++	w.WriteString("\n\n")
++}
+diff --git a/internal/webapi/server_test.go b/internal/webapi/server_test.go
+new file mode 100644
+index 0000000..20f08be
+--- /dev/null
++++ b/internal/webapi/server_test.go
+@@ -0,0 +1,203 @@
++package webapi
++
++import (
++	"bufio"
++	"bytes"
++	"encoding/json"
++	"net/http"
++	"net/url"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/service"
++)
++
++// startTestCore starts a core signed in to the fake netdisk and its API,
++// returning the API and a client that carries the token.
++func startTestCore(t *testing.T) (*Server, *http.Client, string) {
++	t.Helper()
++	svc, err := service.New(service.Config{DataDir: t.TempDir(), Fake: true, Version: "test"})
++	if err != nil {
++		t.Fatalf("service.New: %v", err)
++	}
++	api, err := Start(svc)
++	if err != nil {
++		t.Fatalf("webapi.Start: %v", err)
++	}
++	t.Cleanup(func() {
++		api.Close()
++		svc.Close()
++	})
++	svc.Start()
++	base := api.URL()
++
++	// Wait for the fake sign-in.
++	deadline := time.Now().Add(15 * time.Second)
++	for time.Now().Before(deadline) {
++		var st service.Status
++		if err := getJSON(t, api, base+"/api/status", &st); err == nil && st.Phase == service.PhaseReady {
++			return api, http.DefaultClient, base
++		}
++		time.Sleep(50 * time.Millisecond)
++	}
++	t.Fatalf("the core never signed in to the fake netdisk")
++	return nil, nil, ""
++}
++
++// getJSON reads body into v with the token.
++func getJSON(t *testing.T, api *Server, url string, v any) error {
++	t.Helper()
++	req, err := http.NewRequest(http.MethodGet, url, nil)
++	if err != nil {
++		return err
++	}
++	req.Header.Set("X-BNG-Token", api.Token())
++	res, err := http.DefaultClient.Do(req)
++	if err != nil {
++		return err
++	}
++	defer res.Body.Close()
++	return json.NewDecoder(res.Body).Decode(v)
++}
++
++// postJSON sends body as JSON with the token and decodes the answer.
++func postJSON(t *testing.T, api *Server, url string, body, v any) error {
++	t.Helper()
++	data, err := json.Marshal(body)
++	if err != nil {
++		return err
++	}
++	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
++	if err != nil {
++		return err
++	}
++	req.Header.Set("X-BNG-Token", api.Token())
++	req.Header.Set("Content-Type", "application/json")
++	res, err := http.DefaultClient.Do(req)
++	if err != nil {
++		return err
++	}
++	defer res.Body.Close()
++	return json.NewDecoder(res.Body).Decode(v)
++}
++
++func TestFakeCoreFiles(t *testing.T) {
++	api, _, base := startTestCore(t)
++
++	var list struct {
++		Files []service.File `json:"files"`
++	}
++	if err := getJSON(t, api, base+"/api/list?dir=/", &list); err != nil {
++		t.Fatalf("list: %v", err)
++	}
++	if len(list.Files) == 0 {
++		t.Fatalf("the fake netdisk listed no files")
++	}
++
++	// A new folder shows up, and deleting it takes it away.
++	var ok map[string]bool
++	if err := postJSON(t, api, base+"/api/mkdir", map[string]string{"dir": "/", "name": "测试目录"}, &ok); err != nil {
++		t.Fatalf("mkdir: %v", err)
++	}
++	if err := getJSON(t, api, base+"/api/list?dir=/", &list); err != nil {
++		t.Fatalf("list after mkdir: %v", err)
++	}
++	found := false
++	for _, f := range list.Files {
++		if f.Name == "测试目录" {
++			found = true
++			if !f.IsDir {
++				t.Errorf("the new folder is not a directory")
++			}
++		}
++	}
++	if !found {
++		t.Fatalf("mkdir made no entry")
++	}
++	if err := postJSON(t, api, base+"/api/delete", map[string]any{"paths": []string{"/测试目录"}}, &ok); err != nil {
++		t.Fatalf("delete: %v", err)
++	}
++}
++
++func TestFakeCoreSearchAndPreview(t *testing.T) {
++	api, _, base := startTestCore(t)
++	var found struct {
++		Files []service.File `json:"files"`
++		More  bool           `json:"more"`
++	}
++	if err := getJSON(t, api, base+"/api/search?dir=/&q=.", &found); err != nil {
++		t.Fatalf("search: %v", err)
++	}
++	if len(found.Files) == 0 {
++		t.Fatalf("search found nothing")
++	}
++	var list struct {
++		Files []service.File `json:"files"`
++	}
++	getJSON(t, api, base+"/api/list?dir=/", &list)
++	for _, f := range list.Files {
++		if f.IsDir {
++			continue
++		}
++		var pv service.Preview
++		if err := getJSON(t, api, base+"/api/preview?path="+urlPath(f.Path), &pv); err != nil {
++			t.Fatalf("preview %s: %v", f.Path, err)
++		}
++		if pv.Kind == "" {
++			t.Fatalf("preview of %s has no kind", f.Path)
++		}
++	}
++}
++
++func TestFakeCoreEventsStream(t *testing.T) {
++	api, _, base := startTestCore(t)
++	req, err := http.NewRequest(http.MethodGet, base+"/api/events", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	req.Header.Set("X-BNG-Token", api.Token())
++	res, err := http.DefaultClient.Do(req)
++	if err != nil {
++		t.Fatalf("events: %v", err)
++	}
++	defer res.Body.Close()
++	if res.StatusCode != http.StatusOK {
++		t.Fatalf("events status %d", res.StatusCode)
++	}
++	sc := bufio.NewScanner(res.Body)
++	sc.Buffer(make([]byte, 64<<10), 256<<10)
++	got := ""
++	for sc.Scan() {
++		line := sc.Text()
++		if strings.HasPrefix(line, "event: ") {
++			got = strings.TrimPrefix(line, "event: ")
++			break
++		}
++	}
++	if got == "" {
++		t.Fatalf("the event stream sent no event")
++	}
++	if got != "status" {
++		t.Errorf("first event = %q, want status", got)
++	}
++}
++
++func TestTokenRequired(t *testing.T) {
++	api, _, base := startTestCore(t)
++	res, err := http.Get(base + "/api/list?dir=/")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer res.Body.Close()
++	if res.StatusCode != http.StatusForbidden {
++		t.Errorf("a tokenless request got %d, want 403", res.StatusCode)
++	}
++	var ping map[string]any
++	if err := getJSON(t, api, base+"/api/ping", &ping); err != nil {
++		t.Errorf("ping without a token: %v", err)
++	}
++}
++
++// urlPath escapes a netdisk path for a query string.
++func urlPath(p string) string { return url.QueryEscape(p) }
+diff --git a/tools/build-bngcore-android.sh b/tools/build-bngcore-android.sh
+new file mode 100755
+index 0000000..d445ff5
+--- /dev/null
++++ b/tools/build-bngcore-android.sh
+@@ -0,0 +1,52 @@
++#!/usr/bin/env bash
++# 把 Go 核心交叉编译成 Android 的 c-shared 库（libbngcore.so），并放进
++# Flutter 工程的 jniLibs，供 dart:ffi 在同一个进程里加载。
++#
++# 用法：tools/build-bngcore-android.sh [输出目录] [abi...]
++#   默认输出 flutter/android/app/src/main/jniLibs，ABI 为 arm64-v8a 与 x86_64。
++# 环境：ANDROID_HOME（默认 <repo>/.toolchain/android-sdk）、ANDROID_NDK_HOME
++#       （默认 $ANDROID_HOME/ndk/28.0.13004108）、API 级别默认 26。
++set -euo pipefail
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++OUT="${1:-$ROOT/flutter/android/app/src/main/jniLibs}"
++shift || true
++ABIS=("$@")
++if [[ ${#ABIS[@]} -eq 0 ]]; then
++    ABIS=(arm64-v8a x86_64)
++fi
++
++if [[ -z "${ANDROID_HOME:-}" && -d "$ROOT/../../.toolchain/android-sdk" ]]; then
++    export ANDROID_HOME="$ROOT/../../.toolchain/android-sdk"
++fi
++if [[ -z "${ANDROID_HOME:-}" ]]; then
++    echo "ANDROID_HOME is not set" >&2
++    exit 1
++fi
++NDK="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.0.13004108}"
++if [[ ! -d "$NDK" ]]; then
++    echo "NDK not found: $NDK" >&2
++    exit 1
++fi
++TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
++API="${ANDROID_API:-26}"
++
++mkdir -p "$OUT"
++for abi in "${ABIS[@]}"; do
++    case "$abi" in
++        arm64-v8a) goarch=arm64; cc="$TOOLCHAIN/aarch64-linux-android$API-clang" ;;
++        armeabi-v7a) goarch=arm; cc="$TOOLCHAIN/armv7a-linux-androideabi$API-clang" ;;
++        x86_64) goarch=amd64; cc="$TOOLCHAIN/x86_64-linux-android$API-clang" ;;
++        x86) goarch=386; cc="$TOOLCHAIN/i686-linux-android$API-clang" ;;
++        *) echo "unknown ABI: $abi" >&2; exit 1 ;;
++    esac
++    mkdir -p "$OUT/$abi"
++    echo "building libbngcore.so for $abi ($goarch)"
++    (cd "$ROOT" && CGO_ENABLED=1 GOOS=android GOARCH="$goarch" CC="$cc" \
++        go build -buildmode=c-shared -trimpath -ldflags "-s -w" \
++        -o "$OUT/$abi/libbngcore.so" ./cmd/bngcorelib)
++    if command -v llvm-strip >/dev/null 2>&1; then
++        llvm-strip --strip-unneeded "$OUT/$abi/libbngcore.so" 2>/dev/null || true
++    fi
++done
++ls -lh "$OUT"/*/libbngcore.so
+diff --git a/tools/build-bngcore-desktop.sh b/tools/build-bngcore-desktop.sh
+new file mode 100755
+index 0000000..6cc4244
+--- /dev/null
++++ b/tools/build-bngcore-desktop.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# 把 Go 核心编译成桌面的共享库（libbngcore.so），放在 Flutter 可执行文件旁边，
++# 由 dart:ffi 在同一个进程里加载。
++set -euo pipefail
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++OUT="${1:-$ROOT/build}"
++mkdir -p "$OUT"
++cd "$ROOT"
++CGO_ENABLED=1 go build -buildmode=c-shared -trimpath -ldflags "-s -w" \
++    -o "$OUT/libbngcore.so" ./cmd/bngcorelib
++ls -lh "$OUT/libbngcore.so"
+-- 
+2.56.1
+

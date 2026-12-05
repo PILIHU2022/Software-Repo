@@ -1,0 +1,174 @@
+name: BaiduNetGo Flutter build
+
+# Builds the Flutter rewrite of BaiduNetGo from the same patch queue the
+# desktop workflow replays (desktop/baidunetgo/patches): the Go core is
+# compiled into libbngcore.so (c-shared) and the Flutter UI talks to it over
+# loopback HTTP. The Android job produces a signed APK; the Linux job produces
+# a desktop bundle with the library installed beside the executable.
+#
+# This pipeline only builds artifacts (workflow artifacts, 90 days). Publishing
+# the Flutter APK to the F-Droid repository/release feed is left to the
+# existing baidunetgo.yml pipeline until the Flutter client replaces the
+# Compose one; see docs/FLUTTER.md in the upstream tree for the status.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'desktop/baidunetgo/**'
+      - 'scripts/build-baidunetgo-flutter.sh'
+      - '.github/workflows/baidunetgo-flutter.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: baidunetgo-flutter
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Core and UI tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare the patched tree
+        run: ./scripts/build-baidunetgo.sh --prepare
+
+      # 核心的行为由 Go 测试守住（假网盘端到端、挂载、冲突、撤销），界面由
+      # widget 测试守住（返回键、长按详情、视频页控件、冲突弹窗、工具条布局）。
+      # 版本号决定无损更新能不能装上去（versionCode 必须一次比一次大），单独回归。
+      - name: Test the version scheme
+        run: ./scripts/test-baidunetgo-version.sh
+
+      - name: Test the Go core
+        run: |
+          cd .cache/work/baidunetgo
+          go vet ./internal/... ./cmd/...
+          go test ./internal/... ./cmd/...
+
+      - name: Test the Flutter UI
+        run: |
+          cd .cache/work/baidunetgo/flutter
+          flutter pub get --offline || flutter pub get
+          flutter test
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare the patched tree
+        run: ./scripts/build-baidunetgo.sh --prepare
+
+      # 与 baidunetgo.yml 的发布 job 用同一套 keystore 来源：默认用仓库里提交的
+      # 测试密钥，只有配了 PATCHWORK_KEYSTORE_BASE64 等 secrets 时才换成另一把。
+      # artifact 虽然不发布，但签名必须和已发布 APK 一致，否则装上去就会因为
+      # INSTALL_FAILED_UPDATE_INCOMPATIBLE 被系统拒绝（只能卸载，数据全丢）。
+      - name: Materialize keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PATCHWORK_KEYSTORE_BASE64 }}
+          INPUT_STORE_PASSWORD: ${{ secrets.PATCHWORK_STORE_PASSWORD }}
+          INPUT_KEY_ALIAS: ${{ secrets.PATCHWORK_KEY_ALIAS }}
+          INPUT_KEY_PASSWORD: ${{ secrets.PATCHWORK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/patchwork.jks"
+          else
+            cp signing/patchwork-test.jks "$RUNNER_TEMP/patchwork.jks"
+          fi
+          chmod 600 "$RUNNER_TEMP/patchwork.jks"
+          {
+            echo "PATCHWORK_KEYSTORE_FILE=$RUNNER_TEMP/patchwork.jks"
+            echo "PATCHWORK_STORE_PASSWORD=${INPUT_STORE_PASSWORD:-patchwork123}"
+            echo "PATCHWORK_KEY_ALIAS=${INPUT_KEY_ALIAS:-patchwork}"
+            echo "PATCHWORK_KEY_PASSWORD=${INPUT_KEY_PASSWORD:-patchwork123}"
+          } >> "$GITHUB_ENV"
+
+      # 构建序号用 github.run_number：同一个 run 的所有产物拿同一个 versionCode，
+      # 下一次 run 一定更大。方案见 docs/FLUTTER.md 第 9 节。
+      - name: Build the signed Flutter APK
+        env:
+          BNG_BUILD_NUMBER: ${{ github.run_number }}
+        run: ./scripts/build-baidunetgo-flutter.sh --out dist/baidunetgo-flutter-android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baidunetgo-flutter-android
+          path: dist/baidunetgo-flutter-android/
+          if-no-files-found: error
+
+  linux:
+    name: Linux desktop bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install the desktop toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare the patched tree
+        run: ./scripts/build-baidunetgo.sh --prepare
+
+      # 和 android job 同一个 run_number，Linux bundle 里记的版本号因此与 APK 一致。
+      - name: Build the Linux bundle
+        env:
+          BNG_BUILD_NUMBER: ${{ github.run_number }}
+        run: ./scripts/build-baidunetgo-flutter.sh --linux --out dist/baidunetgo-flutter-android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baidunetgo-flutter-linux
+          path: dist/baidunetgo-flutter-linux/
+          if-no-files-found: error

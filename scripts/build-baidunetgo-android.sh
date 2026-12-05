@@ -41,7 +41,7 @@
 #   PATCHWORK_STORE_PASSWORD  keystore password (default: -patchwork123)
 #   PATCHWORK_KEY_ALIAS       key alias (default: patchwork)
 #   PATCHWORK_KEY_PASSWORD    key password (default: -patchwork123)
-#   ANDROID_HOME              Android SDK (default: ../.toolchain/android-sdk if present)
+#   ANDROID_HOME              Android SDK (default: <repo>/.toolchain/android-sdk if present)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,8 +87,8 @@ ANDROID="$WORK/android"
 GRADLE_FILE="$ANDROID/app/build.gradle.kts"
 [[ -f "$GRADLE_FILE" ]] || die "gradle file not found in the prepared tree: $GRADLE_FILE"
 
-if [[ -z "${ANDROID_HOME:-}" && -d "$ROOT/../.toolchain/android-sdk" ]]; then
-    export ANDROID_HOME="$ROOT/../.toolchain/android-sdk"
+if [[ -z "${ANDROID_HOME:-}" && -d "$ROOT/.toolchain/android-sdk" ]]; then
+    export ANDROID_HOME="$ROOT/.toolchain/android-sdk"
 fi
 
 # --- Version ----------------------------------------------------------------
