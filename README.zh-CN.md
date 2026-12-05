@@ -58,8 +58,8 @@ issue，而不是继续发布过期代码。
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)（`master`） | `eb5b5021` | 17 | `0.1.3-patchwork`（11207，arm64-v8a） |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `9111cae` | 5 | `3.30-patchwork`（25807204，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `c4d3372` | 9 | `2026.11.1-patchwork`（25709，arm64-v8a） |
-| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `b55b251` | 55 | `0.9.1.55` —— 上游 `0.9.1` + 55 个补丁（linux/windows x86、Arch 包；Release + feed） |
-| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `b55b251` | 55 | `0.8.3-patchwork`（80355 —— 上游 803 × 100 + 55 个补丁） |
+| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `b55b251` | 56 | `0.9.1.56` —— 上游 `0.9.1` + 56 个补丁（linux/windows x86、Arch 包；Release + feed） |
+| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `b55b251` | 56 | `0.8.3-patchwork`（80356 —— 上游 803 × 100 + 56 个补丁） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
 
 五个 Android 应用发布在 F-Droid。**BaiduNetGo 桌面版与 Bitwarden 不发布到
@@ -94,7 +94,10 @@ tab：月历卡片使用 7 列 1:1 日格和按 locale 推断的每周首日；�
 支持箭头与横向滑动换月；整月投影在主线程之外计算；提供英文、简体中文、繁体中文
 文案。后续补丁还加入了 Tilla 风格主界面顶部栏（排序/筛选/菜单）、分析页、
 存档页、暂停/恢复（数据库 v13）、拆分后的设置中心（7 套预设主题、含 Catppuccin）
-以及可自定义的卡片布局。规格见 [`docs/design/tilla-calendar.md`](docs/design/tilla-calendar.md)。
+以及可自定义的卡片布局。底部栏保留原有的点按切换（周 → 月 → 年，并显示该周期
+的支出），每条订阅卡片底部则各有自己的 Material 3 Expressive **波浪**续费进度条：
+显示本计费周期已用占比、已用/总天数与距下次扣费的剩余天数。规格见
+[`docs/design/tilla-calendar.md`](docs/design/tilla-calendar.md)。
 
 **Fcitx5 for Android** —— Fcitx5 输入法框架及其引擎的 Android 移植，从上游
 `master` 加四个补丁构建：新增 `MANAGE_EXTERNAL_STORAGE` 权限，让 librime 能写入
@@ -373,14 +376,14 @@ versionName = "<major>.<minor>-patchwork"
 `apps/<app>/` 目录可数提交）：
 
 ```
-versionCode = 803 × 100 + 补丁数        （55 个补丁 -> 80355）
+versionCode = 803 × 100 + 补丁数        （56 个补丁 -> 80356）
 versionName = "<上游 versionName>-patchwork"   （0.8.3 -> "0.8.3-patchwork"）
 ```
 
 `scripts/build-baidunetgo-android.sh` 在构建前改写 prepared 树中的
 `android/app/build.gradle.kts`（与 `build-app.sh` 相同的文件改写方式），补丁数
 超过 99 时同样直接报错。桌面版自己的版本策略（`0.9.1` + `.<补丁数>` =
-`0.9.1.55`）不变。
+`0.9.1.56`）不变。
 
 ## 仓库结构
 

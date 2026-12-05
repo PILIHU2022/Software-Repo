@@ -55,8 +55,8 @@ code.
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `eb5b5021` | 17 | `0.1.3-patchwork` (11207, arm64-v8a) |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `9111cae` | 5 | `3.30-patchwork` (25807204, arm64-v8a) |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `c4d3372` | 9 | `2026.11.1-patchwork` (25709, arm64-v8a) |
-| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `b55b251` | 55 | `0.9.1.55` — upstream `0.9.1` + 55 patches (linux/windows x86, Arch package; Release + feed) |
-| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `b55b251` | 55 | `0.8.3-patchwork` (80355 — upstream 803 × 100 + 55 patches) |
+| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `b55b251` | 56 | `0.9.1.56` — upstream `0.9.1` + 56 patches (linux/windows x86, Arch package; Release + feed) |
+| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `b55b251` | 56 | `0.8.3-patchwork` (80356 — upstream 803 × 100 + 56 patches) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
 | DataArk | *in-tree* — source at [`dataark/`](dataark/) (no upstream; GPL-3.0, icon from [Android-DataBackup](https://github.com/XayahSuSuSu/Android-DataBackup)) | — | — | `1.0.0` — full source committed, not a patch queue; CI is dormant (see below) |
 
@@ -115,7 +115,11 @@ projection off the main thread; English, Simplified and Traditional Chinese
 strings. Later patches add a Tilla-style home bar (sort/filter/menu), an
 analytics screen, an archive screen, pause/resume (database v13), a redesigned
 settings hub with seven preset themes (including Catppuccin) and a configurable
-card layout. See [`docs/design/tilla-calendar.md`](docs/design/tilla-calendar.md).
+card layout. The home bar keeps its tap-to-cycle behaviour (week -> month ->
+year, showing that period's spend), and every subscription card ends with its own
+Material 3 Expressive **wavy** renewal bar: the share of the billing cycle
+already used, the days used out of the total, and the days left until the next
+charge. See [`docs/design/tilla-calendar.md`](docs/design/tilla-calendar.md).
 
 **Fcitx5 for Android** — the Fcitx5 input method framework and engines on
 Android, built from upstream `master` plus ten patches: an
@@ -483,14 +487,14 @@ runtime to one architecture.
 as the revision (there is no `apps/<app>/` directory to count commits in):
 
 ```
-versionCode = 803 × 100 + patch count        (55 patches -> 80355)
+versionCode = 803 × 100 + patch count        (56 patches -> 80356)
 versionName = "<upstream versionName>-patchwork"   (0.8.3 -> "0.8.3-patchwork")
 ```
 
 `scripts/build-baidunetgo-android.sh` rewrites `android/app/build.gradle.kts`
 in the prepared tree before the Gradle build, the same file-rewrite approach
 `build-app.sh` uses, and rejects patch counts above 99 like every other app
-here. The desktop build's own scheme (`0.9.1` + `.<patch count>` = `0.9.1.55`)
+here. The desktop build's own scheme (`0.9.1` + `.<patch count>` = `0.9.1.56`)
 is unchanged.
 
 ## Repository layout
