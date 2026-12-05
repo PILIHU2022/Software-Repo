@@ -55,8 +55,8 @@ code.
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `eb5b5021` | 17 | `0.1.3-patchwork` (11207, arm64-v8a) |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `9111cae` | 5 | `3.30-patchwork` (25807204, arm64-v8a) |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `c4d3372` | 9 | `2026.11.1-patchwork` (25709, arm64-v8a) |
-| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `b55b251` | 58 | `0.9.1.58` — upstream `0.9.1` + 58 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
-| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `b55b251` | 58 | `0.8.3-patchwork.<n>` (80358<n> — base 803 × 100 + 58 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
+| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `b55b251` | 59 | `0.9.1.59` — upstream `0.9.1` + 59 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
+| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `b55b251` | 59 | `0.8.3-patchwork.<n>` (80359<n> — base 803 × 100 + 59 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
 | DataArk | *in-tree* — source at [`dataark/`](dataark/) (no upstream; GPL-3.0, icon from [Android-DataBackup](https://github.com/XayahSuSuSu/Android-DataBackup)) | — | — | `1.0.0` — full source committed, not a patch queue; CI is dormant (see below) |
 
@@ -497,7 +497,7 @@ runtime to one architecture.
 as the revision (there is no `apps/<app>/` directory to count commits in):
 
 ```
-base number = 803 × 100 + patch count        (58 patches -> 80358)
+base number = 803 × 100 + patch count        (59 patches -> 80359)
 versionCode = base number × 1000 + build sequence   (-> 80358001, 80358002, …)
 versionName = "<upstream versionName>-patchwork.<n>"  (0.8.3 -> "0.8.3-patchwork.2")
 ```

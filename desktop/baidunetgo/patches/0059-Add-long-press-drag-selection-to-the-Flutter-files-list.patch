@@ -1,0 +1,935 @@
+From 70f19c56aa022ce7de1fe3c19ab256aec00fc8af Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 17:56:55 +0800
+Subject: [PATCH] =?UTF-8?q?Add=20long-press-then-drag=20multi-selection=20?=
+ =?UTF-8?q?to=20the=20Flutter=20files=20list=20=E2=80=94=20holding=20a=20r?=
+ =?UTF-8?q?ow=20still=20for=20a=20second=20(with=20a=20haptic=20hint)=20an?=
+ =?UTF-8?q?d=20then=20sliding=20up/down=20selects=20a=20contiguous=20range?=
+ =?UTF-8?q?=20from=20that=20row,=20the=20edge=20auto-scroll=20accelerates?=
+ =?UTF-8?q?=20with=20the=20swipe=20speed=20and=20eases=20in=20and=20out,?=
+ =?UTF-8?q?=20the=20selection=20bar=20is=20deferred=20until=20release=20so?=
+ =?UTF-8?q?=20the=20list=20never=20shifts=20under=20the=20finger,=20and=20?=
+ =?UTF-8?q?a=20hold=20released=20in=20place=20still=20opens=20the=20operat?=
+ =?UTF-8?q?ions=20dialog=20while=20short=20taps=20and=20swipes=20keep=20sc?=
+ =?UTF-8?q?rolling,=20so=20picking=20many=20rows=20on=20a=20phone=20no=20l?=
+ =?UTF-8?q?onger=20means=20tapping=20each=20one=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Only the list's rows get the 1 s recognizer (a LongPressGestureRecognizer subclass that ignores presses outside a row), so quick swipes and pull-to-refresh still win the arena and resolve exactly as before, and the desktop marquee plus the grid's 500 ms long-press are untouched. Selection is the pre-existing choice unioned with the anchor-to-finger range; edge auto-scroll scales with the finger's vertical velocity (0.5-2.5x, 25% easing per frame), and if the drag starts with a selection bar already visible it stays put instead of shifting the list. Each row keeps a semantic long-press action.
+---
+ CHANGELOG.md                             |   1 +
+ docs/FLUTTER.md                          |  13 +-
+ flutter/lib/screens/files.dart           | 405 ++++++++++++++++++++---
+ flutter/test/files_drag_select_test.dart | 361 ++++++++++++++++++++
+ flutter/test/files_shortcuts_test.dart   |  12 +-
+ 5 files changed, 742 insertions(+), 50 deletions(-)
+ create mode 100644 flutter/test/files_drag_select_test.dart
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 71e9905..3c736b4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ ### 新增
+ 
++- 文件页（列表视图）新增**长按拖动多选**：按住某一行保持不动约 1 秒（给一下轻触感提示）后向上/下滑动，就从按下的那一行开始拖出一段连续选择；拖到列表上/下边缘会自动滚动、经过的行都会被选上，滚动的快慢跟着手指滑动的速度走——快滑滚得快、慢滑滚得慢，并平滑地加减速。松开后出现选择条，可继续点按增减，或执行全选 / 下载 / 移动 / 复制 / 分享 / 删除。按住 1 秒后原地松开仍是原来的「详细信息与操作」对话框，短按、快速上下滑动仍照常点开与滚动，不会误入多选。网格视图与桌面端鼠标在空白处的框选保持不变。
+ - 备份的每一条文件夹条目都可以有自己的网盘目录（桌面与 Android 同步支持）：条目右侧的「目录…」换个目标文件夹，这个条目就**整个上传到该目标文件夹里**，结果是 `<该目录>/<文件夹名>/<相对路径>`，目标下出现以文件夹命名的子文件夹而不是把文件摊平；条目行上直接标出最终落到的网盘路径，没有单独设置时注明「跟随「备份到」」，改「备份到」会一起带走它们，选中的目录等于「备份到」时不单独记录。改目录不会重传：运行前仍会递归列一次目标并比对 MD5，目标里已有同名同内容文件的直接跳过。桌面弹窗沿用原本的目录选择器（可新建文件夹），并说明这条规则。Android 的相册备份页也多一个自己的「备份到」：它当作相册的父目录，相册落在 `<相册备份到>/<相册名>/…`，未设置时仍是旧的 `<备份到>/相册/<相册名>/…`。
+ - 安卓端加密备份新增「加密范围」：文件夹备份与相册备份的加密分组里各多一行，点开勾选要加密的文件夹 / 相册（默认全部、可全选 / 全不选；相册选择器里处于范围内的小锁图标会标出来），未勾选的项目照常备份、只是上传明文；只有确实有项目要加密时才要求口令 / 收件人 / 签名密钥，范围为空时按普通备份运行、不再拦着要密码。加密范围按项目保存在设置里（`encryptedFolders` / `encryptedAlbums`，缺省表示全部），关掉再打开「加密备份」不会丢掉逐项选择，新添加的文件夹默认进入加密范围。桌面端不受影响，仍按全局「加密备份」处理。
+ - 安卓端设置页「备份」分组里重复的「加密密码」入口已删除：口令只在备份页「加密」分组里设置，和「加密范围」「加密方式」放在一起，不再有两个入口。
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index fb3e403..526c45f 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -261,9 +261,16 @@ CMake 会把它装进 bundle 的 `lib/`。
+ 
+ 界面细节（v1 之后补充）：
+ 
+-- 手机端**长按文件/文件夹**直接打开「详细信息」对话框：名称、位置、大小、
+-  修改/创建时间、MD5、类型，外加打开/预览/下载/分享/重命名/复制路径/删除。
+-  信息过长时（长路径、MD5）整行换到标签下方显示，不截断。
++- 手机端**长按文件/文件夹**（按住约 1 秒再松开）直接打开「详细信息」对话框：
++  名称、位置、大小、修改/创建时间、MD5、类型，外加打开/预览/下载/分享/重命名/
++  复制路径/删除。信息过长时（长路径、MD5）整行换到标签下方显示，不截断。
++- **长按拖动多选**（列表视图，手机与桌面通用）：按住某一行保持不动约 1 秒，
++  再向上/下滑动就从该行开始拖选连续多行，拖到列表上/下边缘会自动滚动并选中
++  经过的行，滚动快慢跟着手指滑动的速度走（快滑滚得快、慢滑滚得慢，带平滑的
++  加减速）；拖动期间不弹对话框，松开后才出现选择条（全选 / 下载 / 移动 / 复制 /
++  分享 / 删除，或点按行增减）。若开始拖动前已经有选择，选择条全程留在原位，
++  不会因为拖动而让列表跳动。按住 1 秒后原地松开仍是上面的详细信息与操作；
++  短按与快速上下滑动仍是正常点开 / 滚动。网格视图与桌面空白处的拖拽框选不变。
+ - **所有选择目录/文件的地方都用选择器**，不再让用户手输路径：
+   - 网盘目录（移动/复制到、备份到、每个文件夹单独的备份目录）用应用内的
+     网盘文件夹选择器（`design/pickers.dart`，从 `/` 开始浏览、可进子目录）；
+diff --git a/flutter/lib/screens/files.dart b/flutter/lib/screens/files.dart
+index 1eabaef..1f1805e 100644
+--- a/flutter/lib/screens/files.dart
++++ b/flutter/lib/screens/files.dart
+@@ -2,6 +2,9 @@
+ /// 桌面端支持快捷键与拖拽框选。
+ library;
+ 
++import 'dart:async';
++
++import 'package:flutter/gestures.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ 
+@@ -20,6 +23,94 @@ import 'video_player_page.dart';
+ /// 列表行高：桌面端框选按固定行高换算命中行。
+ const double _rowExtent = 68;
+ 
++/// 按住行 1 秒后，竖向滑过这个距离才进入滑动框选。
++const double _holdDragSlop = 8;
++
++/// 框选时手指离列表上下边缘多近开始自动滚动，以及每帧最多滚多少。
++const double _holdDragEdge = 48;
++const double _holdDragEdgeMax = 12;
++const double _holdDragMaxStep = 20;
++
++/// 列表行的"按住 1 秒再滑"手势：只管"手指在行上停住满 1 秒"这一件事，
++/// 之后是框选还是弹操作菜单交给 [_FilesScreenState] 的状态机。
++///
++/// 按下点不在任何一行上（空白、底部留白、下拉刷新区域）时直接不参与手势
++/// 竞争，这些地方的单击、滚动和桌面框选行为因此完全不变。
++class _HoldDragRecognizer extends LongPressGestureRecognizer {
++  _HoldDragRecognizer({
++    required this.overRow,
++    super.duration,
++    super.allowedButtonsFilter,
++  });
++
++  /// 按下点是否落在某一行的位置上。
++  final bool Function(Offset globalPosition) overRow;
++
++  double _velocityY = 0;
++  Duration? _lastStamp;
++  double? _lastY;
++  int _moveCount = 0;
++  double? _downY;
++  double _acceptDriftY = 0;
++
++  /// 手指的竖向速度（逻辑像素/秒，正数=向下滑），做指数平滑免得抖。
++  double get velocityY => _velocityY;
++
++  /// 收到的移动事件数：上层用它判断"这一帧手指还在动"，
++  /// 手指停住时没有移动事件，速度就该退回基线而不是一直保持高速。
++  int get moveCount => _moveCount;
++
++  /// 长按成立那一刻手指相对按下点已经漂移了多少（接受前允许 touch slop 的
++  /// 漂移，所以竖向滑动的 8 要接着这段漂移算）。
++  double get acceptDriftY => _acceptDriftY;
++
++  /// 开始一次按住时清零，别把按下去之前的那点小抖动算成速度。
++  void resetVelocity() {
++    _velocityY = 0;
++    _lastStamp = null;
++    _lastY = null;
++  }
++
++  @override
++  bool isPointerAllowed(PointerDownEvent event) =>
++      overRow(event.position) && super.isPointerAllowed(event);
++
++  @override
++  void didExceedDeadline() {
++    final lastY = _lastY;
++    final downY = _downY;
++    if (lastY != null && downY != null) _acceptDriftY = lastY - downY;
++    super.didExceedDeadline();
++  }
++
++  @override
++  void handlePrimaryPointer(PointerEvent event) {
++    super.handlePrimaryPointer(event);
++    if (event is PointerDownEvent) {
++      _velocityY = 0;
++      _lastStamp = event.timeStamp;
++      _lastY = event.position.dy;
++      _moveCount = 0;
++      _downY = event.position.dy;
++      _acceptDriftY = 0;
++      return;
++    }
++    if (event is! PointerMoveEvent) return;
++    _moveCount++;
++    final stamp = _lastStamp;
++    final lastY = _lastY;
++    if (stamp != null && lastY != null) {
++      final dt = (event.timeStamp - stamp).inMicroseconds / 1e6;
++      if (dt > 0) {
++        final instant = (event.position.dy - lastY) / dt;
++        _velocityY = _velocityY * 0.7 + instant * 0.3;
++      }
++    }
++    _lastStamp = event.timeStamp;
++    _lastY = event.position.dy;
++  }
++}
++
+ class FilesScreen extends StatefulWidget {
+   const FilesScreen({super.key, required this.store});
+   final AppStore store;
+@@ -48,6 +139,18 @@ class _FilesScreenState extends State<FilesScreen> {
+   Set<String> _marqueeBase = {};
+   double _scrollOffset = 0;
+ 
++  // 按住 1 秒再滑动选择
++  _HoldDragRecognizer? _holdRecognizer;
++  bool _holdActive = false;
++  bool _dragSelect = false;
++  int? _dragAnchor;
++  Set<String> _dragBase = {};
++  BngFile? _heldFile;
++  double _dragLocalY = 0;
++  double _edgeSpeed = 0;
++  int _lastMoveSeen = 0;
++  Timer? _edgeTimer;
++
+   AppStore get store => widget.store;
+   bool get _desktop => !PlatformBridge.isAndroid;
+ 
+@@ -67,6 +170,7 @@ class _FilesScreenState extends State<FilesScreen> {
+ 
+   @override
+   void dispose() {
++    _edgeTimer?.cancel();
+     _search.dispose();
+     _focus.dispose();
+     _scroll.dispose();
+@@ -330,8 +434,8 @@ class _FilesScreenState extends State<FilesScreen> {
+   // --- 拖拽框选 -------------------------------------------------------
+ 
+   void _marqueeDown(PointerDownEvent e, int fileCount) {
+-    final idx = ((e.localPosition.dy + _scrollOffset) / _rowExtent).floor();
+-    _marqueeCandidate = idx >= fileCount || fileCount == 0;
++    // 行号换算统一走 _rowAt（含顶部留白）：不在任何一行上才算空白处。
++    _marqueeCandidate = _rowAt(e.localPosition.dy, fileCount) == null;
+     _marqueeBase = _shift || _mod ? Set.of(store.selection) : <String>{};
+     _marqueeStart = e.localPosition;
+     _marqueeNow = e.localPosition;
+@@ -352,7 +456,7 @@ class _FilesScreenState extends State<FilesScreen> {
+     final rect = _marqueeRect();
+     final next = Set<String>.of(_marqueeBase);
+     for (var i = 0; i < files.length; i++) {
+-      final top = i * _rowExtent - _scrollOffset;
++      final top = BngSpace.xs + i * _rowExtent - _scrollOffset;
+       final row = Rect.fromLTWH(0, top, 1e6, _rowExtent);
+       if (rect.overlaps(row)) next.add(files[i].path);
+     }
+@@ -378,6 +482,179 @@ class _FilesScreenState extends State<FilesScreen> {
+     if (mounted) setState(() {});
+   }
+ 
++  // --- 按住 1 秒再滑动：多选 -------------------------------------------
++  //
++  // 列表行的"操作子菜单"从 500 ms 的 onLongPress 改成按住 1 秒再松手：
++  // 按住满 1 秒只给一下震动提示，界面上什么都不变；在此之后
++  //   · 竖向滑过 8 就进入滑动框选：锚点行立即选中，手指滑到哪一行，就从
++  //     锚点连成一段区间；贴着上下边缘时会自动滚动，一直选到列表尽头；
++  //   · 只横向滑、或者没滑就松手，仍旧算长按，松手弹出操作菜单。
++  // 框选期间选择条必须等松手后再出现：它插进布局会把列表往下挤一截，
++  // 手指底下那一行跟着变，选中的区间就跟着错位了。
++  //
++  // 快速点按/滑动不受影响：识别器在手指移动超过 touch slop 时自己退出竞争，
++  // 由列表的滚动识别器接管；按下点不在行上时识别器根本不参与竞争。
++
++  double get _scrollPx => _scroll.hasClients ? _scroll.offset : _scrollOffset;
++
++  /// 全局坐标换算成列表坐标（Stack 与 Listener、行高换算用同一坐标系）。
++  double? _localListY(Offset global) {
++    final box = _stackKey.currentContext?.findRenderObject();
++    if (box is! RenderBox || !box.hasSize) return null;
++    return box.globalToLocal(global).dy;
++  }
++
++  /// 列表坐标 -> 行号（顶部留白 BngSpace.xs，行高 68）；不在任何一行上返回 null。
++  int? _rowAt(double localY, int count) {
++    if (count <= 0) return null;
++    final i = ((localY + _scrollPx - BngSpace.xs) / _rowExtent).floor();
++    return i < 0 || i >= count ? null : i;
++  }
++
++  /// 同上，但手指滑到列表外（底部留白、边缘之外）时贴到最近的一行。
++  int _clampedRow(double localY, int count) =>
++      ((localY + _scrollPx - BngSpace.xs) / _rowExtent).floor().clamp(0, count - 1).toInt();
++
++  /// 按下点是否落在某一行上。
++  bool _overRow(Offset global) {
++    final y = _localListY(global);
++    return y != null && _rowAt(y, store.visibleFiles.length) != null;
++  }
++
++  void _onHoldStart(LongPressStartDetails d) {
++    final files = store.visibleFiles;
++    final y = _localListY(d.globalPosition);
++    final i = y == null ? null : _rowAt(y, files.length);
++    if (i == null) return;
++    _heldFile = files[i];
++    _dragAnchor = i;
++    _dragBase = Set<String>.of(store.selection);
++    _dragLocalY = y!;
++    _holdActive = true;
++    _dragSelect = false;
++    _holdRecognizer?.resetVelocity();
++    _lastMoveSeen = _holdRecognizer?.moveCount ?? 0;
++    // 震动只是提示"可以松手弹菜单、也可以上下滑框选"，失败（比如测试环境
++    // 没有平台实现）不影响手势本身。
++    HapticFeedback.mediumImpact().ignore();
++  }
++
++  void _onHoldMove(LongPressMoveUpdateDetails d) {
++    if (!_holdActive || !mounted) return;
++    final y = _localListY(d.globalPosition);
++    if (y == null) return;
++    _dragLocalY = y;
++    if (!_dragSelect) {
++      // 只横向滑或没动：仍按长按处理，等松手弹操作菜单。
++      // 阈值从"长按成立那一刻"算起，按下到成立之间允许的 touch slop 不算。
++      final drift = d.offsetFromOrigin.dy - (_holdRecognizer?.acceptDriftY ?? 0);
++      if (drift.abs() < _holdDragSlop) return;
++      setState(() => _dragSelect = true);
++      _startEdgeScroll();
++    }
++    _selectRange();
++  }
++
++  /// 选择 = 开始框选时的快照 ∪ 锚点到当前行的连续区间（锚点固定，可双向长）。
++  void _selectRange() {
++    final files = store.visibleFiles;
++    final anchor = _dragAnchor;
++    if (anchor == null || files.isEmpty) return;
++    final a = anchor.clamp(0, files.length - 1).toInt();
++    final b = _clampedRow(_dragLocalY, files.length);
++    final lo = a <= b ? a : b;
++    final hi = a <= b ? b : a;
++    final next = Set<String>.of(_dragBase);
++    for (var i = lo; i <= hi; i++) {
++      next.add(files[i].path);
++    }
++    store.setSelection(next);
++  }
++
++  void _startEdgeScroll() {
++    _edgeTimer?.cancel();
++    _edgeSpeed = 0;
++    _edgeTimer =
++        Timer.periodic(const Duration(milliseconds: 16), (_) => _edgeScrollTick());
++  }
++
++  /// 手指贴着上下边缘时持续滚动，并把新滚到手指下面的行并入选择。
++  /// 滚多快 = 离边缘多近 × 手指现在滑多快（手指停住就按 0.5 倍基线继续滚）。
++  void _edgeScrollTick() {
++    if (!_dragSelect || !mounted) {
++      _edgeTimer?.cancel();
++      _edgeTimer = null;
++      return;
++    }
++    // 框选途中列表被换成 loading/空状态：ListView 和识别器一起没了，
++    // 不会再回调 End/Cancel，这里自己收尾，否则定时器一直跑、选择条不出现。
++    final box = _stackKey.currentContext?.findRenderObject();
++    if (!_scroll.hasClients || box is! RenderBox || !box.hasSize) {
++      _endHold();
++      return;
++    }
++    // 这一帧有没有新的移动事件：有就用手速度，没有就当手指停住了。
++    var fingerSpeed = 0.0;
++    final rec = _holdRecognizer;
++    if (rec != null) {
++      if (rec.moveCount != _lastMoveSeen) fingerSpeed = rec.velocityY;
++      _lastMoveSeen = rec.moveCount;
++    }
++    final step = _edgeStep(_dragLocalY, box.size.height, fingerSpeed);
++    if (step == 0) return;
++    final pos = _scroll.position;
++    final target =
++        (_scroll.offset + step).clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
++    if ((target - _scroll.offset).abs() < 0.5) return;
++    _scroll.jumpTo(target);
++    _scrollOffset = target;
++    _selectRange();
++  }
++
++  /// 每帧的滚动位移（带符号，负=向上滚）。
++  ///
++  /// 两个系数相乘：靠近边缘的程度（进入 48 以内从 0 涨到 1，滑到列表外就是 1），
++  /// 以及手指竖向速度（|v|/1200，钳在 0.5～2.5：快滑更快、慢滑更慢、停住最慢）。
++  /// 再让实际速度每帧朝目标速度靠 1/4，于是有"加速/减速"的过渡而不是瞬间跳变。
++  double _edgeStep(double localY, double height, double velocityY) {
++    final bool up = localY < _holdDragEdge;
++    final bool down = localY > height - _holdDragEdge;
++    if (!up && !down) {
++      _edgeSpeed = 0;
++      return 0;
++    }
++    final over = up ? _holdDragEdge - localY : localY - (height - _holdDragEdge);
++    final ramp = (over / _holdDragEdge).clamp(0.0, 1.0).toDouble();
++    final gain = (0.5 + velocityY.abs() / 1200).clamp(0.5, 2.5).toDouble();
++    var target = ramp * gain * _holdDragEdgeMax;
++    if (target < 1) target = 1;
++    if (target > _holdDragMaxStep) target = _holdDragMaxStep;
++    _edgeSpeed += (target - _edgeSpeed) * 0.25;
++    if (_edgeSpeed < 1) _edgeSpeed = 1;
++    return up ? -_edgeSpeed : _edgeSpeed;
++  }
++
++  void _onHoldEnd(LongPressEndDetails d) {
++    final held = _heldFile;
++    final dragging = _dragSelect;
++    _endHold();
++    if (!dragging && held != null) _showDetails(held);
++  }
++
++  /// 结束按住/框选状态；框选过的话补一次 setState，让延后的选择条出现。
++  void _endHold() {
++    _edgeTimer?.cancel();
++    _edgeTimer = null;
++    final wasDrag = _dragSelect;
++    _edgeSpeed = 0;
++    _holdActive = false;
++    _dragSelect = false;
++    _dragAnchor = null;
++    _dragBase = {};
++    _heldFile = null;
++    if (wasDrag && mounted) setState(() {});
++  }
++
+   // --- 界面 -----------------------------------------------------------
+ 
+   @override
+@@ -392,7 +669,12 @@ class _FilesScreenState extends State<FilesScreen> {
+         child: Column(
+           children: [
+             _header(wide),
+-            if (store.selection.isNotEmpty)
++            // 框选期间先不显示选择条：它插进来会把列表往下挤，手指下面的行
++            // 跟着变，选中的区间就错位了。松手后 _dragSelect 归 false，正常显示。
++            // 反过来，开始框选时本来就有选择条（_dragBase 非空）就不能藏：
++            // 藏掉一样会让列表跳一截。
++            if (store.selection.isNotEmpty &&
++                (!_dragSelect || _dragBase.isNotEmpty))
+               SelectionBar(
+                 store: store,
+                 count: store.selection.length,
+@@ -802,52 +1084,85 @@ class _FilesScreenState extends State<FilesScreen> {
+     return RefreshIndicator(
+       color: c.accent,
+       onRefresh: store.refreshListing,
+-      child: Listener(
+-        onPointerDown: (e) => _marqueeDown(e, files.length),
+-        onPointerMove: (e) => _marqueeMove(e, files),
+-        onPointerUp: (_) => _marqueeUp(files),
+-        onPointerCancel: (_) => _marqueeUp(files),
+-        child: NotificationListener<ScrollNotification>(
+-          onNotification: (n) {
+-            _scrollOffset = n.metrics.pixels;
+-            return false;
++      child: RawGestureDetector(
++        // 语义动作只在行上提供（见 itemBuilder 的 Semantics）：否则这里会挂一个
++        // 覆盖整个列表的长按动作，TalkBack 长按会按几何中心开中间那一行的详情。
++        excludeFromSemantics: true,
++        gestures: <Type, GestureRecognizerFactory>{
++          _HoldDragRecognizer: GestureRecognizerFactoryWithHandlers<
++              _HoldDragRecognizer>(
++            () => _holdRecognizer = _HoldDragRecognizer(
++              duration: const Duration(seconds: 1),
++              allowedButtonsFilter: (buttons) => buttons == kPrimaryButton,
++              overRow: _overRow,
++            ),
++            (r) {
++              _holdRecognizer = r;
++              r
++                ..onLongPressStart = _onHoldStart
++                ..onLongPressMoveUpdate = _onHoldMove
++                ..onLongPressEnd = _onHoldEnd
++                ..onLongPressCancel = _endHold;
++            },
++          ),
++        },
++        child: Listener(
++          onPointerDown: (e) => _marqueeDown(e, files.length),
++          onPointerMove: (e) => _marqueeMove(e, files),
++          onPointerUp: (_) => _marqueeUp(files),
++          onPointerCancel: (e) {
++            _marqueeUp(files);
++            // 长按识别器在已赢得竞争后被取消时不再回调，这里兜底收尾；
++            // 只认主指针，别让第二根手指/手掌的 cancel 结束正在进行的框选。
++            if (e.pointer == _holdRecognizer?.primaryPointer) _endHold();
+           },
+-          child: Stack(
+-            key: _stackKey,
+-            children: [
+-              ListView.builder(
+-                controller: _scroll,
+-                physics: _marqueeActive
+-                    ? const NeverScrollableScrollPhysics()
+-                    : const AlwaysScrollableScrollPhysics(),
+-                padding: const EdgeInsets.fromLTRB(
+-                    BngSpace.sm, BngSpace.xs, BngSpace.sm, 140),
+-                itemExtent: _rowExtent,
+-                itemCount: files.length,
+-                itemBuilder: (context, i) => FileRow(
+-                  file: files[i],
+-                  selected: store.selection.contains(files[i].path),
+-                  store: store,
+-                  selectionMode: _selectionMode || store.selection.isNotEmpty,
+-                  onTap: () => _onRowTap(files[i]),
+-                  onDoubleTap: _desktop ? () => _onRowDoubleTap(files[i]) : null,
+-                  onLongPress: () => _showDetails(files[i]),
++          child: NotificationListener<ScrollNotification>(
++            onNotification: (n) {
++              _scrollOffset = n.metrics.pixels;
++              return false;
++            },
++            child: Stack(
++              key: _stackKey,
++              children: [
++                ListView.builder(
++                  controller: _scroll,
++                  physics: _marqueeActive || _dragSelect
++                      ? const NeverScrollableScrollPhysics()
++                      : const AlwaysScrollableScrollPhysics(),
++                  padding: const EdgeInsets.fromLTRB(
++                      BngSpace.sm, BngSpace.xs, BngSpace.sm, 140),
++                  itemExtent: _rowExtent,
++                  itemCount: files.length,
++                  itemBuilder: (context, i) => Semantics(
++                    // 行原有的长按菜单在无障碍里还要有：补一个语义动作，
++                    // 不恢复 500 ms 的手势（列表的长按已经是 1 秒按住）。
++                    onLongPress: () => _showDetails(files[i]),
++                    child: FileRow(
++                      file: files[i],
++                      selected: store.selection.contains(files[i].path),
++                      store: store,
++                      selectionMode: _selectionMode || store.selection.isNotEmpty,
++                      onTap: () => _onRowTap(files[i]),
++                      onDoubleTap:
++                          _desktop ? () => _onRowDoubleTap(files[i]) : null,
++                    ),
++                  ),
+                 ),
+-              ),
+-              if (_marqueeActive && _marqueeStart != null)
+-                Positioned.fromRect(
+-                  rect: _marqueeRect(),
+-                  child: IgnorePointer(
+-                    child: Container(
+-                      decoration: BoxDecoration(
+-                        color: c.accent.withValues(alpha: 0.12),
+-                        border: Border.all(color: c.accent, width: 1),
+-                        borderRadius: BorderRadius.circular(6),
++                if (_marqueeActive && _marqueeStart != null)
++                  Positioned.fromRect(
++                    rect: _marqueeRect(),
++                    child: IgnorePointer(
++                      child: Container(
++                        decoration: BoxDecoration(
++                          color: c.accent.withValues(alpha: 0.12),
++                          border: Border.all(color: c.accent, width: 1),
++                          borderRadius: BorderRadius.circular(6),
++                        ),
+                       ),
+                     ),
+                   ),
+-                ),
+-            ],
++              ],
++            ),
+           ),
+         ),
+       ),
+diff --git a/flutter/test/files_drag_select_test.dart b/flutter/test/files_drag_select_test.dart
+new file mode 100644
+index 0000000..8582943
+--- /dev/null
++++ b/flutter/test/files_drag_select_test.dart
+@@ -0,0 +1,361 @@
++/// 列表行的"按住 1 秒再滑"手势：按住满 1 秒只给震动提示，之后竖向滑动进入
++/// 滑动框选（锚点 + 手指所在行的连续区间，松手才显示选择条），只横向滑或不滑
++/// 就松手则弹详情菜单；贴着上下边缘会自动滚动，滚动快慢跟着手指的竖向速度。
++///
++/// 这些用例都按真实几何算期望：行高 68、列表顶部留白 4（见
++/// lib/screens/files.dart 的 _rowExtent 与 BngSpace.xs）。所以从某行文字的
++/// 中心往下拖 136（正好两行）落在往下第 2 行，往下拖 200 落在往下第 3 行。
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/design/widgets.dart';
++import 'package:baidunetgo/screens/files.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++const int fileCount = 40;
++
++AppStore makeStore() {
++  final store = AppStore();
++  store.listing = ListingState(dir: '/', files: [
++    for (var i = 0; i < fileCount; i++)
++      BngFile(
++          name: 'file$i.txt',
++          path: '/file$i.txt',
++          isDir: false,
++          size: 10 * (i + 1)),
++  ]);
++  return store;
++}
++
++Widget wrap(AppStore store) {
++  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
++  return MaterialApp(
++    theme: bngTheme.toThemeData(),
++    home: Scaffold(
++      // 和真正的外壳一样：store 一通知就重建整棵树。
++      body: ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => FilesScreen(store: store),
++      ),
++    ),
++  );
++}
++
++/// 文件列表是页面里最后一个 Scrollable（前面还有工具栏、面包屑两个横向列表）。
++Finder get fileListFinder => find.byType(Scrollable).last;
++
++double listScroll(WidgetTester tester) =>
++    tester.state<ScrollableState>(fileListFinder).position.pixels;
++
++int indexOfFile(AppStore store, String name) =>
++    store.visibleFiles.indexWhere((f) => f.name == name);
++
++/// 显示顺序里 [a] 到 [b]（含两端）的路径集合。
++Set<String> pathsBetween(int a, int b) {
++  final lo = a <= b ? a : b;
++  final hi = a <= b ? b : a;
++  return {for (var i = lo; i <= hi; i++) '/file$i.txt'};
++}
++
++/// 在某点上按住 1.1 秒（长按门限正好 1000 ms），返回还按着的手势。
++Future<TestGesture> holdAt(WidgetTester tester, Offset position) async {
++  final gesture = await tester.startGesture(position);
++  await tester.pump(const Duration(milliseconds: 1100));
++  return gesture;
++}
++
++/// 详情菜单已经 Open 时，等它完成入场动画。
++Future<void> pumpDialog(WidgetTester tester) async {
++  await tester.pump();
++  await tester.pump(const Duration(milliseconds: 400));
++}
++
++/// 按住行、把手指滑到列表下边缘之外，然后每帧喂一次竖向位移（带时间戳，
++/// 否则测试里事件的 timeStamp 都是 0，手指速度算不出来），返回总滚动距离
++/// 和松手前一刻的选择（用来比较快慢两次实验选到了多远）。
++Future<({double pixels, int last})> edgeDragScroll(
++    WidgetTester tester,
++    {required double stepPerFrame}) async {
++  final store = makeStore();
++  // 先把上一棵树的 Element 拆掉：同一个测试里第二次 pumpWidget 同类型 widget
++  // 会复用 FilesScreen 的 State，旧的 ScrollController 位置会带过来。
++  await tester.pumpWidget(const SizedBox());
++  await tester.pump();
++  await tester.pumpWidget(wrap(store));
++  await tester.pump();
++
++  final rect = tester.getRect(fileListFinder);
++  final press = tester.getCenter(find.text('file1.txt'));
++  final gesture = await holdAt(tester, press);
++  // 手指停在列表下边缘以下 8 px（越靠外滚动越快，两次实验的起点一致）。
++  await gesture.moveBy(Offset(0, rect.bottom - press.dy + 8));
++  await tester.pump();
++  expect(listScroll(tester), 0, reason: '刚开始贴边时还没滚动');
++
++  for (var i = 0; i < 20; i++) {
++    await gesture.moveBy(Offset(0, stepPerFrame),
++        timeStamp: Duration(milliseconds: 16 * (i + 1)));
++    await tester.pump(const Duration(milliseconds: 16));
++  }
++  final pixels = listScroll(tester);
++  expect(store.selection.length, greaterThan(1), reason: '框选应该一直在扩');
++  final last = lastSelectedIndex(store, store.selection);
++
++  await gesture.up();
++  await tester.pump();
++  expect(find.byType(SelectionBar), findsOneWidget);
++  store.dispose();
++  return (pixels: pixels, last: last);
++}
++
++/// 选择里最靠下的一行（按显示顺序），没选任何行时返回 -1。
++int lastSelectedIndex(AppStore store, Set<String> selection) {
++  var last = -1;
++  for (var i = 0; i < store.visibleFiles.length; i++) {
++    if (selection.contains(store.visibleFiles[i].path)) last = i;
++  }
++  return last;
++}
++
++void main() {
++  testWidgets('按住 1 秒再下滑：从锚点连成一段，拖动中不显示选择条', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    final anchor = indexOfFile(store, 'file2.txt');
++    final gesture = await holdAt(tester, tester.getCenter(find.text('file2.txt')));
++    expect(store.selection, isEmpty, reason: '按住 1 秒只是震动提示，不该选中任何行');
++
++    await gesture.moveBy(const Offset(0, 200));
++    await tester.pump();
++
++    // 200 px = 两行多一点，按下点在行的上半部，所以落到往下第 3 行。
++    final expected = pathsBetween(anchor, anchor + 3);
++    expect(store.selection, expected, reason: '拖动中选择的区间不对');
++    expect(find.byType(SelectionBar), findsNothing,
++        reason: '拖动框选期间选择条不能出现（它插进布局会让行错位）');
++    expect(find.text('位置'), findsNothing, reason: '拖动过就不该弹详情菜单');
++
++    await gesture.up();
++    await tester.pump();
++
++    expect(find.byType(SelectionBar), findsOneWidget, reason: '松手后选择条应该出现');
++    expect(find.text('位置'), findsNothing, reason: '拖动过就不该弹详情菜单');
++    expect(store.selection, expected, reason: '松手后选择应该保留');
++    store.dispose();
++  });
++
++  testWidgets('按住 1 秒再上滑：选中锚点上方的行', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    final anchor = indexOfFile(store, 'file4.txt');
++    final gesture = await holdAt(tester, tester.getCenter(find.text('file4.txt')));
++    await gesture.moveBy(const Offset(0, -136));
++    await tester.pump();
++
++    // 上滑 136 = 两行，锚点在下面，区间是 锚点-2 … 锚点。
++    expect(store.selection, pathsBetween(anchor, anchor - 2));
++    expect(store.selection, contains('/file4.txt'));
++
++    await gesture.up();
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget);
++    expect(store.selection, pathsBetween(anchor, anchor - 2));
++    store.dispose();
++  });
++
++  testWidgets('按住 1 秒不动就松手：弹详情菜单，且不选中任何行', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    final gesture = await holdAt(tester, tester.getCenter(find.text('file1.txt')));
++    await gesture.up();
++    await pumpDialog(tester);
++
++    expect(find.text('位置'), findsOneWidget, reason: '松手应该弹详情菜单');
++    expect(find.text('复制路径'), findsOneWidget);
++    expect(find.text('删除'), findsOneWidget);
++    expect(store.selection, isEmpty, reason: '没拖动就不该选中任何行');
++    expect(find.byType(SelectionBar), findsNothing);
++    store.dispose();
++  });
++
++  testWidgets('快速点按不弹菜单：桌面端只是选中该行', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    await tester.tap(find.text('file2.txt'));
++    // 行上还挂着双击识别器，单击要等 300 ms 的双击窗口过去才落地。
++    await tester.pump(const Duration(milliseconds: 400));
++    await tester.pump();
++
++    expect(find.text('位置'), findsNothing, reason: '快速点按不该弹详情菜单');
++    expect(store.selection, {'/file2.txt'}, reason: '桌面端点按是选中');
++    expect(find.byType(SelectionBar), findsOneWidget);
++    store.dispose();
++  });
++
++  testWidgets('快速竖向滑动只滚动列表：不选中、不弹菜单', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    await tester.drag(fileListFinder, const Offset(0, -300));
++    await tester.pump(const Duration(milliseconds: 300));
++
++    expect(listScroll(tester), greaterThan(0), reason: '快速上滑应该滚动列表');
++    expect(store.selection, isEmpty, reason: '快速滑动不该选中任何行');
++    expect(find.text('位置'), findsNothing);
++    expect(find.byType(SelectionBar), findsNothing);
++    store.dispose();
++  });
++
++  testWidgets('已有选择时按住滑动：旧选择保留，并并入新区间', (tester) async {
++    final store = makeStore();
++    store.setSelection({'/file9.txt'});
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget);
++
++    final anchor = indexOfFile(store, 'file1.txt');
++    final gesture = await holdAt(tester, tester.getCenter(find.text('file1.txt')));
++    // 两步走：先跨过 8 px 的进入门限，再滑满两行。如果拖动一开始就把本来就
++    // 显示着的选择条藏掉（列表会跟着上移约一条行高），第二步的落点就会多
++    // 选一行，这条断言能抓住那种回归。
++    await gesture.moveBy(const Offset(0, 8));
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget,
++        reason: '开始拖动前已有选择条时，它必须全程留在原地，列表不能跳');
++    await gesture.moveBy(const Offset(0, 128));
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget);
++
++    final expected = pathsBetween(anchor, anchor + 2)..add('/file9.txt');
++    expect(store.selection, expected, reason: '选择应是 原有选择 ∪ 锚点区间');
++
++    await gesture.up();
++    await tester.pump();
++    expect(store.selection, contains('/file9.txt'), reason: '松手后原有选择要留着');
++    expect(store.selection, expected);
++    store.dispose();
++  });
++
++  testWidgets('只按住 700 ms 就松手：还没到 1 秒，只算一次点按', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    final gesture =
++        await tester.startGesture(tester.getCenter(find.text('file2.txt')));
++    await tester.pump(const Duration(milliseconds: 700));
++    await gesture.up();
++    await pumpDialog(tester);
++
++    expect(find.text('位置'), findsNothing, reason: '长按门限是 1 秒，700 ms 不够，不弹菜单');
++    // 不到长按门限的按住-松手仍然是一次点按：桌面端就是选中这一行。
++    expect(store.selection, {'/file2.txt'});
++    store.dispose();
++  });
++
++  testWidgets('滚动之后再按住滑动：行号按当前滚动位置换算', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    await tester.drag(fileListFinder, const Offset(0, -340));
++    await tester.pump(const Duration(milliseconds: 300));
++    final offset = listScroll(tester);
++    expect(offset, greaterThan(200), reason: '先要把列表滚下去');
++
++    final anchor = indexOfFile(store, 'file6.txt');
++    final press = tester.getCenter(find.text('file6.txt'));
++    final gesture = await holdAt(tester, press);
++    await gesture.moveBy(const Offset(0, 136));
++    await tester.pump();
++
++    expect(store.selection, pathsBetween(anchor, anchor + 2),
++        reason: '滚动 ${offset.toStringAsFixed(1)} px 后，按下点仍然要从锚点行算起');
++
++    await gesture.up();
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget);
++    store.dispose();
++  });
++
++  testWidgets('贴着下边缘会自动滚动并把后面的行并进选择', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    final rect = tester.getRect(fileListFinder);
++    final anchor = indexOfFile(store, 'file1.txt');
++    final press = tester.getCenter(find.text('file1.txt'));
++    final gesture = await holdAt(tester, press);
++    // 手指滑到列表下边缘之外 60 px，落在自动滚动区里。
++    await gesture.moveBy(Offset(0, rect.bottom - press.dy + 60));
++    await tester.pump();
++
++    final beforePixels = listScroll(tester);
++    final beforeCount = store.selection.length;
++    expect(beforeCount, greaterThan(1), reason: '刚刚贴边时应该已经从锚点连出一段');
++
++    for (var i = 0; i < 40; i++) {
++      await tester.pump(const Duration(milliseconds: 16));
++    }
++    final afterPixels = listScroll(tester);
++
++    expect(afterPixels, greaterThan(beforePixels + 20),
++        reason: '贴着下边缘应该自动往下滚（现在 ${afterPixels.toStringAsFixed(1)}）');
++    expect(store.selection.length, greaterThan(beforeCount),
++        reason: '自动滚动后手指下面的行变了，选择要跟着延长');
++    expect(store.selection, contains('/file$anchor.txt'),
++        reason: '锚点行始终在选择里');
++    expect(find.byType(SelectionBar), findsNothing, reason: '拖动期间不显示选择条');
++
++    await gesture.up();
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget);
++    expect(store.selection.length, greaterThan(beforeCount));
++    store.dispose();
++  });
++
++  testWidgets('边缘自动滚动：快速下滑比慢速滚得更多更远', (tester) async {
++    // 同一个用例里跑两次：慢速 4 px/帧（250 px/s）与快速 40 px/帧（2500 px/s），
++    // 几何、帧数完全相同，只有手指速度不同。
++    final slow = await edgeDragScroll(tester, stepPerFrame: 4);
++    final fast = await edgeDragScroll(tester, stepPerFrame: 40);
++
++    expect(slow.pixels, greaterThan(20),
++        reason: '慢速下滑也贴着边缘滚了 ${slow.pixels.toStringAsFixed(1)} px');
++    expect(fast.pixels, greaterThan(slow.pixels * 1.3),
++        reason: '同样的帧数，快滑滚了 ${fast.pixels.toStringAsFixed(1)} px，'
++            '慢滑只有 ${slow.pixels.toStringAsFixed(1)} px');
++    expect(fast.last, greaterThan(slow.last),
++        reason: '快滑应该滚到更靠下的行（快 ${fast.last}，慢 ${slow.last}）');
++  });
++
++  testWidgets('按住后只横向滑动再松手：算长按，弹详情菜单', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++
++    final gesture = await holdAt(tester, tester.getCenter(find.text('file2.txt')));
++    await gesture.moveBy(const Offset(120, 0));
++    await tester.pump();
++    expect(store.selection, isEmpty, reason: '只有横向位移，不该进入滑动框选');
++    expect(find.byType(SelectionBar), findsNothing);
++
++    await gesture.up();
++    await pumpDialog(tester);
++
++    expect(find.text('位置'), findsOneWidget, reason: '只横向滑仍是长按，松手弹菜单');
++    expect(store.selection, isEmpty);
++    store.dispose();
++  });
++}
+diff --git a/flutter/test/files_shortcuts_test.dart b/flutter/test/files_shortcuts_test.dart
+index 3bf7f32..d414c84 100644
+--- a/flutter/test/files_shortcuts_test.dart
++++ b/flutter/test/files_shortcuts_test.dart
+@@ -40,8 +40,16 @@ void main() {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+     await tester.pump();
+-    await tester.longPress(find.text('a.txt'));
+-    await tester.pumpAndSettle();
++    // 长按的门限从 500 ms 改成了 1 秒：按住 1 秒不动再松手才弹详情菜单，
++    // tester.longPress（500 ms）已经不够了。
++    final gesture =
++        await tester.startGesture(tester.getCenter(find.text('a.txt')));
++    await tester.pump(const Duration(milliseconds: 1100));
++    // 按满 1 秒但还按着时不能先弹菜单：要等松手，否则没法继续滑进拖选。
++    expect(find.text('位置'), findsNothing);
++    await gesture.up();
++    await tester.pump();
++    await tester.pump(const Duration(milliseconds: 400));
+     expect(find.text('位置'), findsOneWidget);
+     expect(find.text('/a.txt'), findsOneWidget);
+     expect(find.text('大小'), findsOneWidget);
+-- 
+2.56.1
+
