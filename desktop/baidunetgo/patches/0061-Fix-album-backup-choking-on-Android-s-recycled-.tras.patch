@@ -1,0 +1,1442 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 23:25:32 +0800
+Subject: [PATCH] =?UTF-8?q?Fix=20album=20backup=20choking=20on=20Android's?=
+ =?UTF-8?q?=20recycled=20.trashed-*=20files=20and=20let=20each=20album=20c?=
+ =?UTF-8?q?hoose=20encrypted=20or=20regular=20backup=20=E2=80=94=20the=20m?=
+ =?UTF-8?q?edia=20channel=20and=20both=20backup=20sources=20now=20skip=20.?=
+ =?UTF-8?q?trash*/.mediaTrash=20names=20(the=20walk=20also=20skips=20an=20?=
+ =?UTF-8?q?unreadable=20trashed=20entry=20before=20reporting=20it),=20and?=
+ =?UTF-8?q?=20/api/backup/run=20takes=20a=20per-folder=20encrypt=20overrid?=
+ =?UTF-8?q?e=20persisted=20in=20backup.album=5Fencrypt,=20so=20the=20Flutt?=
+ =?UTF-8?q?er=20album=20list=20can=20mix=20.gpg=20and=20plain=20uploads=20?=
+ =?UTF-8?q?without=20demanding=20a=20passphrase=20when=20nothing=20is=20en?=
+ =?UTF-8?q?crypted=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../baidunetgo/data/DocumentSource.kt         |  10 +-
+ .../pengstem/baidunetgo/data/MediaAlbums.kt   |  61 +++++-
+ .../baidunetgo/data/TrashArtifactTest.kt      |  37 ++++
+ .../pengstem/baidunetgo/core/backup/Models.kt |  33 +++-
+ .../baidunetgo/core/backup/BackupTest.kt      |  41 +++-
+ docs/BACKUP.md                                |   4 +
+ docs/FLUTTER.md                               |  10 +-
+ .../com/pengstem/baidunetgo/MainActivity.kt   |  69 ++++++-
+ flutter/lib/core/store.dart                   |  31 +++
+ flutter/lib/screens/backup.dart               | 160 +++++++++++++---
+ flutter/test/album_encrypt_test.dart          |  33 ++++
+ internal/backup/backup.go                     | 104 ++++++++---
+ internal/backup/backup_test.go                | 176 ++++++++++++++++++
+ internal/service/backup.go                    |  38 +++-
+ internal/service/service_test.go              |  32 ++++
+ internal/service/settings.go                  |   7 +
+ 16 files changed, 764 insertions(+), 82 deletions(-)
+ create mode 100644 android/app/src/test/java/com/pengstem/baidunetgo/data/TrashArtifactTest.kt
+ create mode 100644 flutter/test/album_encrypt_test.dart
+
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/DocumentSource.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/DocumentSource.kt
+index 76b8e70..d479ce8 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/DocumentSource.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/DocumentSource.kt
+@@ -18,7 +18,8 @@ import java.io.IOException
+  * `DocumentsContract` child cursors: one query per directory for all of its
+  * children (name, mime type, size, last-modified), which keeps a large tree
+  * from taking minutes. The walk is bounded by [MAX_FILES], and names from
+- * `:core`'s [defaultExcludes] (plus `~$` office temp files) are skipped.
++ * `:core`'s [defaultExcludes], Android trash artifacts (see [isTrashArtifact])
++ * and `~$` office temp files are skipped.
+  */
+ class DocumentSource(
+     private val context: Context,
+@@ -104,6 +105,9 @@ class DocumentSource(
+         private val extraExcludes = setOf(".thumbnails", "Android")
+ 
+         private fun isExcluded(name: String): Boolean =
+-            name in defaultExcludes || name in extraExcludes || name.startsWith("~$")
++            name in defaultExcludes ||
++                name in extraExcludes ||
++                isTrashArtifact(name) ||
++                name.startsWith("~$")
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/MediaAlbums.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/MediaAlbums.kt
+index 482b40e..878d3ab 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/MediaAlbums.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/MediaAlbums.kt
+@@ -35,6 +35,27 @@ data class MediaAlbum(
+     val itemCount: Int get() = imageCount + videoCount
+ }
+ 
++/**
++ * Whether [name] (one path segment) is an Android trash artifact: a recycled
++ * media file renamed in place to `.trashed-<expiry>-<original name>`, or one of
++ * the system trash folders (`.mediaTrash`, `.trash*`, `.Trashes`).
++ *
++ * Reading such a row fails with a permission error, so the scanner drops it
++ * instead of handing it to the backup engine. The same rule exists in `:core`'s
++ * backup exclusions, but that helper is module-internal and not visible here, so
++ * it is repeated for the MediaStore rows and the SAF walker. Matching is
++ * case-insensitive because the casing is not guaranteed.
++ */
++internal fun isTrashArtifact(name: String): Boolean {
++    val lower = name.lowercase()
++    return lower == ".trash" ||
++        lower == ".trashes" ||
++        lower == ".mediatrash" ||
++        lower.startsWith(".trash-") ||
++        lower.startsWith(".trashed-") ||
++        lower.startsWith(".mediatrash")
++}
++
+ /**
+  * Media read permissions, split by API level.
+  *
+@@ -135,11 +156,13 @@ class MediaStoreScanner(private val context: Context) {
+                 MediaStore.MediaColumns.SIZE,
+                 MediaStore.MediaColumns.DATE_MODIFIED,
+             )
+-            val selection = if (album.bucketId == OTHER_BUCKET) {
+-                "${MediaStore.MediaColumns.BUCKET_ID} IS NULL"
+-            } else {
+-                "${MediaStore.MediaColumns.BUCKET_ID} = ?"
+-            }
++            val selection = withTrashedExcluded(
++                if (album.bucketId == OTHER_BUCKET) {
++                    "${MediaStore.MediaColumns.BUCKET_ID} IS NULL"
++                } else {
++                    "${MediaStore.MediaColumns.BUCKET_ID} = ?"
++                },
++            )
+             val selectionArgs = if (album.bucketId == OTHER_BUCKET) null else arrayOf(album.bucketId.toString())
+             val cursor = runCatching {
+                 resolver.query(
+@@ -158,7 +181,11 @@ class MediaStoreScanner(private val context: Context) {
+                 val modifiedColumn = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                 while (c.moveToNext() && files.size < MAX_FILES_PER_ALBUM) {
+                     val id = c.getLong(idColumn)
+-                    val displayName = c.getString(nameColumn)?.takeIf { it.isNotBlank() } ?: id.toString()
++                    val rawName = c.getString(nameColumn)
++                    // Defense for providers that ignore IS_TRASHED: a trashed
++                    // file's DISPLAY_NAME is its recycled name.
++                    if (rawName != null && isTrashArtifact(rawName)) continue
++                    val displayName = rawName?.takeIf { it.isNotBlank() } ?: id.toString()
+                     val uri = ContentUris.withAppendedId(baseUri, id)
+                     val uniqueName = uniqueName(displayName, id, usedNames)
+                     files += SourceFile(
+@@ -193,7 +220,7 @@ class MediaStoreScanner(private val context: Context) {
+             context.contentResolver.query(
+                 baseUri,
+                 projection,
+-                null,
++                withTrashedExcluded(null),
+                 null,
+                 "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+             )
+@@ -209,7 +236,11 @@ class MediaStoreScanner(private val context: Context) {
+             while (rows < MAX_ROWS && c.moveToNext()) {
+                 rows++
+                 val bucketId = if (c.isNull(bucketColumn)) OTHER_BUCKET else c.getLong(bucketColumn)
+-                val displayName = c.getString(nameColumn)?.takeIf { it.isNotBlank() }
++                val rawName = c.getString(nameColumn)
++                // A bucket named like recycled media would surface a trashed
++                // album in the picker; skip its rows.
++                if (rawName != null && isTrashArtifact(rawName)) continue
++                val displayName = rawName?.takeIf { it.isNotBlank() }
+                     ?: if (bucketId == OTHER_BUCKET) OTHER_ALBUM_NAME else UNKNOWN_ALBUM_NAME
+                 val size = c.getLong(sizeColumn).coerceAtLeast(0L)
+                 val modified = c.getLong(modifiedColumn) * 1000L
+@@ -226,6 +257,18 @@ class MediaStoreScanner(private val context: Context) {
+         }
+     }
+ 
++    /**
++     * Adds MediaStore's own trash filter to [selection] on API 30+, where the
++     * `is_trashed` column exists; before that the selection is returned
++     * unchanged (the column would make the query fail).
++     */
++    @SuppressLint("InlinedApi")
++    private fun withTrashedExcluded(selection: String?): String? = when {
++        Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> selection
++        selection.isNullOrBlank() -> "${MediaStore.MediaColumns.IS_TRASHED} = 0"
++        else -> "($selection) AND ${MediaStore.MediaColumns.IS_TRASHED} = 0"
++    }
++
+     private class BucketAccumulator(val bucketId: Long, var displayName: String) {
+         var imageCount: Int = 0
+         var videoCount: Int = 0
+@@ -277,4 +320,4 @@ class MediaAlbumSource(
+     override val label: String = album.displayName
+ 
+     override fun files(): List<SourceFile> = scanner.albumFiles(album)
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/data/TrashArtifactTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/data/TrashArtifactTest.kt
+new file mode 100644
+index 0000000..723daf3
+--- /dev/null
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/data/TrashArtifactTest.kt
+@@ -0,0 +1,37 @@
++package com.pengstem.baidunetgo.data
++
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * The MediaStore/SAF trash-name rule. Pure Kotlin, so this runs as a plain JVM
++ * unit test; the query selection that also uses it needs `Build.VERSION` and is
++ * therefore covered only by the `android/` build, not here.
++ */
++class TrashArtifactTest {
++
++    @Test
++    fun recognizesAndroidTrashArtifacts() {
++        for (name in listOf(
++            ".trash",
++            ".Trash",
++            ".trashes",
++            ".Trashes",
++            ".mediaTrash",
++            ".mediatrash-1",
++            ".trash-1700000000000",
++            ".trashed-1700000000000-photo.jpg",
++            ".trashed-999-folder",
++        )) {
++            assertTrue("$name must be a trash artifact", isTrashArtifact(name))
++        }
++    }
++
++    @Test
++    fun keepsOrdinaryNames() {
++        for (name in listOf("keep.jpg", ".trashcan", "my.trashed-file", "trash", ".trashed")) {
++            assertFalse("$name must not be a trash artifact", isTrashArtifact(name))
++        }
++    }
++}
+diff --git a/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Models.kt b/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Models.kt
+index 08a9f1f..f92b7d6 100644
+--- a/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Models.kt
++++ b/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Models.kt
+@@ -14,7 +14,8 @@ open class BackupException(message: String, cause: Throwable? = null) : IOExcept
+  * Names never backed up. `.git`, `node_modules` and `.cache` are build/tool
+  * clutter, the rest are system files; the marker `~$` stands for the temporary
+  * files Office leaves beside open documents (matched as a prefix, see
+- * [isExcludedName]).
++ * [isExcludedName]). Android's recycled-media names are skipped as well, whether
++ * or not they appear here (see [isTrashArtifact]).
+  */
+ val defaultExcludes: Set<String> = setOf(
+     ".git",
+@@ -26,12 +27,38 @@ val defaultExcludes: Set<String> = setOf(
+     "~$",
+ )
+ 
+-/** Whether [name] (one path segment) is excluded by [excludes]. */
++/** Whether [name] (one path segment) is excluded by [excludes] or is a trash artifact. */
+ internal fun isExcludedName(name: String, excludes: Set<String>): Boolean {
+     if (name in excludes) return true
++    if (isTrashArtifact(name)) return true
+     return name.startsWith("~$") && "~$" in excludes
+ }
+ 
++/** Names of the system folders that hold recycled media on Android. */
++private val trashFolderNames = setOf(".trash", ".trashes", ".mediatrash")
++
++/** Prefixes Android puts in front of a recycled file's or folder's own name. */
++private val trashNamePrefixes = listOf(".trash-", ".trashed-", ".mediatrash")
++
++/**
++ * Whether [name] (one path segment) is an Android trash artifact rather than
++ * content a backup should read.
++ *
++ * Android 11+ renames a deleted media file in place to
++ * `.trashed-<expiry>-<original name>` (older releases used
++ * `.trashed-<original name>`), and keeps whole recycled trees under
++ * `.mediaTrash` or `.trash*` directories. Those entries appear in a folder walk
++ * like ordinary files, but reading them fails with a permission error and
++ * retries forever, so they must be skipped up front. The comparison is
++ * case-insensitive because the on-disk casing is not guaranteed: Android usually
++ * writes `.trashed-…` while older releases and the trash folders are often
++ * capitalised (`.Trash`, `.Trashes`, `.mediaTrash`).
++ */
++internal fun isTrashArtifact(name: String): Boolean {
++    val lower = name.lowercase()
++    return lower in trashFolderNames || trashNamePrefixes.any { lower.startsWith(it) }
++}
++
+ /**
+  * One file a backup set contains.
+  *
+@@ -259,4 +286,4 @@ data class BackupState(
+     companion object {
+         const val Version: Int = 1
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt b/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt
+index 7ed94ec..83a12f7 100644
+--- a/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt
++++ b/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt
+@@ -143,6 +143,45 @@ class BackupTest {
+         assertTrue(isExcludedName("~\$报告.docx", defaultExcludes))
+     }
+ 
++    @Test
++    fun folderSourceSkipsAndroidTrashArtifacts() {
++        val root = tmp.newFolder("回收站源")
++        writeFile(root, "keep.jpg", byteArrayOf(1))
++        writeFile(root, ".trashed-123-photo.jpg", byteArrayOf(2))
++        writeFile(root, ".Trash/old.bin", byteArrayOf(3))
++        writeFile(root, ".mediaTrash/x.jpg", byteArrayOf(4))
++        // A recycled directory is skipped before its contents are walked.
++        writeFile(root, ".trashed-999-folder/inner.jpg", byteArrayOf(5))
++        writeFile(root, "sub/.trash-42-old.jpg", byteArrayOf(6))
++        writeFile(root, "sub/keep2.jpg", byteArrayOf(7))
++        writeFile(root, ".Trashes/y.jpg", byteArrayOf(8))
++
++        assertEquals(
++            listOf("keep.jpg", "sub/keep2.jpg"),
++            FolderSource(root).files().map { it.relativePath },
++        )
++
++        // The trash rule is what isExcludedName layers onto the default set.
++        for (name in listOf(
++            ".trash",
++            ".Trash",
++            ".trashes",
++            ".Trashes",
++            ".mediaTrash",
++            ".mediatrash-1700000000000",
++            ".trash-1700000000000",
++            ".trashed-123-photo.jpg",
++            ".trashed-999-folder",
++        )) {
++            assertTrue("$name must be an excluded trash artifact", isExcludedName(name, defaultExcludes))
++            assertTrue("$name must be a trash artifact", isTrashArtifact(name))
++        }
++        for (name in listOf("keep.jpg", ".trashcan", "my.trashed-file", "trash")) {
++            assertFalse("$name must not be taken for a trash artifact", isTrashArtifact(name))
++            assertFalse("$name must not be excluded", isExcludedName(name, defaultExcludes))
++        }
++    }
++
+     // -----------------------------------------------------------------------
+     // Encryption
+     // -----------------------------------------------------------------------
+@@ -1177,4 +1216,4 @@ class BackupTest {
+             return digest.joinToString("") { "%02x".format(it) }
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/docs/BACKUP.md b/docs/BACKUP.md
+index 1f7bfc7..837dd77 100644
+--- a/docs/BACKUP.md
++++ b/docs/BACKUP.md
+@@ -39,12 +39,16 @@
+ 
+ 以下名字在任何深度都不备份：`.git`、`node_modules`、`.cache`、`.Trash`、`.DS_Store`、`Thumbs.db`，以及以 `~$` 开头的 Office 锁文件；桌面还可以在配置里追加（`exclude`，只增不减）。Android 的 SAF 目录还会限制单次扫描的文件数，避免一次遍历太久。
+ 
++Android 11+ 把删掉的媒体留在原相册目录里，名字是 `.trashed-<过期时间>-<原名>`，系统回收站目录则是 `.mediaTrash` / `.trash*`。这些名字（大小写不敏感）在扫描时直接跳过，不上传、也不记为失败：它们本来就已被删除，而且读取往往会被系统拒绝——以前的版本正是因为把它们当成普通文件，备份相册时会报错。相册列表（MediaStore）也带 `IS_TRASHED = 0` 过滤，所以相册的「项数」不把回收站里的照片算进去。
++
+ ## 加密
+ 
+ 「加密方式」可以直接先选，不必先打开「加密备份」：开关未打开时选好的模式会保留，打开开关时只按该模式询问缺少的东西（仅密码 / 密码+密钥要口令，收件人密钥 / 密码+密钥要收件人），不会把模式改回「仅密码」，也不会在收件人密钥模式里询问口令。
+ 
+ Android 的两半备份还各有一行「加密范围」：文件夹备份页列出已配置的文件夹，相册备份页列出已勾选要备份的相册，只有勾上的项目才加密，没勾的照常备份、上传明文。默认全部勾选（什么都不点就是全加密），点「全不选」才会一个都不加密；相册选择器里处于加密范围内的相册名字旁会显示一个小锁。范围保存在设置的 `encryptedFolders`（按 SAF tree URI）与 `encryptedAlbums`（按相册 bucket id）里，键缺省表示「全部」——这样旧版本升级上来仍是全加密，而且关掉再打开「加密备份」开关不会丢掉逐项选择。只有范围内确实有项目时，才需要口令 / 收件人 / 签名密钥；范围为空时运行按普通备份处理。加密与不加密混合运行会按项目分别处理，网盘上已存在的另一种格式的副本不会被删除。
+ 
++Flutter 界面（桌面与 Android 共用）的相册备份同样可以逐项选择：打开「加密备份」后，每个相册行右侧的锁按钮在「加密备份」与「常规备份」之间切换（锁上为加密，开锁为常规），副标题也会显示当前选择。选择保存在设置的 `backup.album_encrypt` 里（相册 bucket id 字符串 → 是否加密），缺省仍是加密，所以旧设置升级后行为不变；关掉全局「加密备份」时整行按常规备份发送，锁按钮隐藏并提示如何开启。一次运行可以混着传：每个文件夹在 `/backup/run` 的 `folders` 里带自己的 `encrypt`，覆盖本次运行的全局值；只有至少一个相册确实加密时才需要口令 / 收件人 / 签名密钥。
++
+ 打开「加密备份」（Android 为「加密相册」/「加密备份」）后，加密方式有三种（「加密方式」一行）：
+ 
+ - **仅密码**（默认）：每个文件用备份口令对称加密。
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index bad7dc7..f93f2d1 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -125,7 +125,7 @@ GET/HEAD 也接受 `?token=<api token>`（常量时间比较）；写操作仍
+ | GET | `/pdf/page?path=&index=&width=` | 一页 PNG（`image/png`） |
+ | POST | `/video/session` | `{path}` → `{url,qualities:[{name,type}],duration?}` |
+ | GET | `/backup` | `{running,progress,lastRun,state,keys:{recipients,signer,passSet},settings}` |
+-| POST | `/backup/run` | `{folders?}`（相册备份由 Flutter 传 `items`） |
++| POST | `/backup/run` | `{folders?:[{local,remote,dest?,encrypt?}]}`（相册备份传 `folders`；`encrypt` 按相册覆盖全局加密） |
+ | POST | `/backup/cancel` | 停止 |
+ | POST | `/backup/passphrase` | `{passphrase}` 或 `{}` 清除 |
+ | POST | `/backup/keys/import` | `{kind:"recipient"\|"signer",data,passphrase?}` |
+@@ -178,7 +178,9 @@ WebView 的 Cookie 是 Android 系统 WebView 的共享存储：设备上其他
+ `skip_pcs_import`、`share_dest`、`follow_system_font`、`auto_update`、
+ `update_url`、`update_channel`、`accent_color`、`backup`）。Flutter 的设置页
+ 读写它；`backup` 子对象里 `dest`、`interval`、`encrypt`、`encrypt_mode`、
+-`sign`、`folders`、`auto` 的语义与桌面版相同。Android 专有的键
++`sign`、`folders`、`auto`、`album_encrypt` 的语义与桌面版相同。
++`album_encrypt` 是相册 bucket id（字符串）到是否加密的映射，缺省跟随
++`encrypt`（默认加密），Flutter 备份页用它保存每个相册的加密选择。Android 专有的键
+ （`wifi_only`、`gallery_auto`、`gallery_albums`、`gallery_encrypt`）追加在
+ 同一个文件里，桌面版忽略未知键。
+ 
+@@ -215,8 +217,8 @@ flutter/
+ | --- | --- |
+ | `appDirs` | `{files,cache}`；Android 用 `filesDir/cacheDir`，桌面用数据目录 |
+ | `pickFiles` / `pickFolder` | Android SAF；桌面用系统对话框（桌面版可先只支持拖拽/路径输入） |
+-| `mediaAlbums` | Android MediaStore 相册列表（id/name/count/cover） |
+-| `mediaItems(albumId)` | 相册里的图片/视频条目（path/size/mtime/name/mime） |
++| `mediaAlbums` | Android MediaStore 相册列表（id/name/count/cover）；跳过 `.trashed-` / `.trash` / `.mediaTrash` 回收站条目 |
++| `mediaItems(albumId)` | 相册里的图片/视频条目（path/size/mtime/name/mime）；同样跳过回收站条目 |
+ | `openFile` / `share` | 交给系统查看器 / 分享 |
+ | `notify` | 前台服务通知（备份进度） |
+ | `keepAwake` | 备份/传输进行中保持唤醒 |
+diff --git a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+index cb3a1ea..9a2b297 100644
+--- a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
++++ b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+@@ -6,6 +6,7 @@ import android.content.ContentUris
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
++import android.database.Cursor
+ import android.net.Uri
+ import android.os.Build
+ import android.os.Environment
+@@ -306,6 +307,51 @@ class MainActivity : FlutterActivity() {
+ 
+     // --- 相册 -------------------------------------------------------
+ 
++    /**
++     * 回收站里的媒体：Android 11+ 把删除的照片留在原相册目录里，文件名是
++     * `.trashed-<过期时间>-<原名>`；有的机型用 `.trash` / `.mediaTrash`。
++     * 备份时这些文件读不到（或被 provider 拒绝），所以列表里直接不显示。
++     */
++    private fun isTrashName(name: String): Boolean {
++        val lower = name.lowercase()
++        return lower.startsWith(".trashed-") ||
++            lower.startsWith(".trash") ||
++            lower.startsWith(".mediatrash")
++    }
++
++    /** 路径里任何一段是回收站目录或回收站文件名。 */
++    private fun isTrashPath(path: String): Boolean =
++        path.split('/', '\\').any { it.isNotEmpty() && isTrashName(it) }
++
++    /**
++     * 带「未删除」过滤的查询。IS_TRASHED 是 API 30 才有的列，且少数厂商的
++     * MediaProvider 不认它；查询失败时退回普通查询，调用方再按路径/文件名
++     * 过滤一次。
++     */
++    private fun queryMedia(
++        uri: Uri,
++        projection: Array<String>,
++        selection: String?,
++        selectionArgs: Array<String>?
++    ): Cursor? {
++        if (Build.VERSION.SDK_INT >= 30) {
++            val notTrashed = "${MediaStore.MediaColumns.IS_TRASHED} = 0"
++            val withTrashFilter = if (selection.isNullOrEmpty()) {
++                notTrashed
++            } else {
++                "($selection) AND $notTrashed"
++            }
++            try {
++                return contentResolver.query(
++                    uri, projection, withTrashFilter, selectionArgs, null
++                )
++            } catch (_: Exception) {
++                // 退回不带 IS_TRASHED 的查询，下面按路径兜底。
++            }
++        }
++        return contentResolver.query(uri, projection, selection, selectionArgs, null)
++    }
++
+     private fun mediaAlbums(result: MethodChannel.Result) {
+         Thread {
+             try {
+@@ -318,20 +364,31 @@ class MainActivity : FlutterActivity() {
+                     val projection = arrayOf(
+                         MediaStore.MediaColumns.BUCKET_ID,
+                         MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+-                        MediaStore.MediaColumns.DATA
++                        MediaStore.MediaColumns.DATA,
++                        MediaStore.MediaColumns.DISPLAY_NAME
+                     )
+-                    contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
++                    queryMedia(uri, projection, null, null)?.use { cursor ->
+                         while (cursor.moveToNext()) {
+                             val id = cursor.getString(0) ?: continue
+                             val name = cursor.getString(1) ?: continue
+                             val data = cursor.getString(2) ?: continue
++                            val displayName = cursor.getString(3)
++                            if (isTrashPath(data) ||
++                                (displayName != null && isTrashName(displayName))
++                            ) {
++                                continue
++                            }
++                            // 相册目录只从没被删除的文件里取；路径为空或落在
++                            // 回收站里的相册不列出来。
++                            val parent = File(data).parent ?: ""
++                            if (parent.isEmpty() || isTrashPath(parent)) continue
+                             val entry = albums.getOrPut(id) {
+                                 mutableMapOf(
+                                     "id" to id,
+                                     "name" to name,
+                                     "count" to 0,
+                                     "cover" to "",
+-                                    "path" to (File(data).parent ?: "")
++                                    "path" to parent
+                                 )
+                             }
+                             entry["count"] = (entry["count"] as Int) + 1
+@@ -363,16 +420,18 @@ class MainActivity : FlutterActivity() {
+                 )
+                 val selection = MediaStore.MediaColumns.BUCKET_ID + "=?"
+                 try {
+-                    contentResolver.query(uri, projection, selection, arrayOf(albumId), null)
++                    queryMedia(uri, projection, selection, arrayOf(albumId))
+                         ?.use { cursor ->
+                             while (cursor.moveToNext()) {
+                                 val data: String? = cursor.getString(1)
+                                 if (data == null) continue
++                                val name = cursor.getString(2) ?: File(data).name
++                                if (isTrashPath(data) || isTrashName(name)) continue
+                                 items.add(
+                                     mapOf(
+                                         "id" to (cursor.getString(0) ?: ""),
+                                         "path" to data,
+-                                        "name" to (cursor.getString(2) ?: File(data).name),
++                                        "name" to name,
+                                         "size" to (cursor.getLong(3)),
+                                         "mtime" to cursor.getLong(4),
+                                         "video" to video
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index 04c63b8..9ab9d9c 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -827,6 +827,37 @@ class AppStore extends ChangeNotifier {
+     _notify();
+   }
+ 
++  /// 相册的加密选择：MediaStore bucket id（字符串）→ 是否加密。
++  Map<String, bool> get albumEncryptMap {
++    final raw = settings.backup['album_encrypt'];
++    if (raw is! Map) return <String, bool>{};
++    final out = <String, bool>{};
++    raw.forEach((k, v) {
++      if (v is bool) out[k.toString()] = v;
++    });
++    return out;
++  }
++
++  /// 这个相册是否加密备份。设置里没有记录的相册沿用旧行为（加密）；
++  /// 全局「加密备份」关掉时，备份页会按常规备份发送。
++  bool albumEncrypted(String id) => albumEncryptMap[id] ?? true;
++
++  /// 切换一个相册的加密方式。全局「加密备份」关闭时不做任何事。
++  ///
++  /// `album_encrypt` 只记录与缺省值不同的项（常规备份），所以打开加密时
++  /// 把这一项删掉即可；写回整个 map，因为 `patchBackup` 只合并顶层键。
++  Future<void> setAlbumEncrypted(String id, bool value) async {
++    if (id.isEmpty || !settings.backupEncrypt) return;
++    final map = albumEncryptMap;
++    if (value == (map[id] ?? true)) return;
++    if (value) {
++      map.remove(id);
++    } else {
++      map[id] = false;
++    }
++    await patchBackup({'album_encrypt': map});
++  }
++
+   void toggleAlbum(String id) {
+     if (!selectedAlbums.remove(id)) selectedAlbums.add(id);
+     _notify();
+diff --git a/flutter/lib/screens/backup.dart b/flutter/lib/screens/backup.dart
+index bc94af4..9401f64 100644
+--- a/flutter/lib/screens/backup.dart
++++ b/flutter/lib/screens/backup.dart
+@@ -3,6 +3,7 @@ library;
+ 
+ import 'package:flutter/material.dart';
+ 
++import '../core/core_host.dart';
+ import '../core/models.dart';
+ import '../core/store.dart';
+ import '../design/tokens.dart';
+@@ -610,32 +611,120 @@ class _BackupScreenState extends State<BackupScreen> {
+               ],
+             ),
+           ),
+-          for (final a in store.albums)
+-            CheckboxListTile(
+-              value: store.selectedAlbums.contains(a.id),
+-              onChanged: (_) => store.toggleAlbum(a.id),
+-              activeColor: c.accent,
+-              dense: true,
+-              secondary: a.cover.isNotEmpty
+-                  ? ClipRRect(
+-                      borderRadius: BorderRadius.circular(8),
+-                      child: Image.network(a.cover,
+-                          width: 40,
+-                          height: 40,
+-                          fit: BoxFit.cover,
+-                          errorBuilder: (_, __, ___) =>
+-                              Icon(Icons.photo_rounded, color: c.muted)),
+-                    )
+-                  : Icon(Icons.photo_rounded, color: c.muted),
+-              title: Text(a.name, style: BngType.body.copyWith(color: c.text)),
+-              subtitle: Text('${a.count} 项',
+-                  style: BngType.tiny.copyWith(color: c.muted)),
+-            ),
++          for (final a in store.albums) _albumRow(a),
++          if (!store.settings.backupEncrypt)
++            Padding(
++              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
++              child: Row(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Icon(Icons.info_outline_rounded, size: 15, color: c.muted),
++                  const SizedBox(width: 6),
++                  Expanded(
++                    child: Text(
++                      '打开「加密备份」后，可以为每个相册单独选择加密或常规备份。',
++                      style: BngType.tiny.copyWith(color: c.muted),
++                    ),
++                  ),
++                ],
++              ),
++            )
++          else
++            const SizedBox(height: 8),
+         ],
+       ),
+     );
+   }
+ 
++  Widget _albumRow(MediaAlbum album) {
++    final selected = store.selectedAlbums.contains(album.id);
++    final encryptOn = store.settings.backupEncrypt;
++    final encrypted = store.albumEncrypted(album.id);
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
++      child: Material(
++        color: selected ? c.accent.withValues(alpha: 0.10) : c.surfaceHigh,
++        borderRadius: BorderRadius.circular(BngSpace.radiusMd),
++        child: Padding(
++          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
++          child: Row(
++            children: [
++              Expanded(
++                child: InkWell(
++                  borderRadius: BorderRadius.circular(BngSpace.radiusSm),
++                  onTap: () => store.toggleAlbum(album.id),
++                  child: Padding(
++                    padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
++                    child: Row(
++                      children: [
++                        _albumCover(album),
++                        const SizedBox(width: BngSpace.md),
++                        Expanded(
++                          child: Column(
++                            crossAxisAlignment: CrossAxisAlignment.start,
++                            children: [
++                              Text(
++                                album.name,
++                                maxLines: 1,
++                                overflow: TextOverflow.ellipsis,
++                                style: BngType.body.copyWith(color: c.text),
++                              ),
++                              Text(
++                                encryptOn
++                                    ? '${album.count} 项 · '
++                                        '${encrypted ? '加密备份' : '常规备份'}'
++                                    : '${album.count} 项',
++                                style: BngType.tiny.copyWith(color: c.muted),
++                              ),
++                            ],
++                          ),
++                        ),
++                      ],
++                    ),
++                  ),
++                ),
++              ),
++              if (encryptOn) ...[
++                // 锁只切换这个相册的加密方式，不改变选择。
++                BngIconButton(
++                  encrypted ? Icons.lock_rounded : Icons.lock_open_rounded,
++                  tooltip: encrypted ? '此相册加密备份' : '此相册使用常规备份',
++                  selected: encrypted,
++                  color: encrypted ? c.accent : c.muted,
++                  onPressed: () => store.setAlbumEncrypted(album.id, !encrypted),
++                ),
++              ],
++              const SizedBox(width: 4),
++              Checkbox(
++                value: selected,
++                onChanged: (_) => store.toggleAlbum(album.id),
++                activeColor: c.accent,
++                visualDensity: VisualDensity.compact,
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++
++  Widget _albumCover(MediaAlbum album) {
++    if (album.cover.isEmpty) {
++      return Icon(Icons.photo_rounded, size: 32, color: c.muted);
++    }
++    return ClipRRect(
++      borderRadius: BorderRadius.circular(8),
++      child: Image.network(
++        album.cover,
++        width: 40,
++        height: 40,
++        fit: BoxFit.cover,
++        errorBuilder: (_, __, ___) =>
++            Icon(Icons.photo_rounded, size: 32, color: c.muted),
++      ),
++    );
++  }
++
+   Future<void> _backupAlbums() async {
+     if (store.selectedAlbums.isEmpty) {
+       store.toast('请先选择要备份的相册', 'warning');
+@@ -644,11 +733,23 @@ class _BackupScreenState extends State<BackupScreen> {
+     final folders = <Map<String, dynamic>>[];
+     for (final album in store.albums) {
+       if (!store.selectedAlbums.contains(album.id)) continue;
+-      if (album.path.isEmpty) {
++      if (album.path.trim().isEmpty) {
+         store.toast('相册「${album.name}」没有可读的目录，跳过', 'warning');
+         continue;
+       }
+-      folders.add({'local': album.path, 'remote': album.name});
++      if (_isTrashPath(album.path)) {
++        store.toast('相册「${album.name}」在回收站里，跳过', 'warning');
++        continue;
++      }
++      // 全局加密关闭时，保留每相册的 encrypt: false，避免按相册覆盖又把
++      // 加密打开。
++      final encrypt =
++          store.settings.backupEncrypt && store.albumEncrypted(album.id);
++      folders.add({
++        'local': album.path,
++        'remote': album.name,
++        'encrypt': encrypt,
++      });
+     }
+     if (folders.isEmpty) {
+       store.toast('选中的相册都没有可备份的目录', 'error');
+@@ -660,6 +761,19 @@ class _BackupScreenState extends State<BackupScreen> {
+     });
+   }
+ 
++  /// 路径里任何一段像 Android 的回收站（`.trash`、`.trashed-`、`.mediaTrash`）。
++  bool _isTrashPath(String path) {
++    for (final segment in path.split(RegExp(r'[/\\]'))) {
++      final lower = segment.toLowerCase();
++      if (lower.startsWith('.trashed-') ||
++          lower.startsWith('.trash') ||
++          lower.startsWith('.mediatrash')) {
++        return true;
++      }
++    }
++    return false;
++  }
++
+   Widget _errorCard(BackupStatus backup) {
+     return BngCard(
+       color: c.danger.withValues(alpha: 0.1),
+diff --git a/flutter/test/album_encrypt_test.dart b/flutter/test/album_encrypt_test.dart
+new file mode 100644
+index 0000000..cc5e984
+--- /dev/null
++++ b/flutter/test/album_encrypt_test.dart
+@@ -0,0 +1,33 @@
++/// 相册逐项加密选择的读取规则：设置里没有记录的相册沿用旧行为（加密），
++/// 明确记为 false 的相册才是常规备份。
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++void main() {
++  test('相册加密缺省为 true，显式 false 才走常规备份', () {
++    final store = AppStore();
++    store.settings = const AppSettings({
++      'backup': {
++        'encrypt': true,
++        'album_encrypt': {'2': false, '3': true},
++      },
++    });
++
++    expect(store.albumEncryptMap, {'2': false, '3': true});
++    // 没有记录的相册（包括以后新出现的）沿用旧版本行为。
++    expect(store.albumEncrypted('1'), isTrue);
++    expect(store.albumEncrypted('2'), isFalse);
++    expect(store.albumEncrypted('3'), isTrue);
++  });
++
++  test('album_encrypt 不是对象时按空表处理', () {
++    final store = AppStore();
++    store.settings = const AppSettings({
++      'backup': {'encrypt': true, 'album_encrypt': 'bad'},
++    });
++
++    expect(store.albumEncryptMap, isEmpty);
++    expect(store.albumEncrypted('1'), isTrue);
++  });
++}
+diff --git a/internal/backup/backup.go b/internal/backup/backup.go
+index ae6f815..b41e216 100644
+--- a/internal/backup/backup.go
++++ b/internal/backup/backup.go
+@@ -54,6 +54,20 @@ var defaultExcludes = []string{
+ 	"Thumbs.db",
+ }
+ 
++// isTrashArtifact reports whether name is a recycled-media artifact rather
++// than something the user meant to keep. Beyond the fixed ".Trash" name these
++// are the platform trash families: Linux volume trash (".Trash-1000"), macOS
++// ".trashes", and Android 11+'s ".trashed-<expiry>-<name>" files together with
++// its ".mediaTrash" directory. The layout of the suffix differs by platform
++// and Android version, so the whole family is skipped by prefix rather than by
++// one exact spelling; a backup that walked into a trash directory would either
++// upload deleted photos or fail on the provider's permission checks.
++func isTrashArtifact(name string) bool {
++	lower := strings.ToLower(name)
++	return strings.HasPrefix(lower, ".trash") ||
++		strings.HasPrefix(lower, ".mediatrash")
++}
++
+ // DefaultExcludes returns the names skipped at any depth even when
+ // Config.Exclude is empty, so that a settings page can show them.
+ func DefaultExcludes() []string {
+@@ -104,6 +118,10 @@ type Folder struct {
+ 	// entry that never chose a directory follows the global one and a
+ 	// changed destination carries it along.
+ 	Dest string `json:"dest,omitempty"`
++	// Encrypt overrides Config.Encrypt for this folder alone, so one run can
++	// mix encrypted and plain folders (a chosen encrypted album next to a
++	// regular one, say). nil follows Config.Encrypt.
++	Encrypt *bool `json:"encrypt,omitempty"`
+ }
+ 
+ // Config is what a run backs up and how.
+@@ -114,8 +132,9 @@ type Config struct {
+ 	// that folder only.
+ 	Dest    string   `json:"dest"`
+ 	Folders []Folder `json:"folders"` // the local folders to mirror
+-	// Encrypt makes every file be encrypted before it is uploaded; the
+-	// netdisk name then ends with ".gpg".
++	// Encrypt makes every file of a folder without its own Folder.Encrypt be
++	// encrypted before it is uploaded; the netdisk name then ends with
++	// ".gpg". A folder's Encrypt overrides this either way.
+ 	Encrypt bool `json:"encrypt"`
+ 	// Exclude adds names skipped anywhere, on top of the default ones (see
+ 	// defaultExcludes).
+@@ -281,14 +300,21 @@ func Run(ctx context.Context, cl Client, cfg Config, st *State, passphrase strin
+ 	if st.Decisions == nil {
+ 		st.Decisions = map[string]Decision{}
+ 	}
++	anyEncrypt := false
++	for _, f := range cfg.Folders {
++		if cfg.encrypts(f) {
++			anyEncrypt = true
++			break
++		}
++	}
+ 	enc := cfg.EncryptStream
+-	if cfg.Encrypt && enc == nil {
++	if anyEncrypt && enc == nil {
+ 		enc = pgpEncrypt
+ 	}
+-	if cfg.Encrypt && enc == nil {
++	if anyEncrypt && enc == nil {
+ 		return Result{}, errors.New("backup: encryption requested but no EncryptStream and internal/pgp is not wired in")
+ 	}
+-	if cfg.Encrypt && passphrase == "" {
++	if anyEncrypt && passphrase == "" {
+ 		return Result{}, errors.New("backup: encryption needs a passphrase")
+ 	}
+ 	parallel := cfg.Parallel
+@@ -317,6 +343,15 @@ func Run(ctx context.Context, cl Client, cfg Config, st *State, passphrase strin
+ 	return r.run(ctx)
+ }
+ 
++// encrypts says whether f's files are encrypted: the folder's own choice when
++// it has one, else the run's Config.Encrypt default.
++func (cfg Config) encrypts(f Folder) bool {
++	if f.Encrypt != nil {
++		return *f.Encrypt
++	}
++	return cfg.Encrypt
++}
++
+ // cleanDest normalizes the netdisk destination: an absolute path with no
+ // trailing slash.
+ func cleanDest(dest string) (string, error) {
+@@ -375,7 +410,7 @@ func excludeSet(extra []string) map[string]bool {
+ // excluded says whether a name is skipped: one of the excludes, or a "~$"
+ // temporary file of an office program.
+ func (r *runner) excluded(name string) bool {
+-	return r.excludes[name] || strings.HasPrefix(name, "~$")
++	return r.excludes[name] || isTrashArtifact(name) || strings.HasPrefix(name, "~$")
+ }
+ 
+ // pending is one file the run may upload.
+@@ -387,6 +422,9 @@ type pending struct {
+ 	size    int64
+ 	modNano int64
+ 	md5     string // lowercase hex MD5 of the local plaintext, set before upload
++	// encrypt says whether this file is uploaded as ciphertext under a
++	// ".gpg" name; it is the folder's choice, not a run-wide one.
++	encrypt bool
+ 	// ask is the index of the file in the run's conflict list, or -1 when its
+ 	// upload needs no decision. A conflict that is resolved to a skip is
+ 	// dropped instead of uploaded (see runner.applyDecisions).
+@@ -437,8 +475,9 @@ type runner struct {
+ // run walks and uploads every configured folder.
+ func (r *runner) run(ctx context.Context) (Result, error) {
+ 	type job struct {
+-		local string // absolute local root
+-		base  string // netdisk directory it mirrors into
++		local   string // absolute local root
++		base    string // netdisk directory it mirrors into
++		encrypt bool   // whether this folder's files are encrypted
+ 	}
+ 	var jobs []job
+ 	var bases []string
+@@ -470,7 +509,7 @@ func (r *runner) run(ctx context.Context) (Result, error) {
+ 			r.addError(FileError{Local: abs, Err: errors.New("backup: folder has no remote name")})
+ 			continue
+ 		}
+-		jobs = append(jobs, job{local: abs, base: base})
++		jobs = append(jobs, job{local: abs, base: base, encrypt: r.cfg.encrypts(f)})
+ 		bases = append(bases, base)
+ 	}
+ 
+@@ -500,7 +539,7 @@ func (r *runner) run(ctx context.Context) (Result, error) {
+ 		r.mu.Lock()
+ 		r.res.Folders++
+ 		r.mu.Unlock()
+-		plan, err := r.scan(ctx, j.local, j.base, &conflicts)
++		plan, err := r.scan(ctx, j.local, j.base, j.encrypt, &conflicts)
+ 		if err != nil {
+ 			// Only cancellation stops the walk; file failures were collected
+ 			// as they happened.
+@@ -552,8 +591,8 @@ type folderPlan []pending
+ // conflicts (and asked about once all folders are walked). A conflict the
+ // caller already decided in an earlier run, unchanged on both sides, is skipped
+ // here and never reaches the conflict list.
+-func (r *runner) scan(ctx context.Context, local, base string, conflicts *[]Conflict) (folderPlan, error) {
+-	files, err := r.walk(ctx, local, base)
++func (r *runner) scan(ctx context.Context, local, base string, encrypt bool, conflicts *[]Conflict) (folderPlan, error) {
++	files, err := r.walk(ctx, local, base, encrypt)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -681,7 +720,7 @@ func (r *runner) conflict(p pending) (Conflict, bool) {
+ 	if !present {
+ 		return Conflict{}, false
+ 	}
+-	if !r.cfg.Encrypt {
++	if !p.encrypt {
+ 		if meta.md5 == "" || meta.md5 == p.md5 {
+ 			return Conflict{}, false
+ 		}
+@@ -714,7 +753,7 @@ func (r *runner) conflict(p pending) (Conflict, bool) {
+ 		RemoteModTime: unixTime(meta.mtime),
+ 		RemoteCreated: unixTime(meta.ctime),
+ 		RemoteMD5:     meta.md5,
+-		Encrypted:     r.cfg.Encrypt,
++		Encrypted:     p.encrypt,
+ 	}
+ 	// The local creation time is only there to describe the file to the caller,
+ 	// so only a conflict pays for the extra stat (an ordinary run never reads
+@@ -806,7 +845,7 @@ func (r *runner) skipConflict(p pending, c Conflict, remember bool) {
+ 		}
+ 	}
+ 	r.mu.Unlock()
+-	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: p.size, Total: p.size, Encrypted: r.cfg.Encrypt})
++	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: p.size, Total: p.size, Encrypted: p.encrypt})
+ }
+ 
+ // clearDecision forgets the caller's answer for a path, so that an overwrite
+@@ -934,13 +973,23 @@ func (r *runner) uploadFolder(ctx context.Context, plan folderPlan) error {
+ 
+ // walk collects the files under local, in sorted order, reporting the ones
+ // already backed up unchanged and leaving those out.
+-func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error) {
++func (r *runner) walk(ctx context.Context, local, base string, encrypt bool) ([]pending, error) {
+ 	var out []pending
+ 	err := filepath.WalkDir(local, func(p string, d fs.DirEntry, err error) error {
+ 		if ctxErr := ctx.Err(); ctxErr != nil {
+ 			return ctxErr
+ 		}
+ 		if err != nil {
++			// A trash artifact may be unreadable at the stat level before its
++			// name is even seen by the exclusion below (Android's FUSE layer
++			// can refuse a recycled file), so skip it here too rather than
++			// report a failure the user cannot act on.
++			if isTrashArtifact(filepath.Base(p)) {
++				if d != nil && d.IsDir() {
++					return filepath.SkipDir
++				}
++				return nil
++			}
+ 			// An unreadable directory or file: collect it and go on with the
+ 			// rest. The remote path is unknown here, so only the local one is
+ 			// reported.
+@@ -966,7 +1015,7 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 		}
+ 		rel = filepath.ToSlash(rel)
+ 		remote := path.Join(base, rel)
+-		if r.cfg.Encrypt {
++		if encrypt {
+ 			remote += ".gpg"
+ 		}
+ 		if d.Type()&fs.ModeSymlink != 0 {
+@@ -976,7 +1025,7 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 			r.files++
+ 			r.res.Skipped++
+ 			r.mu.Unlock()
+-			r.emit(Progress{Folder: local, File: rel, Remote: remote, Encrypted: r.cfg.Encrypt})
++			r.emit(Progress{Folder: local, File: rel, Remote: remote, Encrypted: encrypt})
+ 			return nil
+ 		}
+ 		info, err := d.Info()
+@@ -991,6 +1040,7 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 			remote:  remote,
+ 			size:    info.Size(),
+ 			modNano: info.ModTime().UnixNano(),
++			encrypt: encrypt,
+ 			ask:     -1,
+ 		}
+ 		r.mu.Lock()
+@@ -1011,7 +1061,7 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 			r.mu.Lock()
+ 			r.res.Skipped++
+ 			r.mu.Unlock()
+-			r.emit(Progress{Folder: local, File: rel, Remote: remote, Done: pd.size, Total: pd.size, Encrypted: r.cfg.Encrypt})
++			r.emit(Progress{Folder: local, File: rel, Remote: remote, Done: pd.size, Total: pd.size, Encrypted: encrypt})
+ 			return nil
+ 		}
+ 		pd.md5 = md5hex
+@@ -1047,7 +1097,7 @@ func (r *runner) checkFile(p pending) (skip bool, md5hex string, err error) {
+ 		case !present:
+ 			// The netdisk gave no MD5 for this path at all, so trust the state.
+ 			return true, "", nil
+-		case !r.cfg.Encrypt:
++		case !p.encrypt:
+ 			if meta.md5 == "" || meta.md5 == entry.MD5 {
+ 				return true, "", nil
+ 			}
+@@ -1066,7 +1116,7 @@ func (r *runner) checkFile(p pending) (skip bool, md5hex string, err error) {
+ 	if err != nil {
+ 		return false, "", err
+ 	}
+-	if !r.cfg.Encrypt {
++	if !p.encrypt {
+ 		// The netdisk already has exactly this content under the target name
+ 		// (another device uploaded it, or only the mtime changed locally).
+ 		if meta, present := r.fresh[p.remote]; present && meta.md5 != "" && meta.md5 == md5hex {
+@@ -1223,7 +1273,7 @@ feed:
+ 		// The start of a file is reported here, by the one goroutine that
+ 		// hands the files out, so that the reports come in sorted order
+ 		// however the workers happen to be scheduled.
+-		r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Total: p.size, Encrypted: r.cfg.Encrypt})
++		r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Total: p.size, Encrypted: p.encrypt})
+ 		select {
+ 		case <-ctx.Done():
+ 			break feed
+@@ -1242,7 +1292,7 @@ func (r *runner) upload(ctx context.Context, p pending) {
+ 	}
+ 	local := p.local
+ 	var temp string
+-	if r.cfg.Encrypt {
++	if p.encrypt {
+ 		var err error
+ 		temp, err = r.encrypted(ctx, p)
+ 		if err != nil {
+@@ -1255,7 +1305,7 @@ func (r *runner) upload(ctx context.Context, p pending) {
+ 		local = temp
+ 	}
+ 	err := r.cl.Upload(ctx, local, p.remote, func(done, total int64) {
+-		r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: done, Total: total, Encrypted: r.cfg.Encrypt})
++		r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: done, Total: total, Encrypted: p.encrypt})
+ 	})
+ 	if err != nil {
+ 		if ctx.Err() != nil {
+@@ -1270,7 +1320,7 @@ func (r *runner) upload(ctx context.Context, p pending) {
+ 	if r.st.RemoteMD5 == nil {
+ 		r.st.RemoteMD5 = map[string]string{}
+ 	}
+-	if r.cfg.Encrypt {
++	if p.encrypt {
+ 		// The netdisk MD5 is of the ciphertext, which this run cannot know:
+ 		// remember a placeholder and let the next listing fill it in.
+ 		r.st.RemoteMD5[p.remote] = ""
+@@ -1280,7 +1330,7 @@ func (r *runner) upload(ctx context.Context, p pending) {
+ 	r.res.Uploaded++
+ 	r.res.Bytes += p.size
+ 	r.mu.Unlock()
+-	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: p.size, Total: p.size, Encrypted: r.cfg.Encrypt})
++	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: p.size, Total: p.size, Encrypted: p.encrypt})
+ }
+ 
+ // encrypted writes p's file encrypted into a new temporary file in os.TempDir
+@@ -1335,7 +1385,7 @@ func (r *runner) failedFile(p pending) {
+ 	r.mu.Lock()
+ 	r.res.Failed++
+ 	r.mu.Unlock()
+-	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Total: p.size, Encrypted: r.cfg.Encrypt})
++	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Total: p.size, Encrypted: p.encrypt})
+ }
+ 
+ // addError collects an error of the run.
+diff --git a/internal/backup/backup_test.go b/internal/backup/backup_test.go
+index c9889ce..d691910 100644
+--- a/internal/backup/backup_test.go
++++ b/internal/backup/backup_test.go
+@@ -633,6 +633,182 @@ func TestExclusions(t *testing.T) {
+ 	}
+ }
+ 
++// TestTrashArtifactsSkipped checks the recycled-media names of Android and the
++// desktop trash: they are skipped silently, at any depth, so a backup neither
++// uploads deleted photos nor fails on the provider's permission checks for
++// them.
++func TestTrashArtifactsSkipped(t *testing.T) {
++	dir := t.TempDir()
++	write(t, dir, "keep.txt", "keep")
++	write(t, dir, ".trashed-1799061831-IMG20261205192343.heic", "deleted")
++	write(t, dir, ".Trash/old.bin", "trash")
++	write(t, dir, ".mediaTrash/x.jpg", "trash")
++	write(t, dir, "sub/.trash-42-old.jpg", "trash")
++	write(t, dir, "sub/.trashed-1-photo.jpg", "trash")
++	write(t, dir, "sub/keep2.txt", "keep2")
++
++	cl := newFake()
++	log := &reportLog{}
++	cfg := Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++	res, err := Run(context.Background(), cl, cfg, NewState(), "", log.add)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	if res.Uploaded != 2 || res.Failed != 0 || len(res.Errors) != 0 {
++		t.Fatalf("result = %+v, want only the two kept files and no errors", res)
++	}
++	got := cl.uploadedRemotes()
++	sort.Strings(got)
++	want := []string{"/备份/照片/keep.txt", "/备份/照片/sub/keep2.txt"}
++	if fmt.Sprint(got) != fmt.Sprint(want) {
++		t.Errorf("uploaded %v, want %v", got, want)
++	}
++	for _, e := range log.all() {
++		if strings.Contains(e.File, "trash") || strings.Contains(e.File, "Trashed") {
++			t.Errorf("progress reported a trash artifact: %+v", e)
++		}
++	}
++}
++
++// TestPerFolderEncryption checks that one run can mix folders that encrypt
++// with folders that do not: the folder's own choice wins over Config.Encrypt,
++// the progress events say which is which, and the state still skips both on
++// the next run.
++func TestPerFolderEncryption(t *testing.T) {
++	plainDir := t.TempDir()
++	write(t, plainDir, "a.txt", "hello")
++	secretDir := t.TempDir()
++	write(t, secretDir, "b.txt", "world!")
++	no, yes := false, true
++
++	cl := newFake()
++	log := &reportLog{}
++	cfg := Config{
++		Dest: "/备份",
++		Folders: []Folder{
++			{Local: plainDir, Remote: "plain", Encrypt: &no},
++			{Local: secretDir, Remote: "secret", Encrypt: &yes},
++		},
++		// The run-wide default is off; the secret folder switches it on for
++		// itself.
++		EncryptStream: markerEncrypt,
++	}
++	st := NewState()
++	res, err := Run(context.Background(), cl, cfg, st, "pw", log.add)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	if res.Uploaded != 2 || res.Failed != 0 {
++		t.Fatalf("result = %+v, want 2 uploaded", res)
++	}
++	if got, ok := cl.file("/备份/plain/a.txt"); !ok || got != "hello" {
++		t.Errorf("/备份/plain/a.txt = %q, %v; want plain hello", got, ok)
++	}
++	if got, ok := cl.file("/备份/secret/b.txt.gpg"); !ok || got != "ENCRYPTED:pw:world!" {
++		t.Errorf("/备份/secret/b.txt.gpg = %q, %v; want its encrypted content", got, ok)
++	}
++	if _, ok := cl.file("/备份/secret/b.txt"); ok {
++		t.Error("the encrypted folder also uploaded a plain copy")
++	}
++	for _, e := range log.all() {
++		switch {
++		case strings.HasSuffix(e.File, "a.txt") && e.Encrypted:
++			t.Errorf("plain file %q was reported encrypted", e.File)
++		case strings.HasSuffix(e.File, "b.txt") && !e.Encrypted:
++			t.Errorf("encrypted file %q was reported plain", e.File)
++		}
++	}
++
++	cl.reset()
++	res, err = Run(context.Background(), cl, cfg, st, "pw", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	if res.Uploaded != 0 || res.Skipped != 2 {
++		t.Errorf("second result = %+v, want 2 skipped", res)
++	}
++}
++
++// TestPerFolderEncryptionGlobalDefault checks the two ways a folder can follow
++// the run's Config.Encrypt default and the way it overrides it back to plain.
++func TestPerFolderEncryptionGlobalDefault(t *testing.T) {
++	inherited := t.TempDir()
++	write(t, inherited, "a.txt", "a")
++	plain := t.TempDir()
++	write(t, plain, "b.txt", "b")
++	no := false
++
++	cl := newFake()
++	cfg := Config{
++		Dest: "/备份",
++		Folders: []Folder{
++			{Local: inherited, Remote: "inherited"},
++			{Local: plain, Remote: "plain", Encrypt: &no},
++		},
++		Encrypt:       true,
++		EncryptStream: markerEncrypt,
++	}
++	res, err := Run(context.Background(), cl, cfg, NewState(), "pw", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	if res.Uploaded != 2 {
++		t.Fatalf("result = %+v, want 2 uploaded", res)
++	}
++	if _, ok := cl.file("/备份/inherited/a.txt.gpg"); !ok {
++		t.Error("a folder without its own choice did not follow Config.Encrypt")
++	}
++	if got, ok := cl.file("/备份/plain/b.txt"); !ok || got != "b" {
++		t.Errorf("/备份/plain/b.txt = %q, %v; want the plain override", got, ok)
++	}
++}
++
++// TestEncryptionSkippedWhenNoFolderEncrypts checks that a run whose every
++// folder opts out needs no passphrase at all, even with Config.Encrypt on.
++func TestEncryptionSkippedWhenNoFolderEncrypts(t *testing.T) {
++	dir := t.TempDir()
++	write(t, dir, "a.txt", "a")
++	no := false
++	cl := newFake()
++	cfg := Config{
++		Dest:          "/备份",
++		Folders:       []Folder{{Local: dir, Remote: "照片", Encrypt: &no}},
++		Encrypt:       true,
++		EncryptStream: markerEncrypt,
++	}
++	res, err := Run(context.Background(), cl, cfg, NewState(), "", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	if res.Uploaded != 1 {
++		t.Fatalf("result = %+v, want the plain file uploaded", res)
++	}
++	if got, ok := cl.file("/备份/照片/a.txt"); !ok || got != "a" {
++		t.Errorf("/备份/照片/a.txt = %q, %v; want plain a", got, ok)
++	}
++}
++
++// TestFolderEncryptionNeedsPassphrase checks the other direction: a folder
++// that opts into encryption while the run default is off still cannot run
++// without a passphrase.
++func TestFolderEncryptionNeedsPassphrase(t *testing.T) {
++	dir := t.TempDir()
++	write(t, dir, "a.txt", "a")
++	yes := true
++	cl := newFake()
++	cfg := Config{
++		Dest:          "/备份",
++		Folders:       []Folder{{Local: dir, Remote: "照片", Encrypt: &yes}},
++		EncryptStream: markerEncrypt,
++	}
++	if _, err := Run(context.Background(), cl, cfg, NewState(), "", nil); err == nil {
++		t.Fatal("a folder that encrypts ran without a passphrase")
++	}
++	if remotes := cl.uploadedRemotes(); len(remotes) != 0 {
++		t.Errorf("uploaded %v before the passphrase check", remotes)
++	}
++}
++
+ // markerEncrypt is a fake EncryptStream: it writes a marker, then the source.
+ func markerEncrypt(dst io.Writer, src io.Reader, passphrase string) error {
+ 	if _, err := io.WriteString(dst, "ENCRYPTED:"+passphrase+":"); err != nil {
+diff --git a/internal/service/backup.go b/internal/service/backup.go
+index 52d96b9..21c640e 100644
+--- a/internal/service/backup.go
++++ b/internal/service/backup.go
+@@ -384,25 +384,29 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 	if b.st == nil {
+ 		b.st = backup.NewState()
+ 	}
+-	mode := set.BackupEncryptMode()
+-	if mode != "" && b.pass == "" && (mode == BackupModePassphrase || mode == BackupModeBoth) {
++	mode := set.BackupConfiguredEncryptMode()
++	// A folder may choose encryption for itself (the Flutter 相册备份 page
++	// does, one album at a time), so the key requirements look at the
++	// effective choice of every folder rather than only at the global switch.
++	// A run with no encrypted folder touches no key and demands no passphrase.
++	anyEncrypt := foldersNeedEncryption(set.Backup.Encrypt, folders)
++	if anyEncrypt && b.pass == "" && (mode == BackupModePassphrase || mode == BackupModeBoth) {
+ 		b.mu.Unlock()
+ 		return errors.New("请先设置加密密码")
+ 	}
+-	if (mode == BackupModeKeys || mode == BackupModeBoth) && len(b.recipients) == 0 {
++	if anyEncrypt && (mode == BackupModeKeys || mode == BackupModeBoth) && len(b.recipients) == 0 {
+ 		b.mu.Unlock()
+ 		return errors.New("请先导入收件人公钥")
+ 	}
+-	if set.Backup.Sign && b.signer == nil {
++	if anyEncrypt && set.Backup.Sign && b.signer == nil {
+ 		b.mu.Unlock()
+ 		return errors.New("请先导入签名私钥")
+ 	}
+ 
+-	encrypt := mode != ""
+ 	cfg := backup.Config{
+ 		Dest:     set.BackupDest(),
+ 		Folders:  append([]backup.Folder(nil), folders...),
+-		Encrypt:  encrypt,
++		Encrypt:  set.Backup.Encrypt,
+ 		Parallel: set.UploadOrDefault(),
+ 	}
+ 	pass := b.pass
+@@ -410,7 +414,7 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 		pass = backupKeysPlaceholder
+ 	}
+ 	signOn := set.Backup.Sign
+-	if encrypt && (mode == BackupModeKeys || mode == BackupModeBoth || signOn) {
++	if anyEncrypt && (mode == BackupModeKeys || mode == BackupModeBoth || signOn) {
+ 		recipients := b.recipients
+ 		signer := b.signer
+ 		signerPass := b.signerPass
+@@ -496,6 +500,26 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 	return nil
+ }
+ 
++// foldersNeedEncryption says whether any folder of a run would actually be
++// encrypted: a folder with its own choice uses it, one without follows the
++// global backup switch. It decides whether the run needs the passphrase,
++// recipient keys or signer at all, so a run of only regular albums neither
++// loads nor demands them.
++func foldersNeedEncryption(global bool, folders []backup.Folder) bool {
++	for _, f := range folders {
++		if f.Encrypt != nil {
++			if *f.Encrypt {
++				return true
++			}
++			continue
++		}
++		if global {
++			return true
++		}
++	}
++	return false
++}
++
+ // askConflicts puts the run's conflicts to the UI and waits for its answer.
+ func (s *Service) askConflicts(ctx context.Context, runID uint64, cs []backup.Conflict) ([]backup.Action, error) {
+ 	if len(cs) == 0 {
+diff --git a/internal/service/service_test.go b/internal/service/service_test.go
+index ce76110..1a98c06 100644
+--- a/internal/service/service_test.go
++++ b/internal/service/service_test.go
+@@ -28,6 +28,7 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 	in := Settings{Threads: 8, Parallel: 3, Upload: 2, AccentColor: "#abcdef"}
+ 	in.Backup = BackupSettings{Auto: true, Interval: 60, Encrypt: true, EncryptMode: BackupModeBoth}
+ 	in.Backup.Folders = append(in.Backup.Folders, backup.Folder{Local: filepath.Join(dir, "docs")})
++	in.Backup.AlbumEncrypt = map[string]bool{"42": false, "43": true}
+ 	if err := in.Save(dir); err != nil {
+ 		t.Fatalf("Save: %v", err)
+ 	}
+@@ -41,6 +42,9 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 	if len(got.Backup.Folders) != 1 || got.Backup.Folders[0].Local != filepath.Join(dir, "docs") {
+ 		t.Errorf("backup folders = %+v", got.Backup.Folders)
+ 	}
++	if got.Backup.AlbumEncrypt["42"] || !got.Backup.AlbumEncrypt["43"] {
++		t.Errorf("per-album encryption choices did not round-trip: %+v", got.Backup.AlbumEncrypt)
++	}
+ 	if got.ThreadsOrDefault() != 8 || got.ParallelOrDefault() != 3 || got.UploadOrDefault() != 2 {
+ 		t.Errorf("defaults apply over set values")
+ 	}
+@@ -55,6 +59,34 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 	}
+ }
+ 
++// TestFoldersNeedEncryption checks when a run has to load (and demand) key
++// material: only when at least one folder is effectively encrypted.
++func TestFoldersNeedEncryption(t *testing.T) {
++	yes, no := true, false
++	cases := []struct {
++		name   string
++		global bool
++		folder *bool
++		want   bool
++	}{
++		{"inherit global off", false, nil, false},
++		{"inherit global on", true, nil, true},
++		{"folder opts in", false, &yes, true},
++		{"folder opts out", true, &no, false},
++	}
++	for _, c := range cases {
++		folders := []backup.Folder{{Local: "/photos", Encrypt: c.folder}}
++		if got := foldersNeedEncryption(c.global, folders); got != c.want {
++			t.Errorf("%s: foldersNeedEncryption(%v) = %v, want %v", c.name, c.global, got, c.want)
++		}
++	}
++	// A regular folder cannot hide an encrypted one later in the list.
++	folders := []backup.Folder{{Local: "/plain", Encrypt: &no}, {Local: "/secret", Encrypt: &yes}}
++	if !foldersNeedEncryption(false, folders) {
++		t.Error("a later encrypted folder was ignored")
++	}
++}
++
+ func TestCleanPath(t *testing.T) {
+ 	cases := map[string]string{
+ 		"":          "/",
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+index f12fb76..a7c0676 100644
+--- a/internal/service/settings.go
++++ b/internal/service/settings.go
+@@ -77,6 +77,13 @@ type BackupSettings struct {
+ 	EncryptMode string          `json:"encrypt_mode,omitempty"`
+ 	Sign        bool            `json:"sign,omitempty"`
+ 	Folders     []backup.Folder `json:"folders,omitempty"`
++	// AlbumEncrypt is the Flutter frontend's per-album choice for 相册备份,
++	// keyed by MediaStore bucket id as text. A missing id follows Encrypt (the
++	// page's 加密备份 switch), so settings written before this field keep
++	// encrypting every selected album; an explicit false makes that one album
++	// a regular upload. The setting lives here rather than in a separate file
++	// so it survives restarts and is shared with the album run it describes.
++	AlbumEncrypt map[string]bool `json:"album_encrypt,omitempty"`
+ }
+ 
+ // How an encrypted run encrypts; "" on an older settings file reads as the

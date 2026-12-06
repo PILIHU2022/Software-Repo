@@ -1,0 +1,1373 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sun, 6 Dec 2026 11:37:15 +0800
+Subject: [PATCH] =?UTF-8?q?Keep=20the=20files=20page's=20drag-selection=20?=
+ =?UTF-8?q?bar=20inside=20narrow=20screens=20by=20scrolling=20its=20action?=
+ =?UTF-8?q?s=20between=20the=20pinned=20count=20and=20close=20controls,=20?=
+ =?UTF-8?q?remove=20the=20misplaced=20GPG-key=20import=20button=20from=20t?=
+ =?UTF-8?q?he=20backup=20folders=20header,=20and=20move=20each=20backup=20?=
+ =?UTF-8?q?folder/album's=20encryption=20and=20upload-path=20choices=20int?=
+ =?UTF-8?q?o=20a=20centered=20=E6=9B=B4=E6=94=B9=20dialog=20backed=20by=20?=
+ =?UTF-8?q?per-album=20album=5Fdest=20settings=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/BACKUP.md                                |   6 +-
+ docs/FLUTTER.md                               |   6 +-
+ flutter/lib/core/store.dart                   |  67 ++-
+ flutter/lib/design/widgets.dart               |  25 +-
+ flutter/lib/screens/backup.dart               | 419 ++++++++++++++----
+ flutter/test/album_dest_test.dart             | 107 +++++
+ flutter/test/backup_editor_test.dart          | 282 ++++++++++++
+ flutter/test/selection_bar_overflow_test.dart | 190 ++++++++
+ internal/service/service_test.go              |   4 +
+ internal/service/settings.go                  |   7 +
+ 10 files changed, 1006 insertions(+), 107 deletions(-)
+ create mode 100644 flutter/test/album_dest_test.dart
+ create mode 100644 flutter/test/backup_editor_test.dart
+ create mode 100644 flutter/test/selection_bar_overflow_test.dart
+
+diff --git a/docs/BACKUP.md b/docs/BACKUP.md
+index 837dd77..bd8a7af 100644
+--- a/docs/BACKUP.md
++++ b/docs/BACKUP.md
+@@ -5,9 +5,9 @@
+ ## 目录布局
+ 
+ - 桌面：设置 →「备份」→「文件夹」里添加任意多个本机文件夹；每个文件夹镜像到 `<备份到>/<文件夹名>/<相对路径>`，`备份到` 默认 `/备份`。点「备份到」一行右侧的「选择…」可逐级进入网盘目录，弹窗底部的「新建文件夹…」能在当前目录下直接建一个新文件夹并进入它。
+-- 每一个文件夹条目还可以有自己的目录：条目右侧的「目录…」选一个网盘文件夹，这个条目就整个上传到那里，即 `<该目录>/<文件夹名>/<相对路径>`——**把当前文件夹直接上传到目标文件夹里**，目标文件夹下出现的是以这个文件夹命名的子文件夹，而不是把里面的文件摊平到目标里。没设目录的条目跟随「备份到」，所以改「备份到」会一起带走它们；选中的目录正好等于「备份到」时不单独记一份，仍然跟随。条目行上直接显示它最终落到的网盘路径，跟随「备份到」的那条会注明。
++- 每一个文件夹条目还可以有自己的加密方式和目录：条目右侧的「更改」打开一个居中的设置框，可以选「跟随全局 / 加密 / 不加密」，也可以选一个网盘文件夹作为这个条目的上传目录。设了目录后，这个条目整个上传到那里，即 `<该目录>/<文件夹名>/<相对路径>`——**把当前文件夹直接上传到目标文件夹里**，目标文件夹下出现的是以这个文件夹命名的子文件夹，而不是把里面的文件摊平到目标里。没设目录的条目跟随「备份到」，所以改「备份到」会一起带走它们；选中的目录正好等于「备份到」时不单独记一份，仍然跟随。条目行上直接显示它最终落到的网盘路径与加密选择，跟随全局的那条会注明。
+ - 改目录不会重传：每次运行都会递归列一次目标目录并比对 MD5，目标里已有同名同内容文件的会被跳过，而不是再传一份（见下面「增量」）。
+-- Android：同一个「备份」页用系统的目录选择器（SAF）添加文件夹，布局与桌面一致，`备份到` 默认 `/备份`；每个文件夹条目同样可以在自己的「目录」里改目标文件夹，规则与桌面相同。
++- Android：同一个「备份」页用系统的目录选择器（SAF）添加文件夹，布局与桌面一致，`备份到` 默认 `/备份`；每个文件夹条目同样可以通过「更改」改自己的加密方式和目标文件夹，规则与桌面相同。
+ - 相册（仅 Android）：「相册备份」把自己的「备份到」当作相册的父目录，选中相册里的照片与视频传到 `<相册备份到>/<相册名>/<文件名>`；没有单独设置时等于 `<备份到>/相册/<相册名>/<文件名>`，也就是旧版本一直用的布局。改了这个目录后不再多套一层「相册」。
+ 
+ 网盘上目录按需要自动创建；两种备份都不会删除网盘上已有的文件，也不会删除本机的文件——本机删掉的文件只是不再上传。
+@@ -47,7 +47,7 @@ Android 11+ 把删掉的媒体留在原相册目录里，名字是 `.trashed-<
+ 
+ Android 的两半备份还各有一行「加密范围」：文件夹备份页列出已配置的文件夹，相册备份页列出已勾选要备份的相册，只有勾上的项目才加密，没勾的照常备份、上传明文。默认全部勾选（什么都不点就是全加密），点「全不选」才会一个都不加密；相册选择器里处于加密范围内的相册名字旁会显示一个小锁。范围保存在设置的 `encryptedFolders`（按 SAF tree URI）与 `encryptedAlbums`（按相册 bucket id）里，键缺省表示「全部」——这样旧版本升级上来仍是全加密，而且关掉再打开「加密备份」开关不会丢掉逐项选择。只有范围内确实有项目时，才需要口令 / 收件人 / 签名密钥；范围为空时运行按普通备份处理。加密与不加密混合运行会按项目分别处理，网盘上已存在的另一种格式的副本不会被删除。
+ 
+-Flutter 界面（桌面与 Android 共用）的相册备份同样可以逐项选择：打开「加密备份」后，每个相册行右侧的锁按钮在「加密备份」与「常规备份」之间切换（锁上为加密，开锁为常规），副标题也会显示当前选择。选择保存在设置的 `backup.album_encrypt` 里（相册 bucket id 字符串 → 是否加密），缺省仍是加密，所以旧设置升级后行为不变；关掉全局「加密备份」时整行按常规备份发送，锁按钮隐藏并提示如何开启。一次运行可以混着传：每个文件夹在 `/backup/run` 的 `folders` 里带自己的 `encrypt`，覆盖本次运行的全局值；只有至少一个相册确实加密时才需要口令 / 收件人 / 签名密钥。
++Flutter 界面（桌面与 Android 共用）的相册备份同样可以逐项选择：每个相册行右侧的「更改」打开同一个居中设置框，可单独选「跟随全局 / 加密 / 不加密」和这个相册的上传目录；行上的锁按钮也能快速在加密与常规之间切换，副标题会显示当前选择与自定义路径。加密选择保存在 `backup.album_encrypt`（相册 bucket id 字符串 → 是否加密，缺省跟随全局「加密备份」），上传目录保存在 `backup.album_dest`（bucket id → 网盘目录，缺省跟随全局「备份到」）；旧设置升级后行为不变。单独选「加密」时即使全局开关关着也会按加密上传（需要先设置口令或导入收件人/签名密钥）。一次运行可以混着传：每个文件夹在 `/backup/run` 的 `folders` 里带自己的 `encrypt` 与 `dest`；只有至少一个相册确实加密时才需要口令 / 收件人 / 签名密钥。
+ 
+ 打开「加密备份」（Android 为「加密相册」/「加密备份」）后，加密方式有三种（「加密方式」一行）：
+ 
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index f12f721..aca24ae 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -191,9 +191,11 @@ WebView 的 Cookie 是 Android 系统 WebView 的共享存储：设备上其他
+ `skip_pcs_import`、`share_dest`、`follow_system_font`、`auto_update`、
+ `update_url`、`update_channel`、`accent_color`、`backup`）。Flutter 的设置页
+ 读写它；`backup` 子对象里 `dest`、`interval`、`encrypt`、`encrypt_mode`、
+-`sign`、`folders`、`auto`、`album_encrypt` 的语义与桌面版相同。
++`sign`、`folders`、`auto`、`album_encrypt`、`album_dest` 的语义与桌面版相同。
+ `album_encrypt` 是相册 bucket id（字符串）到是否加密的映射，缺省跟随
+-`encrypt`（默认加密），Flutter 备份页用它保存每个相册的加密选择。Android 专有的键
++`encrypt`；`album_dest` 是 bucket id 到网盘上传目录的映射，缺省跟随 `dest`。
++Flutter 备份页每行文件夹/相册右侧的「更改」对话框同时写这两项（以及文件夹
++条目的 `encrypt`/`dest`）。Android 专有的键
+ （`wifi_only`、`gallery_auto`、`gallery_albums`、`gallery_encrypt`）追加在
+ 同一个文件里，桌面版忽略未知键。
+ 
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index 5a1e292..f48729f 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -1019,22 +1019,73 @@ class AppStore extends ChangeNotifier {
+   /// 全局「加密备份」关掉时，备份页会按常规备份发送。
+   bool albumEncrypted(String id) => albumEncryptMap[id] ?? true;
+ 
+-  /// 切换一个相册的加密方式。全局「加密备份」关闭时不做任何事。
++  /// 这个相册实际使用的加密方式：单独设置过就用它，否则跟随全局
++  /// 「加密备份」开关。相册备份的运行路径按它发送 `encrypt`。
++  bool albumEncryptEffective(String id) =>
++      albumEncryptMap[id] ?? settings.backupEncrypt;
++
++  /// 这个相册是否单独设置过加密方式（不是「跟随全局」）。
++  bool albumEncryptOverridden(String id) => albumEncryptMap.containsKey(id);
++
++  /// 每个相册单独的上传路径：MediaStore bucket id（字符串）→ 网盘目录。
++  /// 没有记录的相册沿用全局备份目录。
++  Map<String, String> get albumDestMap {
++    final raw = settings.backup['album_dest'];
++    if (raw is! Map) return <String, String>{};
++    final out = <String, String>{};
++    raw.forEach((k, v) {
++      final path = v?.toString() ?? '';
++      if (path.isNotEmpty) out[k.toString()] = path;
++    });
++    return out;
++  }
++
++  /// 这个相册的上传路径；空串表示跟随全局备份目录。
++  String albumDest(String id) => albumDestMap[id] ?? '';
++
++  /// 设置一个相册的加密方式：null 表示跟随全局「加密备份」，true/false
++  /// 是这个相册单独的加密/常规选择。全局开关关闭时也允许写，后端支持
++  /// 按相册加密。
+   ///
+-  /// `album_encrypt` 只记录与缺省值不同的项（常规备份），所以打开加密时
+-  /// 把这一项删掉即可；写回整个 map，因为 `patchBackup` 只合并顶层键。
+-  Future<void> setAlbumEncrypted(String id, bool value) async {
+-    if (id.isEmpty || !settings.backupEncrypt) return;
++  /// 写回整个 map，因为 `patchBackup` 只合并顶层键。
++  Future<void> setAlbumEncrypted(String id, bool? value) async {
++    if (id.isEmpty) return;
+     final map = albumEncryptMap;
+-    if (value == (map[id] ?? true)) return;
+-    if (value) {
++    if (value == null) {
++      if (!map.containsKey(id)) return;
+       map.remove(id);
+     } else {
+-      map[id] = false;
++      if (map[id] == value) return;
++      map[id] = value;
+     }
+     await patchBackup({'album_encrypt': map});
+   }
+ 
++  /// 一次写入一个相册的加密方式与上传路径（「更改」对话框的保存）。
++  /// `encrypt` 为 null 表示跟随全局；[dest] 为空表示跟随全局备份目录。
++  /// 两者写回整个 map，因为 `patchBackup` 只合并顶层键。
++  Future<void> setAlbumOptions(
++    String id, {
++    bool? encrypt,
++    required String dest,
++  }) async {
++    if (id.isEmpty) return;
++    final encryptMap = albumEncryptMap;
++    if (encrypt == null) {
++      encryptMap.remove(id);
++    } else {
++      encryptMap[id] = encrypt;
++    }
++    final destMap = albumDestMap;
++    final path = dest.trim();
++    if (path.isEmpty) {
++      destMap.remove(id);
++    } else {
++      destMap[id] = path;
++    }
++    await patchBackup({'album_encrypt': encryptMap, 'album_dest': destMap});
++  }
++
+   void toggleAlbum(String id) {
+     if (!selectedAlbums.remove(id)) selectedAlbums.add(id);
+     _notify();
+diff --git a/flutter/lib/design/widgets.dart b/flutter/lib/design/widgets.dart
+index a9308c9..b1b0b4a 100644
+--- a/flutter/lib/design/widgets.dart
++++ b/flutter/lib/design/widgets.dart
+@@ -1325,14 +1325,18 @@ class SelectionBar extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
++    // 窄屏（手机竖屏）放不下"计数 + 6 个操作 + 关闭"：外边距和内边距都收一收，
++    // 中间的操作按钮改成横向滚动，免得这一行画出溢出条纹；计数和关闭仍然固定
++    // 在两头，任何宽度下都能点到。
++    final narrow = MediaQuery.sizeOf(context).width < 600;
+     return Container(
+-      margin: const EdgeInsets.symmetric(
+-        horizontal: BngSpace.lg,
++      margin: EdgeInsets.symmetric(
++        horizontal: narrow ? BngSpace.md : BngSpace.lg,
+         vertical: BngSpace.sm,
+       ),
+-      padding: const EdgeInsets.symmetric(
+-        horizontal: BngSpace.lg,
+-        vertical: 10,
++      padding: EdgeInsets.symmetric(
++        horizontal: narrow ? BngSpace.sm : BngSpace.lg,
++        vertical: narrow ? 8 : 10,
+       ),
+       decoration: BoxDecoration(
+         color: c.surfaceHigher,
+@@ -1348,9 +1352,14 @@ class SelectionBar extends StatelessWidget {
+       child: Row(
+         children: [
+           BngChip(label: '已选 $count 项', color: c.accent),
+-          const SizedBox(width: BngSpace.md),
+-          ...children,
+-          const Spacer(),
++          const SizedBox(width: BngSpace.sm),
++          Expanded(
++            child: SingleChildScrollView(
++              scrollDirection: Axis.horizontal,
++              child: Row(mainAxisSize: MainAxisSize.min, children: children),
++            ),
++          ),
++          const SizedBox(width: BngSpace.sm),
+           BngIconButton(
+             Icons.close_rounded,
+             tooltip: '取消选择',
+diff --git a/flutter/lib/screens/backup.dart b/flutter/lib/screens/backup.dart
+index 7a211cb..30d9edf 100644
+--- a/flutter/lib/screens/backup.dart
++++ b/flutter/lib/screens/backup.dart
+@@ -418,21 +418,6 @@ class _BackupScreenState extends State<BackupScreen> {
+     await store.importBackupKey('recipient', data);
+   }
+ 
+-  Future<void> _importSigner() async {
+-    final data = await _pasteArmored(
+-      '导入签名私钥',
+-      hint: '粘贴 gpg --armor --export-secret-keys 导出的私钥',
+-    );
+-    if (data == null) return;
+-    final pass = await showBngPrompt(
+-      context,
+-      title: '私钥口令',
+-      hint: '私钥保护口令，没有就留空',
+-      label: '确定',
+-    );
+-    await store.importBackupKey('signer', data, passphrase: pass ?? '');
+-  }
+-
+   Future<String?> _pasteArmored(String title, {String hint = ''}) async {
+     final controller = TextEditingController();
+     final result = await showDialog<String>(
+@@ -496,12 +481,6 @@ class _BackupScreenState extends State<BackupScreen> {
+                   tooltip: '添加文件夹',
+                   onPressed: _addFolder,
+                 ),
+-                if (store.isAndroid)
+-                  BngIconButton(
+-                    Icons.photo_library_rounded,
+-                    tooltip: '导入签名私钥',
+-                    onPressed: _importSigner,
+-                  ),
+               ],
+             ),
+           ),
+@@ -527,6 +506,8 @@ class _BackupScreenState extends State<BackupScreen> {
+     final local = (f['local'] ?? '').toString();
+     final remote = (f['remote'] ?? '').toString();
+     final dest = (f['dest'] ?? '').toString();
++    final encrypt = f['encrypt'];
++    final encryptText = encrypt is bool ? (encrypt ? ' · 加密' : ' · 常规') : '';
+     return Padding(
+       padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+       child: Container(
+@@ -551,7 +532,8 @@ class _BackupScreenState extends State<BackupScreen> {
+                   ),
+                   Text(
+                     '备份到 ${dest.isEmpty ? (store.settings.backupDest.isEmpty ? '/备份' : store.settings.backupDest) : dest}'
+-                    '${remote.isEmpty ? '' : ' / $remote'}',
++                    '${remote.isEmpty ? '' : ' / $remote'}'
++                    '$encryptText',
+                     maxLines: 1,
+                     overflow: TextOverflow.ellipsis,
+                     style: BngType.tiny.copyWith(color: c.muted),
+@@ -559,11 +541,12 @@ class _BackupScreenState extends State<BackupScreen> {
+                 ],
+               ),
+             ),
+-            BngIconButton(
+-              Icons.edit_rounded,
+-              tooltip: '这个文件夹单独的备份目录',
+-              onPressed: () => _editFolderDest(f),
++            BngButton(
++              '更改',
++              filled: false,
++              onPressed: () => _editFolderOptions(f),
+             ),
++            const SizedBox(width: 4),
+             BngIconButton(
+               Icons.close_rounded,
+               tooltip: '移除',
+@@ -590,38 +573,34 @@ class _BackupScreenState extends State<BackupScreen> {
+     await store.patchBackup({'folders': folders});
+   }
+ 
+-  Future<void> _editFolderDest(Map<String, dynamic> f) async {
+-    final current = (f['dest'] ?? '').toString();
+-    final choice = await showDialog<String>(
+-      context: context,
+-      builder: (context) => SimpleDialog(
+-        title: const Text('这个文件夹的备份目录'),
+-        children: [
+-          SimpleDialogOption(
+-            onPressed: () => Navigator.of(context).pop(''),
+-            child: const Text('跟随全局的备份目录'),
+-          ),
+-          SimpleDialogOption(
+-            onPressed: () async {
+-              final picked = await showNetdiskDirPicker(
+-                context,
+-                store,
+-                initial: current.isEmpty ? store.settings.backupDest : current,
+-                title: '选择这个文件夹的网盘目录',
+-              );
+-              if (context.mounted) Navigator.of(context).pop(picked);
+-            },
+-            child: const Text('选择网盘文件夹…'),
+-          ),
+-        ],
+-      ),
++  /// 一个文件夹的「更改」：加密方式与上传路径一次改完。
++  Future<void> _editFolderOptions(Map<String, dynamic> f) async {
++    final local = (f['local'] ?? '').toString();
++    final remote = (f['remote'] ?? '').toString();
++    final rawEncrypt = f['encrypt'];
++    final result = await _editItemOptions(
++      title: '文件夹备份设置',
++      name: local,
++      subtitle: remote.isEmpty ? '单独设置这个文件夹的加密方式与上传路径' : '网盘子目录 / $remote',
++      encrypt: rawEncrypt is bool ? rawEncrypt : null,
++      dest: (f['dest'] ?? '').toString(),
+     );
+-    if (choice == null) return;
+-    final dest = choice;
+-    final folders = List<Map<String, dynamic>>.of(store.settings.backupFolders);
++    if (result == null) return;
++    final folders = [
++      for (final item in store.settings.backupFolders)
++        Map<String, dynamic>.of(item),
++    ];
+     for (final item in folders) {
+-      if ((item['local'] ?? '') == (f['local'] ?? '')) {
+-        item['dest'] = dest;
++      if ((item['local'] ?? '').toString() != local) continue;
++      if (result.encrypt == null) {
++        item.remove('encrypt');
++      } else {
++        item['encrypt'] = result.encrypt;
++      }
++      if (result.dest.isEmpty) {
++        item.remove('dest');
++      } else {
++        item['dest'] = result.dest;
+       }
+     }
+     await store.patchBackup({'folders': folders});
+@@ -691,25 +670,22 @@ class _BackupScreenState extends State<BackupScreen> {
+             ),
+           ),
+           for (final a in store.albums) _albumRow(a),
+-          if (!store.settings.backupEncrypt)
+-            Padding(
+-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+-              child: Row(
+-                crossAxisAlignment: CrossAxisAlignment.start,
+-                children: [
+-                  Icon(Icons.info_outline_rounded, size: 15, color: c.muted),
+-                  const SizedBox(width: 6),
+-                  Expanded(
+-                    child: Text(
+-                      '打开「加密备份」后，可以为每个相册单独选择加密或常规备份。',
+-                      style: BngType.tiny.copyWith(color: c.muted),
+-                    ),
++          Padding(
++            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
++            child: Row(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                Icon(Icons.info_outline_rounded, size: 15, color: c.muted),
++                const SizedBox(width: 6),
++                Expanded(
++                  child: Text(
++                    '每个相册都可以单独设置加密方式和上传路径；没设置的沿用「加密备份」和全局备份目录。',
++                    style: BngType.tiny.copyWith(color: c.muted),
+                   ),
+-                ],
+-              ),
+-            )
+-          else
+-            const SizedBox(height: 8),
++                ),
++              ],
++            ),
++          ),
+         ],
+       ),
+     );
+@@ -718,7 +694,14 @@ class _BackupScreenState extends State<BackupScreen> {
+   Widget _albumRow(MediaAlbum album) {
+     final selected = store.selectedAlbums.contains(album.id);
+     final encryptOn = store.settings.backupEncrypt;
+-    final encrypted = store.albumEncrypted(album.id);
++    final encrypted = store.albumEncryptEffective(album.id);
++    final encryptOverridden = store.albumEncryptOverridden(album.id);
++    final dest = store.albumDest(album.id);
++    final parts = <String>['${album.count} 项'];
++    if (encryptOn || encryptOverridden) {
++      parts.add(encrypted ? '加密备份' : '常规备份');
++    }
++    if (dest.isNotEmpty) parts.add(dest);
+     return Padding(
+       padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+       child: Material(
+@@ -749,10 +732,9 @@ class _BackupScreenState extends State<BackupScreen> {
+                                 style: BngType.body.copyWith(color: c.text),
+                               ),
+                               Text(
+-                                encryptOn
+-                                    ? '${album.count} 项 · '
+-                                          '${encrypted ? '加密备份' : '常规备份'}'
+-                                    : '${album.count} 项',
++                                parts.join(' · '),
++                                maxLines: 1,
++                                overflow: TextOverflow.ellipsis,
+                                 style: BngType.tiny.copyWith(color: c.muted),
+                               ),
+                             ],
+@@ -763,7 +745,7 @@ class _BackupScreenState extends State<BackupScreen> {
+                   ),
+                 ),
+               ),
+-              if (encryptOn) ...[
++              if (encryptOn || encryptOverridden) ...[
+                 // 锁只切换这个相册的加密方式，不改变选择。
+                 BngIconButton(
+                   encrypted ? Icons.lock_rounded : Icons.lock_open_rounded,
+@@ -775,6 +757,12 @@ class _BackupScreenState extends State<BackupScreen> {
+                 ),
+               ],
+               const SizedBox(width: 4),
++              BngButton(
++                '更改',
++                filled: false,
++                onPressed: () => _editAlbumOptions(album),
++              ),
++              const SizedBox(width: 4),
+               Checkbox(
+                 value: selected,
+                 onChanged: (_) => store.toggleAlbum(album.id),
+@@ -805,11 +793,258 @@ class _BackupScreenState extends State<BackupScreen> {
+     );
+   }
+ 
++  /// 一个相册的「更改」：加密方式与上传路径一次改完。
++  Future<void> _editAlbumOptions(MediaAlbum album) async {
++    final result = await _editItemOptions(
++      title: '相册备份设置',
++      name: album.name,
++      subtitle: '${album.count} 项 · ${album.path}',
++      encrypt: store.albumEncryptOverridden(album.id)
++          ? store.albumEncryptMap[album.id]
++          : null,
++      dest: store.albumDest(album.id),
++    );
++    if (result == null) return;
++    await store.setAlbumOptions(
++      album.id,
++      encrypt: result.encrypt,
++      dest: result.dest,
++    );
++  }
++
++  /// 居中的「更改」对话框：加密方式（跟随全局/加密/不加密）与上传路径
++  /// （跟随全局或单独选网盘目录）。取消返回 null，保存返回用户的选择。
++  Future<_BackupItemOptions?> _editItemOptions({
++    required String title,
++    required String name,
++    String subtitle = '',
++    required bool? encrypt,
++    required String dest,
++  }) {
++    final globalEncrypt = store.settings.backupEncrypt;
++    final globalDest = store.settings.backupDest.isEmpty
++        ? '/备份'
++        : store.settings.backupDest;
++    var chosenEncrypt = encrypt;
++    var chosenDest = dest;
++    return showDialog<_BackupItemOptions>(
++      context: context,
++      builder: (dialogContext) => StatefulBuilder(
++        builder: (context, setState) {
++          final effectiveEncrypt = chosenEncrypt ?? globalEncrypt;
++          return Dialog(
++            backgroundColor: c.surface,
++            insetPadding: const EdgeInsets.symmetric(
++              horizontal: 20,
++              vertical: 24,
++            ),
++            shape: RoundedRectangleBorder(
++              borderRadius: BorderRadius.circular(BngSpace.radiusLg),
++            ),
++            child: ConstrainedBox(
++              constraints: const BoxConstraints(maxWidth: 460),
++              child: SingleChildScrollView(
++                child: Padding(
++                  padding: const EdgeInsets.all(BngSpace.lg),
++                  child: Column(
++                    mainAxisSize: MainAxisSize.min,
++                    crossAxisAlignment: CrossAxisAlignment.stretch,
++                    children: [
++                      Row(
++                        children: [
++                          Icon(Icons.tune_rounded, size: 20, color: c.accent),
++                          const SizedBox(width: BngSpace.sm),
++                          Expanded(
++                            child: Column(
++                              crossAxisAlignment: CrossAxisAlignment.start,
++                              children: [
++                                Text(
++                                  title,
++                                  style: BngType.heading.copyWith(
++                                    color: c.text,
++                                  ),
++                                ),
++                                const SizedBox(height: 2),
++                                Text(
++                                  name,
++                                  maxLines: 1,
++                                  overflow: TextOverflow.ellipsis,
++                                  style: BngType.small.copyWith(color: c.muted),
++                                ),
++                              ],
++                            ),
++                          ),
++                          BngIconButton(
++                            Icons.close_rounded,
++                            tooltip: '取消',
++                            onPressed: () => Navigator.of(dialogContext).pop(),
++                          ),
++                        ],
++                      ),
++                      if (subtitle.isNotEmpty) ...[
++                        const SizedBox(height: BngSpace.sm),
++                        Text(
++                          subtitle,
++                          maxLines: 1,
++                          overflow: TextOverflow.ellipsis,
++                          style: BngType.tiny.copyWith(color: c.muted),
++                        ),
++                      ],
++                      const SizedBox(height: BngSpace.lg),
++                      Text(
++                        '加密方式',
++                        style: BngType.bodyStrong.copyWith(color: c.text),
++                      ),
++                      const SizedBox(height: 4),
++                      Text(
++                        effectiveEncrypt
++                            ? '当前：加密备份${chosenEncrypt == null ? '（跟随全局）' : ''}'
++                            : '当前：常规备份${chosenEncrypt == null ? '（跟随全局）' : ''}',
++                        style: BngType.tiny.copyWith(color: c.muted),
++                      ),
++                      const SizedBox(height: BngSpace.sm),
++                      Align(
++                        alignment: Alignment.centerLeft,
++                        child: BngSegmented(
++                          labels: const ['跟随全局', '加密', '不加密'],
++                          index: chosenEncrypt == null
++                              ? 0
++                              : (chosenEncrypt == true ? 1 : 2),
++                          compact: true,
++                          onChanged: (i) => setState(() {
++                            chosenEncrypt = switch (i) {
++                              0 => null,
++                              1 => true,
++                              _ => false,
++                            };
++                          }),
++                        ),
++                      ),
++                      if (!globalEncrypt && effectiveEncrypt) ...[
++                        const SizedBox(height: BngSpace.sm),
++                        Row(
++                          crossAxisAlignment: CrossAxisAlignment.start,
++                          children: [
++                            Icon(
++                              Icons.info_outline_rounded,
++                              size: 14,
++                              color: c.warning,
++                            ),
++                            const SizedBox(width: 6),
++                            Expanded(
++                              child: Text(
++                                '全局加密未开启；单独加密前，需要先在「加密备份」里设置密码或导入公钥。',
++                                style: BngType.tiny.copyWith(color: c.muted),
++                              ),
++                            ),
++                          ],
++                        ),
++                      ],
++                      const SizedBox(height: BngSpace.lg),
++                      Text(
++                        '上传路径',
++                        style: BngType.bodyStrong.copyWith(color: c.text),
++                      ),
++                      const SizedBox(height: 6),
++                      Container(
++                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
++                        decoration: BoxDecoration(
++                          color: c.surfaceHigh,
++                          borderRadius: BorderRadius.circular(
++                            BngSpace.radiusMd,
++                          ),
++                        ),
++                        child: Row(
++                          children: [
++                            Icon(
++                              Icons.cloud_rounded,
++                              size: 18,
++                              color: chosenDest.isEmpty ? c.muted : c.accent,
++                            ),
++                            const SizedBox(width: BngSpace.sm),
++                            Expanded(
++                              child: Text(
++                                chosenDest.isEmpty
++                                    ? '跟随全局：$globalDest'
++                                    : chosenDest,
++                                maxLines: 1,
++                                overflow: TextOverflow.ellipsis,
++                                style: BngType.small.copyWith(color: c.text),
++                              ),
++                            ),
++                          ],
++                        ),
++                      ),
++                      const SizedBox(height: BngSpace.sm),
++                      Wrap(
++                        spacing: BngSpace.sm,
++                        runSpacing: BngSpace.sm,
++                        alignment: WrapAlignment.end,
++                        children: [
++                          BngButton(
++                            '选择网盘文件夹…',
++                            filled: false,
++                            icon: Icons.folder_open_rounded,
++                            onPressed: () async {
++                              final picked = await showNetdiskDirPicker(
++                                context,
++                                store,
++                                initial: chosenDest.isEmpty
++                                    ? globalDest
++                                    : chosenDest,
++                                title: '选择上传路径',
++                              );
++                              if (picked == null || !context.mounted) return;
++                              setState(() => chosenDest = picked);
++                            },
++                          ),
++                          BngButton(
++                            '跟随全局',
++                            filled: false,
++                            onPressed: chosenDest.isEmpty
++                                ? null
++                                : () => setState(() => chosenDest = ''),
++                          ),
++                        ],
++                      ),
++                      const SizedBox(height: BngSpace.xl),
++                      Row(
++                        mainAxisAlignment: MainAxisAlignment.end,
++                        children: [
++                          BngButton(
++                            '取消',
++                            filled: false,
++                            onPressed: () => Navigator.of(dialogContext).pop(),
++                          ),
++                          const SizedBox(width: BngSpace.sm),
++                          BngButton(
++                            '保存',
++                            onPressed: () => Navigator.of(dialogContext).pop(
++                              _BackupItemOptions(
++                                encrypt: chosenEncrypt,
++                                dest: chosenDest,
++                              ),
++                            ),
++                          ),
++                        ],
++                      ),
++                    ],
++                  ),
++                ),
++              ),
++            ),
++          );
++        },
++      ),
++    );
++  }
++
+   Future<void> _backupAlbums() async {
+     if (store.selectedAlbums.isEmpty) {
+       store.toast('请先选择要备份的相册', 'warning');
+       return;
+     }
++    final encryptMap = store.albumEncryptMap;
+     final folders = <Map<String, dynamic>>[];
+     for (final album in store.albums) {
+       if (!store.selectedAlbums.contains(album.id)) continue;
+@@ -821,15 +1056,16 @@ class _BackupScreenState extends State<BackupScreen> {
+         store.toast('相册「${album.name}」在回收站里，跳过', 'warning');
+         continue;
+       }
+-      // 全局加密关闭时，保留每相册的 encrypt: false，避免按相册覆盖又把
+-      // 加密打开。
+-      final encrypt =
+-          store.settings.backupEncrypt && store.albumEncrypted(album.id);
+-      folders.add({
++      // 单独设置过就按相册的选择，否则跟随全局「加密备份」。
++      final encrypt = encryptMap[album.id] ?? store.settings.backupEncrypt;
++      final folder = <String, dynamic>{
+         'local': album.path,
+         'remote': album.name,
+         'encrypt': encrypt,
+-      });
++      };
++      final dest = store.albumDest(album.id);
++      if (dest.isNotEmpty) folder['dest'] = dest;
++      folders.add(folder);
+     }
+     if (folders.isEmpty) {
+       store.toast('选中的相册都没有可备份的目录', 'error');
+@@ -882,3 +1118,14 @@ class _BackupScreenState extends State<BackupScreen> {
+     );
+   }
+ }
++
++/// 「更改」对话框保存后的选择：加密方式与上传路径。
++class _BackupItemOptions {
++  const _BackupItemOptions({required this.encrypt, required this.dest});
++
++  /// null 表示跟随全局「加密备份」。
++  final bool? encrypt;
++
++  /// 空串表示跟随全局备份目录。
++  final String dest;
++}
+diff --git a/flutter/test/album_dest_test.dart b/flutter/test/album_dest_test.dart
+new file mode 100644
+index 0000000..1210708
+--- /dev/null
++++ b/flutter/test/album_dest_test.dart
+@@ -0,0 +1,107 @@
++/// 相册逐项选择：加密方式（跟随全局/加密/不加密）与上传路径的读取、写入。
++import 'package:baidunetgo/core/api.dart';
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++/// 记录保存结果的假客户端：不连任何端口。
++class _RecordingApi extends ApiClient {
++  _RecordingApi() : super(const CoreEndpoint(1, 'test-token'));
++
++  AppSettings saved = const AppSettings({});
++  int saveCalls = 0;
++
++  @override
++  Future<AppSettings> saveSettings(AppSettings s) async {
++    saved = s;
++    saveCalls++;
++    return s;
++  }
++
++  @override
++  Future<BackupStatus> backupStatus() async => const BackupStatus();
++}
++
++void main() {
++  test('album_dest 读成 id → 路径，空路径与坏数据忽略', () {
++    final store = AppStore();
++    store.settings = const AppSettings({
++      'backup': {
++        'album_dest': {'2': '/备份/相册', '3': '', '4': null},
++      },
++    });
++
++    expect(store.albumDestMap, {'2': '/备份/相册'});
++    expect(store.albumDest('2'), '/备份/相册');
++    expect(store.albumDest('3'), '');
++    expect(store.albumDest('4'), '');
++    expect(store.albumDest('5'), '');
++
++    final bad = AppStore();
++    bad.settings = const AppSettings({
++      'backup': {'album_dest': 'bad'},
++    });
++    expect(bad.albumDestMap, isEmpty);
++  });
++
++  test('相册加密：没设置的跟随全局，单独设置的按自己的', () {
++    final store = AppStore();
++    store.settings = const AppSettings({
++      'backup': {
++        'encrypt': true,
++        'album_encrypt': {'2': false, '3': true},
++      },
++    });
++
++    expect(store.albumEncryptEffective('1'), isTrue); // 跟随全局开
++    expect(store.albumEncryptEffective('2'), isFalse);
++    expect(store.albumEncryptEffective('3'), isTrue);
++    expect(store.albumEncryptOverridden('1'), isFalse);
++    expect(store.albumEncryptOverridden('2'), isTrue);
++
++    // 旧接口 albumEncrypted 仍按「缺省 true」判断，保持兼容。
++    expect(store.albumEncrypted('1'), isTrue);
++    expect(store.albumEncrypted('2'), isFalse);
++
++    store.settings = const AppSettings({
++      'backup': {'encrypt': false},
++    });
++    expect(store.albumEncryptEffective('1'), isFalse);
++    expect(store.albumEncrypted('1'), isTrue, reason: '旧接口的缺省值不变');
++  });
++
++  test('setAlbumOptions 一次写入加密方式与上传路径', () async {
++    final api = _RecordingApi();
++    final store = AppStore(api: api);
++    store.settings = const AppSettings({
++      'backup': {'encrypt': false},
++    });
++
++    await store.setAlbumOptions('7', encrypt: true, dest: '/备份/相册');
++    expect(api.saveCalls, 1, reason: '两项必须在同一次 patch 里写回');
++    expect(store.settings.backup['album_encrypt'], {'7': true});
++    expect(store.settings.backup['album_dest'], {'7': '/备份/相册'});
++
++    // dest 为空、encrypt 为 null：这一项的两条覆盖都删除。
++    await store.setAlbumOptions('7', encrypt: null, dest: '');
++    expect(store.settings.backup['album_encrypt'], isEmpty);
++    expect(store.settings.backup['album_dest'], isEmpty);
++  });
++
++  test('setAlbumEncrypted 支持 null（跟随全局），全局关闭时也能写', () async {
++    final api = _RecordingApi();
++    final store = AppStore(api: api);
++    store.settings = const AppSettings({
++      'backup': {'encrypt': false},
++    });
++
++    await store.setAlbumEncrypted('9', true);
++    expect(store.albumEncryptMap, {'9': true});
++
++    await store.setAlbumEncrypted('9', null);
++    expect(store.albumEncryptMap, isEmpty);
++
++    await store.setAlbumEncrypted('9', false);
++    expect(store.albumEncryptMap, {'9': false});
++  });
++}
+diff --git a/flutter/test/backup_editor_test.dart b/flutter/test/backup_editor_test.dart
+new file mode 100644
+index 0000000..83f5ffd
+--- /dev/null
++++ b/flutter/test/backup_editor_test.dart
+@@ -0,0 +1,282 @@
++/// 备份页的「更改」入口与对话框：文件夹/相册的加密方式与上传路径。
++import 'package:baidunetgo/core/api.dart';
++import 'package:baidunetgo/core/core_host.dart';
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/backup.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++/// 记住保存结果与上一次备份参数的假客户端。
++class _FakeApi extends ApiClient {
++  _FakeApi() : super(const CoreEndpoint(1, 'test-token'));
++
++  AppSettings saved = const AppSettings({});
++  List<Map<String, dynamic>>? lastRun;
++
++  @override
++  Future<AppSettings> saveSettings(AppSettings s) async {
++    saved = s;
++    return s;
++  }
++
++  @override
++  Future<BackupStatus> backupStatus() async => const BackupStatus();
++
++  @override
++  Future<BackupStatus> runBackup({List<Map<String, dynamic>>? folders}) async {
++    lastRun = folders;
++    return const BackupStatus();
++  }
++}
++
++/// 不启动核心、不读真实相册的 store。
++class _FakeStore extends AppStore {
++  _FakeStore(this.fake, {this.android = false, AppSettings? initial})
++    : super(api: fake) {
++    if (initial != null) settings = initial;
++  }
++
++  final _FakeApi fake;
++  final bool android;
++
++  @override
++  bool get isAndroid => android;
++
++  @override
++  Future<void> refreshBackup() async {}
++
++  @override
++  Future<void> loadAlbums() async {}
++}
++
++Widget wrap(AppStore store) {
++  bngTheme = BngTheme(
++    BngColors.dark(const Color(0xFF5B8DEF)),
++    AppThemeMode.dark,
++  );
++  return MaterialApp(
++    theme: bngTheme.toThemeData(),
++    home: Scaffold(
++      body: ListenableBuilder(
++        listenable: store,
++        builder: (_, __) => BackupScreen(store: store),
++      ),
++    ),
++  );
++}
++
++/// 备份页很长，测试窗口放大到能同时看到文件夹/相册行，免得点击落在
++/// 视口外被忽略。
++Future<void> pumpBackup(WidgetTester tester, AppStore store) async {
++  tester.view.physicalSize = const Size(1000, 1600);
++  tester.view.devicePixelRatio = 1;
++  addTearDown(tester.view.resetPhysicalSize);
++  addTearDown(tester.view.resetDevicePixelRatio);
++  await tester.pumpWidget(wrap(store));
++  await tester.pump();
++}
++
++void main() {
++  testWidgets('文件夹卡片标题不再有导入签名私钥，每行有更改', (tester) async {
++    final store = _FakeStore(
++      _FakeApi(),
++      android: true,
++      initial: const AppSettings({
++        'backup': {
++          'dest': '/备份',
++          'encrypt': false,
++          'folders': [
++            {'local': '/照片'},
++          ],
++        },
++      }),
++    );
++    await pumpBackup(tester, store);
++
++    expect(find.byTooltip('导入签名私钥'), findsNothing);
++    expect(find.byIcon(Icons.photo_library_rounded), findsNothing);
++    expect(find.byTooltip('添加文件夹'), findsOneWidget);
++    expect(find.byIcon(Icons.edit_rounded), findsNothing);
++    expect(find.text('更改'), findsOneWidget);
++    expect(find.text('备份到 /备份'), findsOneWidget);
++
++    store.dispose();
++  });
++
++  testWidgets('文件夹更改弹窗可选加密，保存写回 folders', (tester) async {
++    final store = _FakeStore(
++      _FakeApi(),
++      android: false,
++      initial: const AppSettings({
++        'backup': {
++          'dest': '/备份',
++          'encrypt': false,
++          'folders': [
++            {'local': '/照片', 'dest': '/备份/旧'},
++          ],
++        },
++      }),
++    );
++    await pumpBackup(tester, store);
++
++    await tester.tap(find.text('更改'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('文件夹备份设置'), findsOneWidget);
++    expect(find.text('/照片'), findsWidgets);
++    expect(find.text('加密方式'), findsOneWidget);
++    expect(find.text('上传路径'), findsOneWidget);
++    expect(find.text('选择网盘文件夹…'), findsOneWidget);
++    expect(find.text('不加密'), findsOneWidget);
++    expect(find.text('/备份/旧'), findsOneWidget, reason: '显示单独的上传路径');
++    expect(find.text('当前：常规备份（跟随全局）'), findsOneWidget);
++
++    await tester.tap(find.text('加密'));
++    await tester.pump();
++    expect(find.text('当前：加密备份'), findsOneWidget);
++    expect(find.textContaining('全局加密未开启'), findsOneWidget);
++
++    await tester.tap(find.text('保存'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('文件夹备份设置'), findsNothing);
++    expect(store.settings.backupFolders.single['encrypt'], isTrue);
++    expect(store.settings.backupFolders.single['dest'], '/备份/旧');
++    expect(find.textContaining('· 加密'), findsOneWidget);
++
++    store.dispose();
++  });
++
++  testWidgets('取消更改不会写入设置', (tester) async {
++    final store = _FakeStore(
++      _FakeApi(),
++      android: false,
++      initial: const AppSettings({
++        'backup': {
++          'dest': '/备份',
++          'encrypt': false,
++          'folders': [
++            {'local': '/照片'},
++          ],
++        },
++      }),
++    );
++    await pumpBackup(tester, store);
++
++    await tester.tap(find.text('更改'));
++    await tester.pumpAndSettle();
++
++    await tester.tap(find.text('不加密'));
++    await tester.pump();
++    await tester.tap(find.text('取消'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('文件夹备份设置'), findsNothing);
++    expect(store.settings.backupFolders.single.containsKey('encrypt'), isFalse);
++    expect(store.settings.backupFolders.single.containsKey('dest'), isFalse);
++
++    store.dispose();
++  });
++
++  testWidgets('相册行有更改按钮，保存写入 album_encrypt', (tester) async {
++    final store = _FakeStore(
++      _FakeApi(),
++      android: true,
++      initial: const AppSettings({
++        'backup': {'dest': '/备份', 'encrypt': false},
++      }),
++    );
++    store.albums = const [
++      MediaAlbum(
++        id: '7',
++        name: '相机',
++        count: 42,
++        path: '/storage/emulated/0/DCIM/Camera',
++      ),
++    ];
++    store.selectedAlbums.add('7');
++    await pumpBackup(tester, store);
++
++    await tester.tap(find.text('相册备份'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('相机'), findsOneWidget);
++    expect(find.text('42 项'), findsOneWidget);
++    expect(find.text('更改'), findsOneWidget);
++    expect(find.textContaining('加密备份'), findsOneWidget, reason: '只有顶部卡片');
++
++    await tester.tap(find.text('更改'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('相册备份设置'), findsOneWidget);
++    expect(find.text('42 项 · /storage/emulated/0/DCIM/Camera'), findsOneWidget);
++    expect(find.text('上传路径'), findsOneWidget);
++
++    await tester.tap(find.text('加密'));
++    await tester.pump();
++    expect(find.textContaining('全局加密未开启'), findsOneWidget);
++
++    await tester.tap(find.text('保存'));
++    await tester.pumpAndSettle();
++
++    expect(store.settings.backup['album_encrypt'], {'7': true});
++    expect(store.settings.backup['album_dest'], isEmpty);
++    expect(find.text('42 项 · 加密备份'), findsOneWidget);
++    expect(find.byTooltip('此相册加密备份'), findsOneWidget);
++
++    store.dispose();
++  });
++
++  testWidgets('相册备份把每相册的路径与加密方式传给核心', (tester) async {
++    final api = _FakeApi();
++    final store = _FakeStore(
++      api,
++      android: true,
++      initial: const AppSettings({
++        'backup': {
++          'dest': '/备份',
++          'encrypt': false,
++          'album_encrypt': {'7': true},
++          'album_dest': {'7': '/备份/相册'},
++        },
++      }),
++    );
++    store.albums = const [
++      MediaAlbum(id: '7', name: '相机', count: 3, path: '/sdcard/DCIM/Camera'),
++      MediaAlbum(
++        id: '8',
++        name: '截图',
++        count: 2,
++        path: '/sdcard/Pictures/Screenshots',
++      ),
++    ];
++    store.selectedAlbums.addAll(['7', '8']);
++    await pumpBackup(tester, store);
++
++    await tester.tap(find.text('相册备份'));
++    await tester.pumpAndSettle();
++    expect(find.text('更改'), findsNWidgets(2));
++
++    await tester.tap(find.text('立即备份'));
++    await tester.pumpAndSettle();
++
++    final folders = api.lastRun;
++    expect(folders, isNotNull);
++    expect(folders, hasLength(2));
++    expect(folders![0], {
++      'local': '/sdcard/DCIM/Camera',
++      'remote': '相机',
++      'encrypt': true,
++      'dest': '/备份/相册',
++    });
++    expect(folders[1], {
++      'local': '/sdcard/Pictures/Screenshots',
++      'remote': '截图',
++      'encrypt': false,
++    });
++
++    store.dispose();
++  });
++}
+diff --git a/flutter/test/selection_bar_overflow_test.dart b/flutter/test/selection_bar_overflow_test.dart
+new file mode 100644
+index 0000000..570e084
+--- /dev/null
++++ b/flutter/test/selection_bar_overflow_test.dart
+@@ -0,0 +1,190 @@
++/// 框选/多选后文件清单上方的 [SelectionBar]（真实用法见 screens/files.dart）
++/// 在手机竖屏宽度下不能横向溢出：计数和关闭固定在两头，中间的操作按钮横向滚动。
++///
++/// 用户反馈的是 320～360 dp：整行放不下"已选 N 项 + 6 个操作 + 关闭"，旧实现用
++/// Spacer 硬排，Row 会画出黄色溢出条纹。这里直接 pump 选择条本身，外面套一层和
++/// FilesScreen 一样的满宽 Column，几何与真实外壳一致。
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/design/widgets.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++/// files.dart 里选择条的 6 个操作，顺序和图标都照抄。
++const List<IconData> _actionIcons = [
++  Icons.download_rounded,
++  Icons.drive_file_move_rounded,
++  Icons.copy_rounded,
++  Icons.share_rounded,
++  Icons.select_all_rounded,
++  Icons.delete_outline_rounded,
++];
++
++const List<String> _actionTooltips = ['下载', '移动到…', '复制到…', '分享', '全选', '删除'];
++
++List<Widget> _actionButtons([ValueChanged<String>? onAction]) => [
++  for (var i = 0; i < _actionIcons.length; i++)
++    BngIconButton(
++      _actionIcons[i],
++      tooltip: _actionTooltips[i],
++      onPressed: onAction == null ? () {} : () => onAction(_actionTooltips[i]),
++    ),
++];
++
++/// 选择条里那个横向滚动的操作区（只 pump 了选择条，所以全树只有一个）。
++Finder get _scrollView => find.byType(SingleChildScrollView);
++
++Finder get _scrollable =>
++    find.descendant(of: _scrollView, matching: find.byType(Scrollable));
++
++/// 按图标找按钮本身（InkWell 的矩形就是整个圆形按钮），比 tooltip 的几何可靠。
++Finder _buttonWith(IconData icon) =>
++    find.ancestor(of: find.byIcon(icon), matching: find.byType(InkWell));
++
++Rect _rect(WidgetTester tester, Finder finder) => tester.getRect(finder);
++
++/// 把操作区拖到底。窄屏最多差几十像素，400 足够；Clamping 物理会停在末端。
++Future<void> _scrollActionsToEnd(WidgetTester tester) async {
++  await tester.drag(_scrollable, const Offset(-400, 0));
++  await tester.pumpAndSettle();
++}
++
++/// 在 [size] 逻辑像素（dpr=1，方便直接和 dp 比）下 pump 选择条本身。
++Future<void> _pumpSelectionBar(
++  WidgetTester tester,
++  Size size, {
++  ValueChanged<String>? onAction,
++}) async {
++  bngTheme = BngTheme(
++    BngColors.dark(const Color(0xFF5B8DEF)),
++    AppThemeMode.dark,
++  );
++  tester.view.physicalSize = size;
++  tester.view.devicePixelRatio = 1.0;
++  addTearDown(tester.view.reset);
++  final store = AppStore();
++  addTearDown(store.dispose);
++  await tester.pumpWidget(
++    MaterialApp(
++      theme: bngTheme.toThemeData(),
++      home: Scaffold(
++        // 和 FilesScreen 一样放在页面顶部的 Column 里：选择条拿满宽度。
++        body: Column(
++          children: [
++            SelectionBar(
++              store: store,
++              count: 3,
++              children: _actionButtons(onAction),
++            ),
++            const Expanded(child: SizedBox.shrink()),
++          ],
++        ),
++      ),
++    ),
++  );
++}
++
++void main() {
++  for (final size in const [Size(320, 640), Size(360, 800)]) {
++    final width = size.width.toInt();
++    final taps = <String>[];
++    testWidgets('${width}dp 窄屏：选择条不溢出，计数/关闭固定，操作能滚到最后', (tester) async {
++      await _pumpSelectionBar(tester, size, onAction: taps.add);
++
++      // RenderFlex 溢出会以 FlutterError report 出来，takeException 能拿到。
++      expect(tester.takeException(), isNull);
++
++      // 6 个操作都在树里（横向滚动会把它们整段 build 出来，只是一开始裁在视口外）。
++      for (final tooltip in _actionTooltips) {
++        expect(find.byTooltip(tooltip), findsOneWidget);
++      }
++      expect(find.text('已选 3 项'), findsOneWidget);
++      expect(find.byTooltip('取消选择'), findsOneWidget);
++
++      // 中间是横向滚动区，不是把整行挤爆。
++      expect(_scrollView, findsOneWidget);
++      expect(
++        tester.widget<SingleChildScrollView>(_scrollView).scrollDirection,
++        Axis.horizontal,
++      );
++      expect(_scrollable, findsOneWidget);
++      final position = tester.state<ScrollableState>(_scrollable).position;
++      expect(
++        position.maxScrollExtent,
++        greaterThan(0),
++        reason: '$width dp 放不下 6 个操作，应该可以横向滚动',
++      );
++
++      final viewport = _rect(tester, _scrollView);
++      final lastButton = _buttonWith(Icons.delete_outline_rounded);
++      expect(
++        _rect(tester, lastButton).right,
++        greaterThan(viewport.right),
++        reason: '滚动前最后一个操作应在视口右侧之外（被裁住，而不是画出整行）',
++      );
++      final chipBefore = _rect(tester, find.text('已选 3 项'));
++      final closeBefore = _rect(tester, _buttonWith(Icons.close_rounded));
++
++      await _scrollActionsToEnd(tester);
++      expect(tester.takeException(), isNull);
++
++      // 滚到底后最后一个操作完整落在视口里，点得到。
++      final lastAfter = _rect(tester, lastButton);
++      expect(lastAfter.left, greaterThanOrEqualTo(viewport.left - 0.01));
++      expect(
++        lastAfter.right,
++        lessThanOrEqualTo(viewport.right + 0.01),
++        reason: '滚到底后最后一个操作应完整可见',
++      );
++
++      // 计数和关闭固定在两头，不跟着操作区滚走。
++      final chipAfter = _rect(tester, find.text('已选 3 项'));
++      final closeAfter = _rect(tester, _buttonWith(Icons.close_rounded));
++      expect(chipAfter.left, moreOrLessEquals(chipBefore.left, epsilon: 0.01));
++      expect(chipAfter.top, moreOrLessEquals(chipBefore.top, epsilon: 0.01));
++      expect(
++        closeAfter.left,
++        moreOrLessEquals(closeBefore.left, epsilon: 0.01),
++      );
++      expect(
++        closeAfter.right,
++        moreOrLessEquals(closeBefore.right, epsilon: 0.01),
++      );
++      expect(closeAfter.left, greaterThanOrEqualTo(0));
++      expect(
++        closeAfter.right,
++        lessThanOrEqualTo(size.width + 0.01),
++        reason: '关闭按钮不能超出屏幕',
++      );
++
++      // 滚到位的操作真的点得到（不只是画出来）。
++      await tester.tap(lastButton);
++      await tester.pumpAndSettle();
++      expect(taps, contains('删除'), reason: '滚到底后最后一个操作应该能点');
++    });
++  }
++
++  testWidgets('900dp 宽屏：操作全部可见，不需要滚动', (tester) async {
++    await _pumpSelectionBar(tester, const Size(900, 600));
++
++    expect(tester.takeException(), isNull);
++    expect(find.text('已选 3 项'), findsOneWidget);
++    for (final tooltip in _actionTooltips) {
++      expect(find.byTooltip(tooltip), findsOneWidget);
++    }
++
++    final position = tester.state<ScrollableState>(_scrollable).position;
++    expect(position.maxScrollExtent, 0.0, reason: '宽屏放得下，不该出现滚动');
++
++    final viewport = _rect(tester, _scrollView);
++    expect(
++      _rect(tester, _buttonWith(Icons.delete_outline_rounded)).right,
++      lessThanOrEqualTo(viewport.right + 0.01),
++    );
++    // 关闭按钮仍然贴在右端（窄屏的收紧不能带到宽屏上来）。
++    expect(
++      _rect(tester, _buttonWith(Icons.close_rounded)).right,
++      lessThanOrEqualTo(900.0),
++    );
++  });
++}
+diff --git a/internal/service/service_test.go b/internal/service/service_test.go
+index 1a98c06..9caf6aa 100644
+--- a/internal/service/service_test.go
++++ b/internal/service/service_test.go
+@@ -29,6 +29,7 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 	in.Backup = BackupSettings{Auto: true, Interval: 60, Encrypt: true, EncryptMode: BackupModeBoth}
+ 	in.Backup.Folders = append(in.Backup.Folders, backup.Folder{Local: filepath.Join(dir, "docs")})
+ 	in.Backup.AlbumEncrypt = map[string]bool{"42": false, "43": true}
++	in.Backup.AlbumDest = map[string]string{"42": "/备份/相册", "43": "/备份/旧照片"}
+ 	if err := in.Save(dir); err != nil {
+ 		t.Fatalf("Save: %v", err)
+ 	}
+@@ -45,6 +46,9 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 	if got.Backup.AlbumEncrypt["42"] || !got.Backup.AlbumEncrypt["43"] {
+ 		t.Errorf("per-album encryption choices did not round-trip: %+v", got.Backup.AlbumEncrypt)
+ 	}
++	if got.Backup.AlbumDest["42"] != "/备份/相册" || got.Backup.AlbumDest["43"] != "/备份/旧照片" {
++		t.Errorf("per-album destinations did not round-trip: %+v", got.Backup.AlbumDest)
++	}
+ 	if got.ThreadsOrDefault() != 8 || got.ParallelOrDefault() != 3 || got.UploadOrDefault() != 2 {
+ 		t.Errorf("defaults apply over set values")
+ 	}
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+index 438dba1..2a8d5f6 100644
+--- a/internal/service/settings.go
++++ b/internal/service/settings.go
+@@ -90,6 +90,13 @@ type BackupSettings struct {
+ 	// a regular upload. The setting lives here rather than in a separate file
+ 	// so it survives restarts and is shared with the album run it describes.
+ 	AlbumEncrypt map[string]bool `json:"album_encrypt,omitempty"`
++	// AlbumDest is the Flutter frontend's per-album upload path for 相册备份,
++	// keyed by MediaStore bucket id as text: the album's files land at
++	// "<AlbumDest>/<album>/<relative path>" instead of under Dest. A missing
++	// id follows Dest, so the map survives a settings round-trip for the
++	// 更改 dialog that writes it; the run itself receives the path in each
++	// backup.Folder's Dest.
++	AlbumDest map[string]string `json:"album_dest,omitempty"`
+ }
+ 
+ // How an encrypted run encrypts; "" on an older settings file reads as the

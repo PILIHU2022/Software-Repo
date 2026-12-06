@@ -1,0 +1,1644 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sun, 6 Dec 2026 11:14:07 +0800
+Subject: [PATCH] =?UTF-8?q?Show=20the=20=E5=85=A8=E9=80=89/=E5=85=A8?=
+ =?UTF-8?q?=E4=B8=8D=E9=80=89=20labels=20and=20icons=20in=20the=20album=20?=
+ =?UTF-8?q?picker=20instead=20of=20blank=20compact=20pills,=20and=20add=20?=
+ =?UTF-8?q?Android=20download-location=20choices=20=E2=80=94=20private=20a?=
+ =?UTF-8?q?pp=20storage,=20external=20app=20storage,=20or=20a=20SAF=20fold?=
+ =?UTF-8?q?er=20that=20finished=20downloads=20are=20copied=20into=20?=
+ =?UTF-8?q?=E2=80=94=20persisted=20in=20download=5Fdir/download=5Ftree=5Fu?=
+ =?UTF-8?q?ri=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/FLUTTER.md                               |   7 +
+ .../com/pengstem/baidunetgo/MainActivity.kt   | 123 ++++++-
+ flutter/lib/core/core_host.dart               | 157 +++++---
+ flutter/lib/core/models.dart                  |   2 +
+ flutter/lib/core/store.dart                   |  74 ++++
+ flutter/lib/screens/backup.dart               | 281 ++++++++++-----
+ flutter/lib/screens/settings.dart             | 338 +++++++++++++-----
+ internal/service/settings.go                  |  26 +-
+ 8 files changed, 764 insertions(+), 244 deletions(-)
+
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index b50fcd1..f12f721 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -197,6 +197,13 @@ WebView 的 Cookie 是 Android 系统 WebView 的共享存储：设备上其他
+ （`wifi_only`、`gallery_auto`、`gallery_albums`、`gallery_encrypt`）追加在
+ 同一个文件里，桌面版忽略未知键。
+ 
++Android 的「下载位置」有三个选择：应用私有目录（默认，Go 核心直接写）、
++应用外部目录（`Android/data/<包名>/files/Download`，文件管理器可见，卸载时
++删除）、或系统文件夹（SAF）。系统文件夹写的是 `content://` 树，Go 核心不能
++直接写，所以下载仍先落到应用私有目录，文件完成后由 Kotlin 侧复制到所选树并
++删除应用里的原件；`download_tree_uri` / `download_tree_name` 记住这个选择。
++桌面版仍用本机目录选择器直接改 `download_dir`。
++
+ ## 5. Flutter 工程
+ 
+ ```
+diff --git a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+index 9a2b297..e076808 100644
+--- a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
++++ b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+@@ -19,6 +19,7 @@ import android.view.Gravity
+ import android.view.View
+ import android.view.ViewGroup
+ import android.webkit.CookieManager
++import android.webkit.MimeTypeMap
+ import android.webkit.WebView
+ import android.webkit.WebViewClient
+ import android.widget.Button
+@@ -104,10 +105,16 @@ class MainActivity : FlutterActivity() {
+     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+         when (call.method) {
+             "appDirs" -> result.success(
+-                mapOf("files" to filesDir.absolutePath, "cache" to cacheDir.absolutePath)
++                mapOf(
++                    "files" to filesDir.absolutePath,
++                    "cache" to cacheDir.absolutePath,
++                    "downloads" to externalDownloadDir().absolutePath,
++                )
+             )
+             "pickFiles" -> pickFiles(call, result)
+             "pickFolders" -> pickFolders(result)
++            "pickDownloadTree" -> pickDownloadTree(result)
++            "copyToTree" -> copyToTree(call, result)
+             "mediaAlbums" -> withMediaPermission(result) { mediaAlbums(result) }
+             "mediaItems" -> withMediaPermission(result) {
+                 mediaItems(call.argument<String>("albumId") ?: "", result)
+@@ -191,12 +198,104 @@ class MainActivity : FlutterActivity() {
+         startActivityForResult(intent, 1002)
+     }
+ 
++    /**
++     * 应用外部下载目录（Android/data/<包名>/files/Download），文件管理器可见、
++     * 卸载时删除；取不到外部存储时退回应用私有目录。
++     */
++    private fun externalDownloadDir(): File {
++        val ext = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
++        val dir = ext ?: File(filesDir, "downloads")
++        dir.mkdirs()
++        return dir
++    }
++
++    /**
++     * 让用户选一个系统文件夹作为下载目录。Go 核心不能直接写 SAF 树，所以下载
++     * 仍先落到应用私有目录，完成后再由 [copyToTree] 复制过去并删掉原件。
++     */
++    private fun pickDownloadTree(result: MethodChannel.Result) {
++        pendingPick = result
++        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
++            addFlags(
++                Intent.FLAG_GRANT_READ_URI_PERMISSION or
++                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
++                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
++            )
++        }
++        startActivityForResult(intent, 1003)
++    }
++
++    private fun treeDisplayName(tree: Uri): String {
++        val doc = DocumentsContract.buildDocumentUriUsingTree(
++            tree,
++            DocumentsContract.getTreeDocumentId(tree)
++        )
++        return try {
++            contentResolver.query(
++                doc,
++                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
++                null, null, null
++            )?.use { c ->
++                if (c.moveToFirst()) c.getString(0) ?: "" else ""
++            } ?: ""
++        } catch (_: Exception) {
++            ""
++        }
++    }
++
++    /** Copy a finished download into the chosen SAF tree, then report success. */
++    private fun copyToTree(call: MethodCall, result: MethodChannel.Result) {
++        val path = call.argument<String>("path") ?: return result.success(false)
++        val treeText = call.argument<String>("treeUri") ?: return result.success(false)
++        val tree = Uri.parse(treeText)
++        val src = File(path)
++        val name = src.name.ifBlank { "download" }
++        Thread {
++            val ok = try {
++                copyFileToTree(src, tree, name)
++            } catch (_: Exception) {
++                false
++            }
++            main.post { result.success(ok) }
++        }.start()
++    }
++
++    private fun copyFileToTree(src: File, tree: Uri, name: String): Boolean {
++        if (!src.isFile) return false
++        val parent = DocumentsContract.buildDocumentUriUsingTree(
++            tree,
++            DocumentsContract.getTreeDocumentId(tree)
++        )
++        val ext = name.substringAfterLast('.', "").lowercase()
++        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
++            ?: "application/octet-stream"
++        val doc = DocumentsContract.createDocument(
++            contentResolver, parent, mime, name
++        ) ?: return false
++        return try {
++            contentResolver.openOutputStream(doc)?.use { out ->
++                src.inputStream().use { it.copyTo(out, 256 * 1024) }
++            } ?: throw IllegalStateException("无法写入所选文件夹")
++            true
++        } catch (_: Exception) {
++            try {
++                DocumentsContract.deleteDocument(contentResolver, doc)
++            } catch (_: Exception) {
++            }
++            false
++        }
++    }
++
+     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+         super.onActivityResult(requestCode, resultCode, data)
+         val result = pendingPick ?: return
+         if (resultCode != RESULT_OK || data == null) {
+             pendingPick = null
+-            result.success(emptyList<String>())
++            if (requestCode == 1003) {
++                result.success(null)
++            } else {
++                result.success(emptyList<String>())
++            }
+             return
+         }
+         pendingPick = null
+@@ -219,6 +318,26 @@ class MainActivity : FlutterActivity() {
+                     copyTree(tree, result)
+                 }
+             }
++            1003 -> {
++                val tree = data.data
++                if (tree == null) {
++                    result.success(null)
++                } else {
++                    try {
++                        contentResolver.takePersistableUriPermission(
++                            tree,
++                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
++                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
++                        )
++                    } catch (_: Exception) {
++                        // Some providers do not offer persistable grants; the
++                        // copy still works for this session.
++                    }
++                    result.success(
++                        mapOf("uri" to tree.toString(), "name" to treeDisplayName(tree))
++                    )
++                }
++            }
+         }
+     }
+ 
+diff --git a/flutter/lib/core/core_host.dart b/flutter/lib/core/core_host.dart
+index d085d09..b5f508c 100644
+--- a/flutter/lib/core/core_host.dart
++++ b/flutter/lib/core/core_host.dart
+@@ -16,11 +16,29 @@ import 'api.dart';
+ class CoreDirs {
+   final String files;
+   final String cache;
+-  const CoreDirs(this.files, this.cache);
++  final String downloads;
++  const CoreDirs(this.files, this.cache, [this.downloads = '']);
+ 
+   static const CoreDirs current = CoreDirs('', '');
+ }
+ 
++/// 用户用系统文件夹选择器挑的下载目录（Android SAF 树）。
++///
++/// Go 核心写不了 `content://` 树，所以下载先落到应用私有目录，
++/// 每个文件完成后由 Kotlin 侧复制到 [uri] 并删掉原件。
++class DownloadTree {
++  final String uri;
++  final String name;
++  const DownloadTree({this.uri = '', this.name = ''});
++
++  bool get isEmpty => uri.isEmpty;
++
++  factory DownloadTree.fromJson(Map<String, dynamic> j) => DownloadTree(
++    uri: j['uri']?.toString() ?? '',
++    name: j['name']?.toString() ?? '',
++  );
++}
++
+ /// 后端启动结果。
+ class CoreInfo extends CoreEndpoint {
+   final String version;
+@@ -41,6 +59,7 @@ class MediaAlbum {
+   final String name;
+   final int count;
+   final String cover;
++
+   /// 相册在手机上的目录（MediaStore 的 relative path 拼出的绝对路径）。
+   final String path;
+   const MediaAlbum({
+@@ -52,12 +71,12 @@ class MediaAlbum {
+   });
+ 
+   factory MediaAlbum.fromJson(Map<String, dynamic> j) => MediaAlbum(
+-        id: j['id']?.toString() ?? '',
+-        name: j['name']?.toString() ?? '',
+-        count: (j['count'] as num?)?.toInt() ?? 0,
+-        cover: j['cover']?.toString() ?? '',
+-        path: j['path']?.toString() ?? '',
+-      );
++    id: j['id']?.toString() ?? '',
++    name: j['name']?.toString() ?? '',
++    count: (j['count'] as num?)?.toInt() ?? 0,
++    cover: j['cover']?.toString() ?? '',
++    path: j['path']?.toString() ?? '',
++  );
+ }
+ 
+ /// 一张照片或一段视频。
+@@ -78,12 +97,12 @@ class MediaItem {
+   });
+ 
+   factory MediaItem.fromJson(Map<String, dynamic> j) => MediaItem(
+-        id: j['id']?.toString() ?? '',
+-        path: j['path']?.toString() ?? '',
+-        name: j['name']?.toString() ?? '',
+-        size: (j['size'] as num?)?.toInt() ?? 0,
+-        mtime: (j['mtime'] as num?)?.toInt() ?? 0,
+-        video: j['video'] == true,
++    id: j['id']?.toString() ?? '',
++    path: j['path']?.toString() ?? '',
++    name: j['name']?.toString() ?? '',
++    size: (j['size'] as num?)?.toInt() ?? 0,
++    mtime: (j['mtime'] as num?)?.toInt() ?? 0,
++    video: j['video'] == true,
+   );
+ }
+ 
+@@ -101,9 +120,9 @@ class UpdateInstall {
+   const UpdateInstall({this.state = '', this.message = ''});
+ 
+   factory UpdateInstall.fromJson(Map<String, dynamic> j) => UpdateInstall(
+-        state: j['state']?.toString() ?? '',
+-        message: j['message']?.toString() ?? '',
+-      );
++    state: j['state']?.toString() ?? '',
++    message: j['message']?.toString() ?? '',
++  );
+ 
+   /// 已经交给系统安装器（用户随后还要在系统弹窗里确认）。
+   bool get started =>
+@@ -115,8 +134,9 @@ class UpdateInstall {
+ 
+ /// 平台通道：目录、文件选择、相册、打开/分享、通知。
+ class PlatformBridge {
+-  static const MethodChannel _channel =
+-      MethodChannel('com.pengstem.baidunetgo/platform');
++  static const MethodChannel _channel = MethodChannel(
++    'com.pengstem.baidunetgo/platform',
++  );
+ 
+   /// 测试里用来模拟 Android；正式运行时保持 null，按 [Platform.isAndroid]。
+   @visibleForTesting
+@@ -133,13 +153,17 @@ class PlatformBridge {
+           return CoreDirs(
+             j['files']?.toString() ?? '',
+             j['cache']?.toString() ?? '',
++            j['downloads']?.toString() ?? '',
+           );
+         }
+       } catch (_) {
+         // 落到下面的临时目录。
+       }
+-      return const CoreDirs('/data/data/com.pengstem.baidunetgo/files',
+-          '/data/data/com.pengstem.baidunetgo/cache');
++      return const CoreDirs(
++        '/data/data/com.pengstem.baidunetgo/files',
++        '/data/data/com.pengstem.baidunetgo/cache',
++        '/data/data/com.pengstem.baidunetgo/files/downloads',
++      );
+     }
+     final env = Platform.environment;
+     final profile = env['BAIDUNETGO_PROFILE'] ?? '';
+@@ -148,18 +172,19 @@ class PlatformBridge {
+     final data = profile.isNotEmpty
+         ? profile
+         : (configHome.isNotEmpty
+-            ? '$configHome/BaiduNetGo'
+-            : '$home/.config/BaiduNetGo');
++              ? '$configHome/BaiduNetGo'
++              : '$home/.config/BaiduNetGo');
+     final cache = env['BAIDUNETGO_CACHE'] ?? '$data/cache';
+-    return CoreDirs(data, cache);
++    return CoreDirs(data, cache, '$data/downloads');
+   }
+ 
+   /// 选择文件（Android SAF；桌面返回路径列表）。
+   static Future<List<String>> pickFiles({bool allowMultiple = true}) async {
+     if (!isAndroid) return const [];
+     try {
+-      final paths = await _channel.invokeListMethod<String>('pickFiles',
+-          {'multiple': allowMultiple});
++      final paths = await _channel.invokeListMethod<String>('pickFiles', {
++        'multiple': allowMultiple,
++      });
+       return paths ?? const [];
+     } catch (_) {
+       return const [];
+@@ -177,6 +202,35 @@ class PlatformBridge {
+     }
+   }
+ 
++  /// 选择下载目录（Android SAF 树）；桌面返回 null，由本机目录选择器处理。
++  static Future<DownloadTree?> pickDownloadTree() async {
++    if (!isAndroid) return null;
++    try {
++      final j = await _channel.invokeMapMethod<String, dynamic>(
++        'pickDownloadTree',
++      );
++      if (j == null) return null;
++      final tree = DownloadTree.fromJson(j);
++      return tree.isEmpty ? null : tree;
++    } catch (_) {
++      return null;
++    }
++  }
++
++  /// 把完成的下载复制到 SAF 目录；返回是否成功。
++  static Future<bool> copyToTree(String path, String treeUri) async {
++    if (!isAndroid || path.isEmpty || treeUri.isEmpty) return false;
++    try {
++      return await _channel.invokeMethod<bool>('copyToTree', {
++            'path': path,
++            'treeUri': treeUri,
++          }) ??
++          false;
++    } catch (_) {
++      return false;
++    }
++  }
++
+   /// Android 的相册列表。
+   static Future<List<MediaAlbum>> mediaAlbums() async {
+     if (!isAndroid) return const [];
+@@ -195,8 +249,9 @@ class PlatformBridge {
+   static Future<List<MediaItem>> mediaItems(String albumId) async {
+     if (!isAndroid) return const [];
+     try {
+-      final items = await _channel
+-          .invokeListMethod<dynamic>('mediaItems', {'albumId': albumId});
++      final items = await _channel.invokeListMethod<dynamic>('mediaItems', {
++        'albumId': albumId,
++      });
+       return (items ?? const [])
+           .whereType<Map>()
+           .map((e) => MediaItem.fromJson(e.cast<String, dynamic>()))
+@@ -226,8 +281,10 @@ class PlatformBridge {
+   static Future<void> saveToDownloads(String path, {String name = ''}) async {
+     if (!isAndroid) return;
+     try {
+-      await _channel
+-          .invokeMethod('saveToDownloads', {'path': path, 'name': name});
++      await _channel.invokeMethod('saveToDownloads', {
++        'path': path,
++        'name': name,
++      });
+     } catch (_) {}
+   }
+ 
+@@ -253,7 +310,9 @@ class PlatformBridge {
+   static Future<String?> copyUriToCache(String uri) async {
+     if (!isAndroid) return null;
+     try {
+-      return await _channel.invokeMethod<String>('copyUriToCache', {'uri': uri});
++      return await _channel.invokeMethod<String>('copyUriToCache', {
++        'uri': uri,
++      });
+     } catch (_) {
+       return null;
+     }
+@@ -266,18 +325,19 @@ class PlatformBridge {
+   static Future<UpdateInstall> installApk(String path) async {
+     if (!isAndroid) {
+       return const UpdateInstall(
+-          state: 'error', message: '只有 Android 版可以安装更新包。');
++        state: 'error',
++        message: '只有 Android 版可以安装更新包。',
++      );
+     }
+     try {
+-      final j =
+-          await _channel.invokeMapMethod<String, dynamic>('installUpdate', {
+-        'path': path,
+-      });
++      final j = await _channel.invokeMapMethod<String, dynamic>(
++        'installUpdate',
++        {'path': path},
++      );
+       if (j != null) return UpdateInstall.fromJson(j);
+       return const UpdateInstall(state: 'error', message: '系统安装器没有返回结果。');
+     } on PlatformException catch (e) {
+-      return UpdateInstall(
+-          state: 'error', message: e.message ?? '无法安装更新包。');
++      return UpdateInstall(state: 'error', message: e.message ?? '无法安装更新包。');
+     } catch (e) {
+       return UpdateInstall(state: 'error', message: e.toString());
+     }
+@@ -287,7 +347,8 @@ class PlatformBridge {
+   static Future<bool> openInstallPermission() async {
+     if (!isAndroid) return false;
+     try {
+-      return await _channel.invokeMethod<bool>('openInstallPermission') ?? false;
++      return await _channel.invokeMethod<bool>('openInstallPermission') ??
++          false;
+     } catch (_) {
+       return false;
+     }
+@@ -305,8 +366,9 @@ class PlatformBridge {
+         if (call.method != 'installStatus') return null;
+         final args = call.arguments;
+         if (args is Map) {
+-          _installStatuses
+-              .add(UpdateInstall.fromJson(args.cast<String, dynamic>()));
++          _installStatuses.add(
++            UpdateInstall.fromJson(args.cast<String, dynamic>()),
++          );
+         }
+         return null;
+       });
+@@ -327,7 +389,8 @@ class CoreLauncher {
+     final dirs = await PlatformBridge.appDirs();
+     final lib = _openLibrary();
+     final start = lib.lookupFunction<_StartNative, _StartDart>('BngStart');
+-    final config = '{"dataDir":"${_escape(dirs.files)}",'
++    final config =
++        '{"dataDir":"${_escape(dirs.files)}",'
+         '"cacheDir":"${_escape(dirs.cache)}",'
+         '"fake":$fake,"version":"${_escape(version)}"}';
+     final cfg = config.toNativeUtf8();
+@@ -402,12 +465,12 @@ class CoreLauncher {
+ /// 把视频地址交给系统播放器（桌面端：mpv/VLC/系统默认；Android 用内置
+ /// 播放页，不走这里）。
+ Future<void> openExternalPlayer(String url, {String title = ''}) async {
+-  if (PlatformBridge.isAndroid) return PlatformBridge.playVideo(url, title: title);
++  if (PlatformBridge.isAndroid)
++    return PlatformBridge.playVideo(url, title: title);
+   try {
+-    await Process.start(
+-      'xdg-open',
+-      [url, if (title.isNotEmpty) title],
+-      mode: ProcessStartMode.detached,
+-    );
++    await Process.start('xdg-open', [
++      url,
++      if (title.isNotEmpty) title,
++    ], mode: ProcessStartMode.detached);
+   } catch (_) {}
+ }
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index 01d169a..193d789 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -375,6 +375,8 @@ class AppSettings {
+   }
+ 
+   String get downloadDir => asString(raw['download_dir']);
++  String get downloadTreeUri => asString(raw['download_tree_uri']);
++  String get downloadTreeName => asString(raw['download_tree_name']);
+   int get threads => asInt(raw['threads']);
+   int get parallel => asInt(raw['parallel']);
+   int get upload => asInt(raw['upload']);
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index 92e2087..5a1e292 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -2,6 +2,7 @@
+ library;
+ 
+ import 'dart:async';
++import 'dart:io';
+ import 'dart:ui';
+ 
+ import 'package:flutter/foundation.dart';
+@@ -89,6 +90,11 @@ class AppStore extends ChangeNotifier {
+   List<MediaAlbum> albums = const [];
+   final Set<String> selectedAlbums = {};
+ 
++  /// 已经处理过「复制到所选下载文件夹」的传输任务 id，避免 SSE 重放时
++  /// 重复复制。
++  final Set<int> _handledDownloads = {};
++  bool _downloadsSeeded = false;
++
+   // 查重页的本地折叠与选择
+   final Set<String> collapsedGroups = {};
+   final Set<String> dedupChosen = {};
+@@ -156,6 +162,7 @@ class AppStore extends ChangeNotifier {
+       status = await api.status();
+       settings = await api.settings();
+       transfers = await api.transfers();
++      _seedHandledDownloads();
+       backup = await api.backupStatus();
+       dedup = await api.dedupStatus();
+       if (status.phase == CorePhase.ready) {
+@@ -186,6 +193,72 @@ class AppStore extends ChangeNotifier {
+     } catch (_) {}
+   }
+ 
++  /// 把下载目录改成应用内目录；[external] 为 true 时用应用外部目录
++  /// （Android/data/<包名>/files/Download，文件管理器可见，卸载时删除）。
++  Future<void> setAndroidDownloadDir({required bool external}) async {
++    final dirs = await PlatformBridge.appDirs();
++    final target = external
++        ? (dirs.downloads.isNotEmpty ? dirs.downloads : dirs.files)
++        : (dirs.files.isEmpty ? '' : '${dirs.files}/downloads');
++    if (target.isEmpty) return;
++    await patchSettings({
++      'download_dir': target,
++      'download_tree_uri': '',
++      'download_tree_name': '',
++    });
++  }
++
++  /// 让用户选一个系统文件夹：下载仍先写应用目录，完成后由 Kotlin 复制到
++  /// SAF 树并删掉应用里的原件。
++  Future<void> chooseAndroidDownloadTree() async {
++    final tree = await PlatformBridge.pickDownloadTree();
++    if (tree == null) return;
++    final dirs = await PlatformBridge.appDirs();
++    final staging = dirs.files.isEmpty ? '' : '${dirs.files}/downloads';
++    await patchSettings({
++      'download_dir': staging,
++      'download_tree_uri': tree.uri,
++      'download_tree_name': tree.name.isEmpty ? '所选文件夹' : tree.name,
++    });
++    _toast('下载完成后会自动复制到所选文件夹', 'done');
++  }
++
++  /// 第一次读到传输列表时，把已完成的旧任务记下来，避免启动后把上次的下载
++  /// 又重新复制一遍。
++  void _seedHandledDownloads() {
++    if (_downloadsSeeded) return;
++    _downloadsSeeded = true;
++    for (final t in transfers.tasks) {
++      if (t.kind == 'download' && t.isDone) _handledDownloads.add(t.id);
++    }
++  }
++
++  /// 下载完成后复制到用户选定的 SAF 文件夹。没有选文件夹时只记 id。
++  void _handleFinishedDownloads() {
++    final treeUri = settings.downloadTreeUri;
++    for (final t in transfers.tasks) {
++      if (t.kind != 'download' || !t.isDone || t.local.isEmpty) continue;
++      if (!_handledDownloads.add(t.id)) continue;
++      if (treeUri.isEmpty) continue;
++      unawaited(_copyDownloadToTree(t, treeUri));
++    }
++  }
++
++  Future<void> _copyDownloadToTree(TransferTask task, String treeUri) async {
++    final ok = await PlatformBridge.copyToTree(task.local, treeUri);
++    if (!ok) {
++      _toast('下载完成，但复制到所选文件夹失败：${task.name}', 'error');
++      return;
++    }
++    // 复制成功后删掉应用目录里的原件，避免同一份文件占两份空间。
++    try {
++      final f = File(task.local);
++      if (await f.exists()) await f.delete();
++    } catch (_) {}
++    final name = settings.downloadTreeName;
++    _toast('已保存到${name.isEmpty ? '所选文件夹' : '「$name」'}', 'done');
++  }
++
+   /// Android 上监听系统安装器的后续状态（确认、成功、失败、取消）。
+   void _watchInstallStatuses() {
+     if (!PlatformBridge.isAndroid || _installSub != null) return;
+@@ -254,6 +327,7 @@ class AppStore extends ChangeNotifier {
+         }
+       case 'transfers':
+         transfers = TransferState.fromJson(e.data);
++        _handleFinishedDownloads();
+       case 'settings':
+         settings = AppSettings.fromJson(e.data);
+       case 'backup':
+diff --git a/flutter/lib/screens/backup.dart b/flutter/lib/screens/backup.dart
+index 9401f64..7a211cb 100644
+--- a/flutter/lib/screens/backup.dart
++++ b/flutter/lib/screens/backup.dart
+@@ -35,21 +35,29 @@ class _BackupScreenState extends State<BackupScreen> {
+     final backup = store.backup;
+     return ListView(
+       padding: const EdgeInsets.fromLTRB(
+-          BngSpace.lg, BngSpace.lg, BngSpace.lg, 140),
++        BngSpace.lg,
++        BngSpace.lg,
++        BngSpace.lg,
++        140,
++      ),
+       children: [
+         Row(
+           children: [
+             Text('备份', style: BngType.display.copyWith(color: c.text)),
+             const Spacer(),
+             if (backup.running)
+-              BngButton('停止',
+-                  filled: false,
+-                  icon: Icons.stop_rounded,
+-                  onPressed: store.cancelBackup)
++              BngButton(
++                '停止',
++                filled: false,
++                icon: Icons.stop_rounded,
++                onPressed: store.cancelBackup,
++              )
+             else
+-              BngButton('立即备份',
+-                  icon: Icons.play_arrow_rounded,
+-                  onPressed: _segment == 1 ? _backupAlbums : store.startBackup),
++              BngButton(
++                '立即备份',
++                icon: Icons.play_arrow_rounded,
++                onPressed: _segment == 1 ? _backupAlbums : store.startBackup,
++              ),
+           ],
+         ),
+         const SizedBox(height: BngSpace.md),
+@@ -88,17 +96,25 @@ class _BackupScreenState extends State<BackupScreen> {
+     final p = backup.progress;
+     final totalFiles = p.files;
+     final finished = p.uploaded + p.skipped + p.failed;
+-    final overall = totalFiles <= 0 ? 0.0 : (finished / totalFiles).clamp(0.0, 1.0);
++    final overall = totalFiles <= 0
++        ? 0.0
++        : (finished / totalFiles).clamp(0.0, 1.0);
+     return BngCard(
+       child: Column(
+         crossAxisAlignment: CrossAxisAlignment.stretch,
+         children: [
+           Row(
+             children: [
+-              BngChip(label: '备份进行中', color: c.accent, icon: Icons.sync_rounded),
++              BngChip(
++                label: '备份进行中',
++                color: c.accent,
++                icon: Icons.sync_rounded,
++              ),
+               const Spacer(),
+-              Text('${p.uploaded} 上传 · ${p.skipped} 跳过 · ${p.failed} 失败',
+-                  style: BngType.tiny.copyWith(color: c.muted)),
++              Text(
++                '${p.uploaded} 上传 · ${p.skipped} 跳过 · ${p.failed} 失败',
++                style: BngType.tiny.copyWith(color: c.muted),
++              ),
+             ],
+           ),
+           const SizedBox(height: BngSpace.md),
+@@ -112,9 +128,7 @@ class _BackupScreenState extends State<BackupScreen> {
+           BngProgress(value: overall, height: 8),
+           const SizedBox(height: 6),
+           Text(
+-            totalFiles > 0
+-                ? '已处理 $finished / $totalFiles 个文件'
+-                : '正在统计文件…',
++            totalFiles > 0 ? '已处理 $finished / $totalFiles 个文件' : '正在统计文件…',
+             style: BngType.tiny.copyWith(color: c.muted),
+           ),
+         ],
+@@ -139,12 +153,16 @@ class _BackupScreenState extends State<BackupScreen> {
+           ),
+           const SizedBox(height: BngSpace.sm),
+           Text(
+-            backup.lastRun.isEmpty ? '还没有运行过备份' : '上次备份 ${_shortTime(backup.lastRun)}',
++            backup.lastRun.isEmpty
++                ? '还没有运行过备份'
++                : '上次备份 ${_shortTime(backup.lastRun)}',
+             style: BngType.small.copyWith(color: c.muted),
+           ),
+           if (backup.nextRun.isNotEmpty)
+-            Text('下次自动备份 ${_shortTime(backup.nextRun)}',
+-                style: BngType.tiny.copyWith(color: c.muted)),
++            Text(
++              '下次自动备份 ${_shortTime(backup.nextRun)}',
++              style: BngType.tiny.copyWith(color: c.muted),
++            ),
+         ],
+       ),
+     );
+@@ -156,9 +174,13 @@ class _BackupScreenState extends State<BackupScreen> {
+       child: Column(
+         crossAxisAlignment: CrossAxisAlignment.start,
+         children: [
+-          Text(value,
+-              style: BngType.title.copyWith(
+-                  color: danger ? c.danger : c.text, fontSize: 18)),
++          Text(
++            value,
++            style: BngType.title.copyWith(
++              color: danger ? c.danger : c.text,
++              fontSize: 18,
++            ),
++          ),
+           Text(label, style: BngType.tiny.copyWith(color: c.muted)),
+         ],
+       ),
+@@ -201,11 +223,14 @@ class _BackupScreenState extends State<BackupScreen> {
+             subtitle: settings.backupDest.isEmpty ? '/备份' : settings.backupDest,
+             icon: Icons.cloud_rounded,
+             onTap: () async {
+-              final dest = await showNetdiskDirPicker(context, store,
+-                  initial: settings.backupDest.isEmpty
+-                      ? '/备份'
+-                      : settings.backupDest,
+-                  title: '备份到哪个网盘文件夹');
++              final dest = await showNetdiskDirPicker(
++                context,
++                store,
++                initial: settings.backupDest.isEmpty
++                    ? '/备份'
++                    : settings.backupDest,
++                title: '备份到哪个网盘文件夹',
++              );
+               if (dest != null) {
+                 await store.patchBackup({'dest': dest});
+               }
+@@ -237,8 +262,10 @@ class _BackupScreenState extends State<BackupScreen> {
+       child: Row(
+         mainAxisSize: MainAxisSize.min,
+         children: [
+-          Text(labels[minutes] ?? '仅手动',
+-              style: BngType.small.copyWith(color: c.accent)),
++          Text(
++            labels[minutes] ?? '仅手动',
++            style: BngType.small.copyWith(color: c.accent),
++          ),
+           Icon(Icons.expand_more_rounded, size: 18, color: c.muted),
+         ],
+       ),
+@@ -290,8 +317,11 @@ class _BackupScreenState extends State<BackupScreen> {
+                     ? '还没有导入'
+                     : backup.recipients.map((k) => k.label).join('、'),
+                 icon: Icons.group_rounded,
+-                trailing: BngIconButton(Icons.add_rounded,
+-                    tooltip: '导入公钥', onPressed: _importRecipient),
++                trailing: BngIconButton(
++                  Icons.add_rounded,
++                  tooltip: '导入公钥',
++                  onPressed: _importRecipient,
++                ),
+               ),
+             BngSettingRow(
+               title: '签名',
+@@ -303,11 +333,13 @@ class _BackupScreenState extends State<BackupScreen> {
+                 mainAxisSize: MainAxisSize.min,
+                 children: [
+                   if (backup.signer != null)
+-                    BngIconButton(Icons.delete_outline_rounded,
+-                        tooltip: '移除签名密钥',
+-                        color: c.danger,
+-                        onPressed: () =>
+-                            store.removeBackupKey('signer', 'signer')),
++                    BngIconButton(
++                      Icons.delete_outline_rounded,
++                      tooltip: '移除签名密钥',
++                      color: c.danger,
++                      onPressed: () =>
++                          store.removeBackupKey('signer', 'signer'),
++                    ),
+                   Switch(
+                     value: settings.backupSign,
+                     activeThumbColor: c.accent,
+@@ -325,9 +357,13 @@ class _BackupScreenState extends State<BackupScreen> {
+                   children: [
+                     for (final k in backup.recipients)
+                       InputChip(
+-                        label: Text(k.label, style: BngType.tiny.copyWith(color: c.text)),
++                        label: Text(
++                          k.label,
++                          style: BngType.tiny.copyWith(color: c.text),
++                        ),
+                         backgroundColor: c.surfaceHigh,
+-                        onDeleted: () => store.removeBackupKey('recipient', k.id),
++                        onDeleted: () =>
++                            store.removeBackupKey('recipient', k.id),
+                       ),
+                   ],
+                 ),
+@@ -351,14 +387,11 @@ class _BackupScreenState extends State<BackupScreen> {
+       child: Row(
+         mainAxisSize: MainAxisSize.min,
+         children: [
+-          Text(
+-            switch (mode) {
+-              'keys' => '收件人密钥',
+-              'both' => '密码 + 密钥',
+-              _ => '仅密码',
+-            },
+-            style: BngType.small.copyWith(color: c.accent),
+-          ),
++          Text(switch (mode) {
++            'keys' => '收件人密钥',
++            'both' => '密码 + 密钥',
++            _ => '仅密码',
++          }, style: BngType.small.copyWith(color: c.accent)),
+           Icon(Icons.expand_more_rounded, size: 18, color: c.muted),
+         ],
+       ),
+@@ -366,25 +399,37 @@ class _BackupScreenState extends State<BackupScreen> {
+   }
+ 
+   Future<void> _editPassphrase() async {
+-    final pass = await showBngPrompt(context,
+-        title: '设置备份密码', hint: '至少 8 个字符，可以留空清除', label: '保存');
++    final pass = await showBngPrompt(
++      context,
++      title: '设置备份密码',
++      hint: '至少 8 个字符，可以留空清除',
++      label: '保存',
++    );
+     if (pass == null) return;
+     await store.setBackupPassphrase(pass);
+   }
+ 
+   Future<void> _importRecipient() async {
+-    final data = await _pasteArmored('导入收件人公钥',
+-        hint: '粘贴 gpg --armor --export 导出的公钥');
++    final data = await _pasteArmored(
++      '导入收件人公钥',
++      hint: '粘贴 gpg --armor --export 导出的公钥',
++    );
+     if (data == null) return;
+     await store.importBackupKey('recipient', data);
+   }
+ 
+   Future<void> _importSigner() async {
+-    final data = await _pasteArmored('导入签名私钥',
+-        hint: '粘贴 gpg --armor --export-secret-keys 导出的私钥');
++    final data = await _pasteArmored(
++      '导入签名私钥',
++      hint: '粘贴 gpg --armor --export-secret-keys 导出的私钥',
++    );
+     if (data == null) return;
+-    final pass = await showBngPrompt(context,
+-        title: '私钥口令', hint: '私钥保护口令，没有就留空', label: '确定');
++    final pass = await showBngPrompt(
++      context,
++      title: '私钥口令',
++      hint: '私钥保护口令，没有就留空',
++      label: '确定',
++    );
+     await store.importBackupKey('signer', data, passphrase: pass ?? '');
+   }
+ 
+@@ -415,11 +460,13 @@ class _BackupScreenState extends State<BackupScreen> {
+         ),
+         actions: [
+           TextButton(
+-              onPressed: () => Navigator.of(context).pop(),
+-              child: Text('取消', style: TextStyle(color: c.muted))),
++            onPressed: () => Navigator.of(context).pop(),
++            child: Text('取消', style: TextStyle(color: c.muted)),
++          ),
+           TextButton(
+-              onPressed: () => Navigator.of(context).pop(controller.text),
+-              child: Text('导入', style: TextStyle(color: c.accent))),
++            onPressed: () => Navigator.of(context).pop(controller.text),
++            child: Text('导入', style: TextStyle(color: c.accent)),
++          ),
+         ],
+       ),
+     );
+@@ -439,15 +486,22 @@ class _BackupScreenState extends State<BackupScreen> {
+             padding: const EdgeInsets.fromLTRB(20, 14, 12, 6),
+             child: Row(
+               children: [
+-                Text('要备份的文件夹',
+-                    style: BngType.bodyStrong.copyWith(color: c.text)),
++                Text(
++                  '要备份的文件夹',
++                  style: BngType.bodyStrong.copyWith(color: c.text),
++                ),
+                 const Spacer(),
+-                BngIconButton(Icons.add_rounded,
+-                    tooltip: '添加文件夹', onPressed: _addFolder),
++                BngIconButton(
++                  Icons.add_rounded,
++                  tooltip: '添加文件夹',
++                  onPressed: _addFolder,
++                ),
+                 if (store.isAndroid)
+-                  BngIconButton(Icons.photo_library_rounded,
+-                      tooltip: '导入签名私钥',
+-                      onPressed: _importSigner),
++                  BngIconButton(
++                    Icons.photo_library_rounded,
++                    tooltip: '导入签名私钥',
++                    onPressed: _importSigner,
++                  ),
+               ],
+             ),
+           ),
+@@ -489,10 +543,12 @@ class _BackupScreenState extends State<BackupScreen> {
+               child: Column(
+                 crossAxisAlignment: CrossAxisAlignment.start,
+                 children: [
+-                  Text(local,
+-                      maxLines: 1,
+-                      overflow: TextOverflow.ellipsis,
+-                      style: BngType.small.copyWith(color: c.text)),
++                  Text(
++                    local,
++                    maxLines: 1,
++                    overflow: TextOverflow.ellipsis,
++                    style: BngType.small.copyWith(color: c.text),
++                  ),
+                   Text(
+                     '备份到 ${dest.isEmpty ? (store.settings.backupDest.isEmpty ? '/备份' : store.settings.backupDest) : dest}'
+                     '${remote.isEmpty ? '' : ' / $remote'}',
+@@ -503,12 +559,17 @@ class _BackupScreenState extends State<BackupScreen> {
+                 ],
+               ),
+             ),
+-            BngIconButton(Icons.edit_rounded, tooltip: '这个文件夹单独的备份目录',
+-                onPressed: () => _editFolderDest(f)),
+-            BngIconButton(Icons.close_rounded,
+-                tooltip: '移除',
+-                color: c.danger,
+-                onPressed: () => _removeFolder(local)),
++            BngIconButton(
++              Icons.edit_rounded,
++              tooltip: '这个文件夹单独的备份目录',
++              onPressed: () => _editFolderDest(f),
++            ),
++            BngIconButton(
++              Icons.close_rounded,
++              tooltip: '移除',
++              color: c.danger,
++              onPressed: () => _removeFolder(local),
++            ),
+           ],
+         ),
+       ),
+@@ -516,8 +577,7 @@ class _BackupScreenState extends State<BackupScreen> {
+   }
+ 
+   Future<void> _addFolder() async {
+-    final local = await showLocalDirPicker(context, store,
+-        title: '添加要备份的文件夹');
++    final local = await showLocalDirPicker(context, store, title: '添加要备份的文件夹');
+     if (local == null) return;
+     final folders = List<Map<String, dynamic>>.of(store.settings.backupFolders);
+     folders.add({'local': local});
+@@ -543,9 +603,12 @@ class _BackupScreenState extends State<BackupScreen> {
+           ),
+           SimpleDialogOption(
+             onPressed: () async {
+-              final picked = await showNetdiskDirPicker(context, store,
+-                  initial: current.isEmpty ? store.settings.backupDest : current,
+-                  title: '选择这个文件夹的网盘目录');
++              final picked = await showNetdiskDirPicker(
++                context,
++                store,
++                initial: current.isEmpty ? store.settings.backupDest : current,
++                title: '选择这个文件夹的网盘目录',
++              );
+               if (context.mounted) Navigator.of(context).pop(picked);
+             },
+             child: const Text('选择网盘文件夹…'),
+@@ -567,8 +630,10 @@ class _BackupScreenState extends State<BackupScreen> {
+   Widget _albumsCard() {
+     if (!store.isAndroid) {
+       return BngCard(
+-        child: Text('相册备份只在 Android 上可用。桌面版请用文件夹备份。',
+-            style: BngType.small.copyWith(color: c.muted)),
++        child: Text(
++          '相册备份只在 Android 上可用。桌面版请用文件夹备份。',
++          style: BngType.small.copyWith(color: c.muted),
++        ),
+       );
+     }
+     if (store.albums.isEmpty) {
+@@ -576,8 +641,10 @@ class _BackupScreenState extends State<BackupScreen> {
+         child: Row(
+           children: [
+             Expanded(
+-              child: Text('还没有读取到相册，或者没有相册访问权限。',
+-                  style: BngType.small.copyWith(color: c.muted)),
++              child: Text(
++                '还没有读取到相册，或者没有相册访问权限。',
++                style: BngType.small.copyWith(color: c.muted),
++              ),
+             ),
+             BngButton('重新读取', filled: false, onPressed: store.loadAlbums),
+           ],
+@@ -592,22 +659,34 @@ class _BackupScreenState extends State<BackupScreen> {
+             padding: const EdgeInsets.fromLTRB(20, 14, 12, 6),
+             child: Row(
+               children: [
+-                Text('相册',
+-                    style: BngType.bodyStrong.copyWith(color: c.text)),
++                Text('相册', style: BngType.bodyStrong.copyWith(color: c.text)),
+                 const SizedBox(width: 8),
+-                Text('已选 ${store.selectedAlbums.length} / ${store.albums.length}',
+-                    style: BngType.tiny.copyWith(color: c.muted)),
++                Text(
++                  '已选 ${store.selectedAlbums.length} / ${store.albums.length}',
++                  style: BngType.tiny.copyWith(color: c.muted),
++                ),
+                 const Spacer(),
+-                BngButton('全选', filled: false, compact: true, onPressed: () {
+-                  for (final a in store.albums) {
+-                    if (!store.selectedAlbums.contains(a.id)) store.toggleAlbum(a.id);
+-                  }
+-                }),
++                BngButton(
++                  '全选',
++                  filled: false,
++                  icon: Icons.select_all_rounded,
++                  onPressed: () {
++                    for (final a in store.albums) {
++                      if (!store.selectedAlbums.contains(a.id))
++                        store.toggleAlbum(a.id);
++                    }
++                  },
++                ),
+                 const SizedBox(width: 6),
+-                BngButton('全不选', filled: false, compact: true, onPressed: () {
+-                  store.selectedAlbums.clear();
+-                  store.toast('已全部取消');
+-                }),
++                BngButton(
++                  '全不选',
++                  filled: false,
++                  icon: Icons.deselect_rounded,
++                  onPressed: () {
++                    store.selectedAlbums.clear();
++                    store.toast('已全部取消');
++                  },
++                ),
+               ],
+             ),
+           ),
+@@ -672,7 +751,7 @@ class _BackupScreenState extends State<BackupScreen> {
+                               Text(
+                                 encryptOn
+                                     ? '${album.count} 项 · '
+-                                        '${encrypted ? '加密备份' : '常规备份'}'
++                                          '${encrypted ? '加密备份' : '常规备份'}'
+                                     : '${album.count} 项',
+                                 style: BngType.tiny.copyWith(color: c.muted),
+                               ),
+@@ -691,7 +770,8 @@ class _BackupScreenState extends State<BackupScreen> {
+                   tooltip: encrypted ? '此相册加密备份' : '此相册使用常规备份',
+                   selected: encrypted,
+                   color: encrypted ? c.accent : c.muted,
+-                  onPressed: () => store.setAlbumEncrypted(album.id, !encrypted),
++                  onPressed: () =>
++                      store.setAlbumEncrypted(album.id, !encrypted),
+                 ),
+               ],
+               const SizedBox(width: 4),
+@@ -784,7 +864,10 @@ class _BackupScreenState extends State<BackupScreen> {
+             children: [
+               Icon(Icons.error_outline_rounded, size: 18, color: c.danger),
+               const SizedBox(width: 8),
+-              Text('上次备份失败', style: BngType.bodyStrong.copyWith(color: c.danger)),
++              Text(
++                '上次备份失败',
++                style: BngType.bodyStrong.copyWith(color: c.danger),
++              ),
+             ],
+           ),
+           const SizedBox(height: 6),
+diff --git a/flutter/lib/screens/settings.dart b/flutter/lib/screens/settings.dart
+index 3f4de4e..2166f06 100644
+--- a/flutter/lib/screens/settings.dart
++++ b/flutter/lib/screens/settings.dart
+@@ -20,7 +20,11 @@ class SettingsScreen extends StatelessWidget {
+     final quota = store.status.quota;
+     return ListView(
+       padding: const EdgeInsets.fromLTRB(
+-          BngSpace.lg, BngSpace.lg, BngSpace.lg, 140),
++        BngSpace.lg,
++        BngSpace.lg,
++        BngSpace.lg,
++        140,
++      ),
+       children: [
+         Text('设置', style: BngType.display.copyWith(color: c.text)),
+         const SizedBox(height: BngSpace.lg),
+@@ -31,54 +35,70 @@ class SettingsScreen extends StatelessWidget {
+           padding: EdgeInsets.zero,
+           child: Column(
+             children: [
+-              _numberRow('下载连接数', '单个文件同时开几个连接', store.settings.threads,
+-                  (v) => store.patchSettings({'threads': v})),
++              _numberRow(
++                '下载连接数',
++                '单个文件同时开几个连接',
++                store.settings.threads,
++                (v) => store.patchSettings({'threads': v}),
++              ),
+               const Divider(height: 1),
+-              _numberRow('同时下载数', '一次跑几个下载任务', store.settings.parallel,
+-                  (v) => store.patchSettings({'parallel': v})),
++              _numberRow(
++                '同时下载数',
++                '一次跑几个下载任务',
++                store.settings.parallel,
++                (v) => store.patchSettings({'parallel': v}),
++              ),
+               const Divider(height: 1),
+-              _numberRow('上传连接数', '单个文件同时开几个连接', store.settings.upload,
+-                  (v) => store.patchSettings({'upload': v})),
++              _numberRow(
++                '上传连接数',
++                '单个文件同时开几个连接',
++                store.settings.upload,
++                (v) => store.patchSettings({'upload': v}),
++              ),
+               const Divider(height: 1),
+               BngSettingRow(
+                 title: '下载位置',
+-                subtitle: store.settings.downloadDir.isEmpty
+-                    ? '默认：下载目录'
+-                    : store.settings.downloadDir,
++                subtitle: !store.isAndroid
++                    ? (store.settings.downloadDir.isEmpty
++                          ? '默认：下载目录'
++                          : store.settings.downloadDir)
++                    : store.settings.downloadTreeUri.isNotEmpty
++                    ? '${store.settings.downloadTreeName.isEmpty ? '所选文件夹' : store.settings.downloadTreeName}'
++                          '（下载完成后复制）'
++                    : (store.settings.downloadDir.isEmpty
++                          ? '默认：应用私有目录'
++                          : store.settings.downloadDir),
+                 icon: Icons.download_rounded,
+                 onTap: () async {
+                   if (store.isAndroid) {
+-                    await showDialog<void>(
+-                      context: context,
+-                      builder: (context) => AlertDialog(
+-                        title: const Text('下载位置'),
+-                        content: const Text(
+-                            'Android 上文件写在应用私有目录，避免存储权限问题；'
+-                            '在传输页可以「保存到下载」交给系统相册/下载管理器。'),
+-                        actions: [
+-                          TextButton(
+-                            onPressed: () => Navigator.of(context).pop(),
+-                            child: const Text('知道了'),
+-                          ),
+-                        ],
+-                      ),
+-                    );
++                    await _chooseAndroidDownloadLocation(context);
+                     return;
+                   }
+-                  final dir = await showLocalDirPicker(context, store,
+-                      initial: store.settings.downloadDir,
+-                      title: '下载到哪个文件夹');
++                  final dir = await showLocalDirPicker(
++                    context,
++                    store,
++                    initial: store.settings.downloadDir,
++                    title: '下载到哪个文件夹',
++                  );
+                   if (dir != null) {
+                     await store.patchSettings({'download_dir': dir});
+                   }
+                 },
+               ),
+               const Divider(height: 1),
+-              _numberRow('下载限速', 'MB/s，0 表示不限速', store.settings.downLimit,
+-                  (v) => store.patchSettings({'down_limit': v})),
++              _numberRow(
++                '下载限速',
++                'MB/s，0 表示不限速',
++                store.settings.downLimit,
++                (v) => store.patchSettings({'down_limit': v}),
++              ),
+               const Divider(height: 1),
+-              _numberRow('上传限速', 'MB/s，0 表示不限速', store.settings.upLimit,
+-                  (v) => store.patchSettings({'up_limit': v})),
++              _numberRow(
++                '上传限速',
++                'MB/s，0 表示不限速',
++                store.settings.upLimit,
++                (v) => store.patchSettings({'up_limit': v}),
++              ),
+             ],
+           ),
+         ),
+@@ -172,8 +192,10 @@ class SettingsScreen extends StatelessWidget {
+                       ),
+                       if (store.updateInfo!.notes.isNotEmpty) ...[
+                         const SizedBox(height: 6),
+-                        Text(store.updateInfo!.notes,
+-                            style: BngType.small.copyWith(color: c.muted)),
++                        Text(
++                          store.updateInfo!.notes,
++                          style: BngType.small.copyWith(color: c.muted),
++                        ),
+                       ],
+                     ],
+                   ),
+@@ -182,20 +204,34 @@ class SettingsScreen extends StatelessWidget {
+               if (store.updateProgress > 0 && store.updateProgress < 1)
+                 Padding(
+                   padding: const EdgeInsets.fromLTRB(
+-                      BngSpace.lg, 0, BngSpace.lg, BngSpace.md),
++                    BngSpace.lg,
++                    0,
++                    BngSpace.lg,
++                    BngSpace.md,
++                  ),
+                   child: BngProgress(value: store.updateProgress),
+                 ),
+               if (store.updateFile.isNotEmpty)
+                 Padding(
+                   padding: const EdgeInsets.fromLTRB(
+-                      BngSpace.lg, 0, BngSpace.lg, BngSpace.md),
+-                  child: Text('更新包：${store.updateFile}',
+-                      style: BngType.tiny.copyWith(color: c.muted)),
++                    BngSpace.lg,
++                    0,
++                    BngSpace.lg,
++                    BngSpace.md,
++                  ),
++                  child: Text(
++                    '更新包：${store.updateFile}',
++                    style: BngType.tiny.copyWith(color: c.muted),
++                  ),
+                 ),
+               if (store.isAndroid)
+                 Padding(
+                   padding: const EdgeInsets.fromLTRB(
+-                      BngSpace.lg, 0, BngSpace.lg, BngSpace.md),
++                    BngSpace.lg,
++                    0,
++                    BngSpace.lg,
++                    BngSpace.md,
++                  ),
+                   child: Text(
+                     '「安装更新」把下载好的 APK 交给系统按同一个应用更新覆盖，'
+                     '不会卸载，登录状态、设置与传输记录都保留。',
+@@ -204,32 +240,46 @@ class SettingsScreen extends StatelessWidget {
+                 ),
+               Padding(
+                 padding: const EdgeInsets.fromLTRB(
+-                    BngSpace.lg, 0, BngSpace.lg, BngSpace.lg),
++                  BngSpace.lg,
++                  0,
++                  BngSpace.lg,
++                  BngSpace.lg,
++                ),
+                 child: Wrap(
+                   spacing: BngSpace.sm,
+                   runSpacing: BngSpace.sm,
+                   children: [
+-                    BngButton('检查更新',
+-                        filled: false,
+-                        busy: store.updateBusy,
+-                        onPressed: store.checkUpdates),
++                    BngButton(
++                      '检查更新',
++                      filled: false,
++                      busy: store.updateBusy,
++                      onPressed: store.checkUpdates,
++                    ),
+                     if (store.updateInfo?.newer ?? false)
+-                      BngButton('下载更新',
+-                          icon: Icons.download_rounded,
+-                          busy: store.updateBusy,
+-                          onPressed: store.downloadUpdate),
++                      BngButton(
++                        '下载更新',
++                        icon: Icons.download_rounded,
++                        busy: store.updateBusy,
++                        onPressed: store.downloadUpdate,
++                      ),
+                     if (store.isAndroid && store.updateFile.isNotEmpty)
+-                      BngButton('安装更新',
+-                          icon: Icons.system_update_rounded,
+-                          busy: store.updateBusy,
+-                          onPressed: () => _installUpdate(context)),
++                      BngButton(
++                        '安装更新',
++                        icon: Icons.system_update_rounded,
++                        busy: store.updateBusy,
++                        onPressed: () => _installUpdate(context),
++                      ),
+                   ],
+                 ),
+               ),
+               if (store.updateInstallMessage.isNotEmpty)
+                 Padding(
+                   padding: const EdgeInsets.fromLTRB(
+-                      BngSpace.lg, 0, BngSpace.lg, BngSpace.lg),
++                    BngSpace.lg,
++                    0,
++                    BngSpace.lg,
++                    BngSpace.lg,
++                  ),
+                   child: Text(
+                     store.updateInstallMessage,
+                     style: BngType.tiny.copyWith(
+@@ -297,18 +347,22 @@ class SettingsScreen extends StatelessWidget {
+         ),
+         const SizedBox(height: BngSpace.lg),
+         Center(
+-          child: BngButton('退出登录',
+-              filled: false,
+-              danger: true,
+-              icon: Icons.logout_rounded,
+-              onPressed: () async {
+-                final ok = await showBngConfirm(context,
+-                    title: '退出登录？',
+-                    message: '会话会从本机删除，网盘上的文件不受影响。',
+-                    confirm: '退出',
+-                    danger: true);
+-                if (ok) await store.signOut();
+-              }),
++          child: BngButton(
++            '退出登录',
++            filled: false,
++            danger: true,
++            icon: Icons.logout_rounded,
++            onPressed: () async {
++              final ok = await showBngConfirm(
++                context,
++                title: '退出登录？',
++                message: '会话会从本机删除，网盘上的文件不受影响。',
++                confirm: '退出',
++                danger: true,
++              );
++              if (ok) await store.signOut();
++            },
++          ),
+         ),
+       ],
+     );
+@@ -331,7 +385,8 @@ class SettingsScreen extends StatelessWidget {
+               autofocus: true,
+               keyboardType: TextInputType.url,
+               decoration: const InputDecoration(
+-                  hintText: 'https://example.com/baidunetgo.json'),
++                hintText: 'https://example.com/baidunetgo.json',
++              ),
+             ),
+             const SizedBox(height: 8),
+             Text(
+@@ -359,10 +414,12 @@ class SettingsScreen extends StatelessWidget {
+   }
+ 
+   Widget _section(String text) => Padding(
+-        padding: const EdgeInsets.only(left: 6, bottom: BngSpace.sm),
+-        child: Text(text,
+-            style: BngType.bodyStrong.copyWith(color: c.muted, fontSize: 13)),
+-      );
++    padding: const EdgeInsets.only(left: 6, bottom: BngSpace.sm),
++    child: Text(
++      text,
++      style: BngType.bodyStrong.copyWith(color: c.muted, fontSize: 13),
++    ),
++  );
+ 
+   Widget _accountCard(UserInfo? user, Quota? quota) {
+     return BngCard(
+@@ -380,12 +437,15 @@ class SettingsScreen extends StatelessWidget {
+                 ),
+                 child: user?.avatarUrl.isNotEmpty ?? false
+                     ? ClipOval(
+-                        child: Image.network(user!.avatarUrl,
+-                            fit: BoxFit.cover,
+-                            errorBuilder: (_, __, ___) => Icon(
+-                                Icons.person_rounded,
+-                                color: c.accent,
+-                                size: 28)),
++                        child: Image.network(
++                          user!.avatarUrl,
++                          fit: BoxFit.cover,
++                          errorBuilder: (_, __, ___) => Icon(
++                            Icons.person_rounded,
++                            color: c.accent,
++                            size: 28,
++                          ),
++                        ),
+                       )
+                     : Icon(Icons.person_rounded, color: c.accent, size: 28),
+               ),
+@@ -396,8 +456,10 @@ class SettingsScreen extends StatelessWidget {
+                   children: [
+                     Row(
+                       children: [
+-                        Text(user?.name ?? '未登录',
+-                            style: BngType.heading.copyWith(color: c.text)),
++                        Text(
++                          user?.name ?? '未登录',
++                          style: BngType.heading.copyWith(color: c.text),
++                        ),
+                         if ((user?.vipLabel ?? '').isNotEmpty) ...[
+                           const SizedBox(width: 8),
+                           BngChip(label: user!.vipLabel, color: c.warning),
+@@ -405,8 +467,10 @@ class SettingsScreen extends StatelessWidget {
+                       ],
+                     ),
+                     if ((user?.vipUntil ?? '').isNotEmpty)
+-                      Text('会员到期 ${user!.vipUntil.substring(0, 10)}',
+-                          style: BngType.tiny.copyWith(color: c.muted)),
++                      Text(
++                        '会员到期 ${user!.vipUntil.substring(0, 10)}',
++                        style: BngType.tiny.copyWith(color: c.muted),
++                      ),
+                   ],
+                 ),
+               ),
+@@ -418,8 +482,7 @@ class SettingsScreen extends StatelessWidget {
+             const SizedBox(height: BngSpace.lg),
+             Row(
+               children: [
+-                Text('空间',
+-                    style: BngType.small.copyWith(color: c.muted)),
++                Text('空间', style: BngType.small.copyWith(color: c.muted)),
+                 const Spacer(),
+                 Text(
+                   '${store.formatSize(quota.used)} / ${store.formatSize(quota.total)}',
+@@ -440,7 +503,11 @@ class SettingsScreen extends StatelessWidget {
+   }
+ 
+   Widget _numberRow(
+-      String title, String subtitle, int value, ValueChanged<int> onChange) {
++    String title,
++    String subtitle,
++    int value,
++    ValueChanged<int> onChange,
++  ) {
+     return BngSettingRow(
+       title: title,
+       subtitle: subtitle,
+@@ -458,9 +525,7 @@ class SettingsScreen extends StatelessWidget {
+           mainAxisSize: MainAxisSize.min,
+           children: [
+             Text(
+-              value <= 0
+-                  ? (title.contains('限速') ? '不限速' : '默认')
+-                  : '$value',
++              value <= 0 ? (title.contains('限速') ? '不限速' : '默认') : '$value',
+               style: BngType.small.copyWith(color: c.accent),
+             ),
+             Icon(Icons.expand_more_rounded, size: 18, color: c.muted),
+@@ -482,6 +547,107 @@ class SettingsScreen extends StatelessWidget {
+     );
+   }
+ 
++  /// Android 下载位置：应用私有目录、应用外部目录，或系统文件夹（SAF）。
++  ///
++  /// Go 核心写不了 `content://`，所以选系统文件夹时仍先下载到应用目录，
++  /// 每个文件完成后由 Kotlin 侧复制过去并删掉原件。
++  Future<void> _chooseAndroidDownloadLocation(BuildContext context) async {
++    final dirs = await PlatformBridge.appDirs();
++    if (!context.mounted) return;
++    final privateDir = dirs.files.isEmpty ? '' : '${dirs.files}/downloads';
++    final externalDir = dirs.downloads.isNotEmpty ? dirs.downloads : privateDir;
++    final current = store.settings.downloadDir;
++    final treeUri = store.settings.downloadTreeUri;
++    await showModalBottomSheet<void>(
++      context: context,
++      backgroundColor: c.surfaceHigh,
++      showDragHandle: true,
++      builder: (sheet) {
++        Widget option({
++          required IconData icon,
++          required String title,
++          String? subtitle,
++          required bool selected,
++          required VoidCallback onTap,
++        }) => ListTile(
++          leading: Icon(icon, color: selected ? c.accent : c.muted),
++          title: Text(title, style: BngType.body.copyWith(color: c.text)),
++          subtitle: subtitle == null
++              ? null
++              : Text(
++                  subtitle,
++                  maxLines: 2,
++                  overflow: TextOverflow.ellipsis,
++                  style: BngType.tiny.copyWith(color: c.muted),
++                ),
++          trailing: selected
++              ? Icon(Icons.check_circle_rounded, color: c.accent, size: 20)
++              : null,
++          onTap: onTap,
++        );
++        return SafeArea(
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Padding(
++                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
++                child: Text(
++                  '下载位置',
++                  style: BngType.bodyStrong.copyWith(color: c.text),
++                ),
++              ),
++              option(
++                icon: Icons.lock_outline_rounded,
++                title: '应用私有目录',
++                subtitle: privateDir,
++                selected: treeUri.isEmpty && current == privateDir,
++                onTap: () {
++                  Navigator.of(sheet).pop();
++                  store.setAndroidDownloadDir(external: false);
++                },
++              ),
++              option(
++                icon: Icons.folder_rounded,
++                title: '应用外部目录',
++                subtitle: '$externalDir\n文件管理器可见，卸载应用时删除',
++                selected: treeUri.isEmpty && current == externalDir,
++                onTap: () {
++                  Navigator.of(sheet).pop();
++                  store.setAndroidDownloadDir(external: true);
++                },
++              ),
++              option(
++                icon: Icons.folder_open_rounded,
++                title: '选择系统文件夹…',
++                subtitle: treeUri.isEmpty
++                    ? '下载完成后自动复制到所选文件夹'
++                    : '当前：${store.settings.downloadTreeName.isEmpty ? '所选文件夹' : store.settings.downloadTreeName}',
++                selected: treeUri.isNotEmpty,
++                onTap: () async {
++                  Navigator.of(sheet).pop();
++                  await store.chooseAndroidDownloadTree();
++                },
++              ),
++              if (treeUri.isNotEmpty)
++                option(
++                  icon: Icons.close_rounded,
++                  title: '不再复制到系统文件夹',
++                  subtitle: '改回应用私有目录；已下载的文件不移动',
++                  selected: false,
++                  onTap: () {
++                    Navigator.of(sheet).pop();
++                    store.setAndroidDownloadDir(external: false);
++                  },
++                ),
++              const SizedBox(height: 8),
++            ],
++          ),
++        );
++      },
++    );
++  }
++
+   /// Android 的「安装更新」：交给系统安装器；未授权时给出去设置的入口。
+   Future<void> _installUpdate(BuildContext context) async {
+     await store.installUpdate();
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+index a7c0676..438dba1 100644
+--- a/internal/service/settings.go
++++ b/internal/service/settings.go
+@@ -26,16 +26,22 @@ type Settings struct {
+ 	VideoQuality string      `json:"video_quality,omitempty"`
+ 	Mounts       []MountSpec `json:"mounts,omitempty"`
+ 	DownloadDir  string      `json:"download_dir,omitempty"`
+-	Threads      int         `json:"threads,omitempty"`
+-	Parallel     int         `json:"parallel,omitempty"`
+-	Upload       int         `json:"upload,omitempty"`
+-	PreviewMB    int         `json:"preview_mb,omitempty"`
+-	DownLimit    int         `json:"down_limit,omitempty"`
+-	UpLimit      int         `json:"up_limit,omitempty"`
+-	Manual       bool        `json:"manual_transfer,omitempty"`
+-	Tune         *TuneRecord `json:"tune,omitempty"`
+-	SkipImport   bool        `json:"skip_pcs_import,omitempty"`
+-	ShareDest    string      `json:"share_dest,omitempty"`
++	// DownloadTreeURI is an Android SAF folder picked as the download
++	// destination. Downloads still land in DownloadDir (the Go core cannot
++	// write a content:// tree), and the Flutter side copies each finished
++	// file into this tree; DownloadTreeName is what the settings row shows.
++	DownloadTreeURI  string      `json:"download_tree_uri,omitempty"`
++	DownloadTreeName string      `json:"download_tree_name,omitempty"`
++	Threads          int         `json:"threads,omitempty"`
++	Parallel         int         `json:"parallel,omitempty"`
++	Upload           int         `json:"upload,omitempty"`
++	PreviewMB        int         `json:"preview_mb,omitempty"`
++	DownLimit        int         `json:"down_limit,omitempty"`
++	UpLimit          int         `json:"up_limit,omitempty"`
++	Manual           bool        `json:"manual_transfer,omitempty"`
++	Tune             *TuneRecord `json:"tune,omitempty"`
++	SkipImport       bool        `json:"skip_pcs_import,omitempty"`
++	ShareDest        string      `json:"share_dest,omitempty"`
+ 	// FollowSystemFont, AutoUpdate: nil means yes, as the desktop app read
+ 	// them; kept so a profile round-trips unchanged.
+ 	FollowSystemFont *bool          `json:"follow_system_font,omitempty"`

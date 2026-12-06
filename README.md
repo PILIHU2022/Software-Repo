@@ -55,8 +55,8 @@ code.
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `0f4ef1d5` | 18 | `0.1.3-patchwork` (11209, arm64-v8a) |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `9111cae` | 5 | `3.30-patchwork` (25807204, arm64-v8a) |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `87c7c32` | 9 | `2026.11.1-patchwork` (25710, arm64-v8a) |
-| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `b55b251` | 54 | `0.9.1.54` — upstream `0.9.1` + 54 patches (linux/windows x86, Arch package; Release + feed) |
-| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `b55b251` | 54 | `0.8.3-patchwork` (80354 — upstream 803 × 100 + 54 patches) |
+| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `b55b251` | 64 | `0.9.1.64` — upstream `0.9.1` + 64 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
+| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `b55b251` | 64 | `0.8.3-patchwork.<n>` (80364<n> — base 803 × 100 + 64 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
 | DataArk | *in-tree* — source at [`dataark/`](dataark/) (no upstream; GPL-3.0, icon from [Android-DataBackup](https://github.com/XayahSuSuSu/Android-DataBackup)) | — | — | `1.0.0` — full source committed, not a patch queue; CI is dormant (see below) |
 
@@ -115,7 +115,11 @@ projection off the main thread; English, Simplified and Traditional Chinese
 strings. Later patches add a Tilla-style home bar (sort/filter/menu), an
 analytics screen, an archive screen, pause/resume (database v13), a redesigned
 settings hub with seven preset themes (including Catppuccin) and a configurable
-card layout. See [`docs/design/tilla-calendar.md`](docs/design/tilla-calendar.md).
+card layout. The home bar keeps its tap-to-cycle behaviour (week -> month ->
+year, showing that period's spend), and every subscription card ends with its own
+Material 3 Expressive **wavy** renewal bar: the share of the billing cycle
+already used, the days used out of the total, and the days left until the next
+charge. See [`docs/design/tilla-calendar.md`](docs/design/tilla-calendar.md).
 
 **Fcitx5 for Android** — the Fcitx5 input method framework and engines on
 Android, built from upstream `master` plus ten patches: an
@@ -240,7 +244,12 @@ the 3.29 release:
 **BaiduNetGo (desktop, not F-Droid)** — the community-fixed build of pengstem's
 pure-Go Baidu Netdisk client: a duplicate finder, an in-app file clipboard with
 undo, Finder-style marquee selection and drag-to-move, window/font adaptation,
-and a pluggable update-check feed, on top of MyGo's native GPU UI. Built from
+and a pluggable update-check feed. From this version the interface is
+**Flutter**, with Go as a headless backend (`internal/service` +
+`internal/webapi`: loopback HTTP/JSON + SSE, one shared UI for the desktop and
+Android); the MyGo UI is still in the queue for the x86 installers, and
+`scripts/build-baidunetgo-flutter.sh --linux` builds the Flutter desktop bundle
+with `libbngcore.so` beside the executable. Built from
 `desktop/baidunetgo/patches` for **x86 only** (`linux/amd64`, `windows/amd64`)
 by `scripts/build-baidunetgo.sh`, which reapplies the queue with `git am -3`
 (the exported-commit form of rebasing) to every new upstream head, plus
@@ -255,17 +264,22 @@ at
 <https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>
 (compiled into the binary). It is never an F-Droid package.
 
-**BaiduNetGo (Android)** — the Android half of the same queue: a Material 3
-Expressive Compose client (package `com.pengstem.baidunetgo`) that signs in by
-scanning a QR code, browses the netdisk, and backs up chosen folders and photo
-albums to it on a schedule — each uploaded file OpenPGP-encrypted into a
-`.gpg` that `gpg -d` opens on any computer, the same format the desktop
-backup writes. The desktop and Android builds replay the identical
-`desktop/baidunetgo/patches` queue onto the same upstream head
-(`scripts/build-baidunetgo.sh --prepare` prepares the tree; the Android half
-is built from its `android/` Gradle project by
-`scripts/build-baidunetgo-android.sh` with the same SDK/JDK steps as the other
-apps). The signed APK is published three ways: a tagged GitHub Release
+**BaiduNetGo (Android)** — the Android half of the same queue: a **Flutter**
+client (package `com.pengstem.baidunetgo`) whose UI is basically the desktop's.
+The Go core runs inside the app process as `libbngcore.so`
+(`-buildmode=c-shared`); Flutter starts it through dart:ffi and talks to it
+over loopback HTTP/JSON + SSE, so both platforms share one implementation.
+Sign-in supports a QR code, **phone-number login** (the official Baidu login
+page in an in-app WebView, whose Cookie is captured and saved automatically)
+and a pasted Cookie; the files page browses, searches, uploads and downloads,
+renames/moves/copies/deletes and previews pictures, text and video; the backup
+page mirrors chosen folders and photo albums to the netdisk on a schedule —
+each uploaded file can be OpenPGP-encrypted into a `.gpg` that `gpg -d` opens
+on any computer, the same format the desktop backup writes. The desktop and
+Android builds replay the identical `desktop/baidunetgo/patches` queue onto
+the same upstream head (`scripts/build-baidunetgo.sh --prepare` prepares the
+tree; `scripts/build-baidunetgo-flutter.sh` cross-compiles the core and runs
+`flutter build apk`, with the same SDK/JDK steps as the other apps). The signed APK is published three ways: a tagged GitHub Release
 (`baidunetgo-android-<version>-<short_sha>`, never marked `latest`), the
 F-Droid repository, and the in-app update feed `fdroid/baidunetgo/update.json`
 at <https://software.sparkzh.top/baidunetgo/update.json>, which
@@ -483,14 +497,26 @@ runtime to one architecture.
 as the revision (there is no `apps/<app>/` directory to count commits in):
 
 ```
-versionCode = 803 × 100 + patch count        (54 patches -> 80354)
-versionName = "<upstream versionName>-patchwork"   (0.8.3 -> "0.8.3-patchwork")
+base number = 803 × 100 + patch count        (64 patches -> 80364)
+versionCode = base number × 1000 + build sequence   (-> 80358001, 80358002, …)
+versionName = "<upstream versionName>-patchwork.<n>"  (0.8.3 -> "0.8.3-patchwork.2")
 ```
+
+The base number is the queue's identity and keeps the old formula, so the
+already-published APKs still order correctly; the last three digits are a build
+sequence (`BNG_BUILD_NUMBER`, `github.run_number` in CI, a local counter
+otherwise), so even rebuilding the same queue yields a **strictly larger**
+versionCode. That is what makes in-place updates lossless: the same
+applicationId plus the same signing key means Android installs the new APK over
+the old one and keeps the app's data (session, settings, transfers, backup and
+dedup state). A different key would mean `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
+i.e. an uninstall and all data gone, so `signing/patchwork-test.jks` must stay
+the one key; `build-info.txt` records `signer_sha256` for every build.
 
 `scripts/build-baidunetgo-android.sh` rewrites `android/app/build.gradle.kts`
 in the prepared tree before the Gradle build, the same file-rewrite approach
 `build-app.sh` uses, and rejects patch counts above 99 like every other app
-here. The desktop build's own scheme (`0.9.1` + `.<patch count>` = `0.9.1.54`)
+here. The desktop build's own scheme (`0.9.1` + `.<patch count>` = `0.9.1.56`)
 is unchanged.
 
 ## Repository layout
@@ -520,6 +546,7 @@ is unchanged.
 │   ├── publish-fdroid.sh        # APKs + signed index
 │   ├── test-baidunetgo-feed.sh  # its regression test
 │   ├── test-baidunetgo-android-feed.sh # the Android feed's regression test
+│   ├── test-baidunetgo-version.sh # the version scheme's regression test (lossless updates)
 │   ├── test-publish-fdroid.sh # publisher regression test
 │   └── sync-patches.sh        # copy queues from authoring clones
 ├── fdroid/

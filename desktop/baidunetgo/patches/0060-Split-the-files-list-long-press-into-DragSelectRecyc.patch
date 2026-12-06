@@ -1,0 +1,1196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 22:41:21 +0800
+Subject: [PATCH] Split the files list long-press into
+ DragSelectRecyclerView-style stages (0.5 s arms drag-range selection, 1 s
+ opens the operations dialog), preview more picture formats
+ (heif/jpe/jfif/pjp/tif/tiff/svg with matching MIME) with an external-app
+ fallback when the in-app decoder cannot read them, and give the video player
+ tap-to-toggle controls, double-tap play/pause and the fullscreen button
+ beside the progress bar #minor
+
+---
+ CHANGELOG.md                               |   4 +
+ docs/FLUTTER.md                            |  39 +++--
+ flutter/lib/screens/files.dart             |  79 +++++++--
+ flutter/lib/screens/image_viewer_page.dart |  99 ++++++++++-
+ flutter/lib/screens/video_player_page.dart | 185 +++++++++++----------
+ flutter/test/back_and_video_test.dart      |  68 ++++++++
+ flutter/test/files_drag_select_test.dart   | 111 ++++++++-----
+ flutter/test/files_shortcuts_test.dart     |  12 +-
+ flutter/test/image_viewer_test.dart        |  29 ++++
+ internal/service/files.go                  |  17 +-
+ internal/service/files_mime_test.go        |  53 ++++++
+ internal/stream/stream.go                  |  18 ++
+ internal/stream/stream_test.go             |  20 +++
+ 13 files changed, 573 insertions(+), 161 deletions(-)
+ create mode 100644 internal/service/files_mime_test.go
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3c736b4..b355cc6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,10 @@
+ 
+ ### 新增
+ 
++- 文件页列表行的长按手势按 `DragSelectRecyclerView` 的语义拆成两级：按住 **0.5 秒**进入拖拽框选（轻震动提示，随后上下滑动从锚点行连续选中、贴边自动滚动），按住 **1 秒**（中间没滑动）直接弹出该条目的「详细信息与操作」对话框，不必等松手；0.5～1 秒之间没滑就松手只算「激活又放弃」，选择不变也不弹菜单。短按与快速上下滑动仍照常打开文件、滚动列表。
++- 图片预览支持更多格式：新增 `heif`、`jpe`/`jfif`/`pjp`、`tif`/`tiff`、`svg`（原有 `jpg/jpeg/png/gif/webp/bmp/avif/heic` 照旧），Go 侧的 MIME 与回环流服务器的 Content-Type 一并补齐，不再回落到 `application/octet-stream`。应用内解码器（Skia）读不了 HEIC / TIFF / SVG 时，错误卡片会说明是格式问题，Android 上还能「用其他应用打开」：先把原图存进应用缓存，再交给系统里能解码的应用。
++- 内置视频播放器补上点击手势：**单击画面**显示/隐藏控制层（进度条、时间、画质），**双击画面**暂停/继续；平台视图的触摸由 `IgnorePointer` + 一层透明手势层接管。**全屏**按钮从顶栏移到进度条右侧，顶栏只留返回、文件名与画质菜单。
++
+ - 文件页（列表视图）新增**长按拖动多选**：按住某一行保持不动约 1 秒（给一下轻触感提示）后向上/下滑动，就从按下的那一行开始拖出一段连续选择；拖到列表上/下边缘会自动滚动、经过的行都会被选上，滚动的快慢跟着手指滑动的速度走——快滑滚得快、慢滑滚得慢，并平滑地加减速。松开后出现选择条，可继续点按增减，或执行全选 / 下载 / 移动 / 复制 / 分享 / 删除。按住 1 秒后原地松开仍是原来的「详细信息与操作」对话框，短按、快速上下滑动仍照常点开与滚动，不会误入多选。网格视图与桌面端鼠标在空白处的框选保持不变。
+ - 备份的每一条文件夹条目都可以有自己的网盘目录（桌面与 Android 同步支持）：条目右侧的「目录…」换个目标文件夹，这个条目就**整个上传到该目标文件夹里**，结果是 `<该目录>/<文件夹名>/<相对路径>`，目标下出现以文件夹命名的子文件夹而不是把文件摊平；条目行上直接标出最终落到的网盘路径，没有单独设置时注明「跟随「备份到」」，改「备份到」会一起带走它们，选中的目录等于「备份到」时不单独记录。改目录不会重传：运行前仍会递归列一次目标并比对 MD5，目标里已有同名同内容文件的直接跳过。桌面弹窗沿用原本的目录选择器（可新建文件夹），并说明这条规则。Android 的相册备份页也多一个自己的「备份到」：它当作相册的父目录，相册落在 `<相册备份到>/<相册名>/…`，未设置时仍是旧的 `<备份到>/相册/<相册名>/…`。
+ - 安卓端加密备份新增「加密范围」：文件夹备份与相册备份的加密分组里各多一行，点开勾选要加密的文件夹 / 相册（默认全部、可全选 / 全不选；相册选择器里处于范围内的小锁图标会标出来），未勾选的项目照常备份、只是上传明文；只有确实有项目要加密时才要求口令 / 收件人 / 签名密钥，范围为空时按普通备份运行、不再拦着要密码。加密范围按项目保存在设置里（`encryptedFolders` / `encryptedAlbums`，缺省表示全部），关掉再打开「加密备份」不会丢掉逐项选择，新添加的文件夹默认进入加密范围。桌面端不受影响，仍按全局「加密备份」处理。
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index dade723..bad7dc7 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -261,16 +261,20 @@ CMake 会把它装进 bundle 的 `lib/`。
+ 
+ 界面细节（v1 之后补充）：
+ 
+-- 手机端**长按文件/文件夹**（按住约 1 秒再松开）直接打开「详细信息」对话框：
+-  名称、位置、大小、修改/创建时间、MD5、类型，外加打开/预览/下载/分享/重命名/
+-  复制路径/删除。信息过长时（长路径、MD5）整行换到标签下方显示，不截断。
+-- **长按拖动多选**（列表视图，手机与桌面通用）：按住某一行保持不动约 1 秒，
+-  再向上/下滑动就从该行开始拖选连续多行，拖到列表上/下边缘会自动滚动并选中
+-  经过的行，滚动快慢跟着手指滑动的速度走（快滑滚得快、慢滑滚得慢，带平滑的
+-  加减速）；拖动期间不弹对话框，松开后才出现选择条（全选 / 下载 / 移动 / 复制 /
+-  分享 / 删除，或点按行增减）。若开始拖动前已经有选择，选择条全程留在原位，
+-  不会因为拖动而让列表跳动。按住 1 秒后原地松开仍是上面的详细信息与操作；
+-  短按与快速上下滑动仍是正常点开 / 滚动。网格视图与桌面空白处的拖拽框选不变。
++- 手机端**长按文件/文件夹 1 秒**直接打开「详细信息」对话框（不必松手，到点
++  就弹）：名称、位置、大小、修改/创建时间、MD5、类型，外加打开/预览/下载/
++  分享/重命名/复制路径/删除。信息过长时（长路径、MD5）整行换到标签下方显示，
++  不截断。
++- **长按拖动多选**（列表视图，手机与桌面通用，语义对齐
++  `DragSelectRecyclerView`）：按住某一行保持不动 **0.5 秒**进入框选待命（只给
++  一下轻震动），此时向上/下滑动就从该行开始拖选连续多行，拖到列表上/下边缘会
++  自动滚动并选中经过的行，滚动快慢跟着手指滑动的速度走（快滑滚得快、慢滑滚得
++  慢，带平滑的加减速）；拖动期间不弹对话框，松开后才出现选择条（全选 / 下载 /
++  移动 / 复制 / 分享 / 删除，或点按行增减）。若开始拖动前已经有选择，选择条
++  全程留在原位，不会因为拖动而让列表跳动。0.5～1 秒之间没滑就松手只当「激活了
++  框选又放弃」，选择不变、也不弹菜单；按住满 1 秒仍没滑才走上面那条「详细信息
++  与操作」路径。短按与快速上下滑动仍是正常点开 / 滚动。网格视图与桌面空白处的
++  拖拽框选不变。
+ - **所有选择目录/文件的地方都用选择器**，不再让用户手输路径：
+   - 网盘目录（移动/复制到、备份到、每个文件夹单独的备份目录）用应用内的
+     网盘文件夹选择器（`design/pickers.dart`，从 `/` 开始浏览、可进子目录）；
+@@ -303,6 +307,13 @@ CMake 会把它装进 bundle 的 `lib/`。
+   切换。底部居中的悬浮工具栏是「移动」（网盘目录选择器，沿用同名冲突策略）、
+   「删除」（确认后移到回收站）和「查看详细信息」（位置/大小/修改/创建时间/
+   MD5/类型）。加载失败可重试；桌面端 `Esc` 关闭、`+`/`-`/`0` 缩放与复位。
++  可预览的图片扩展名多了 `heif`、`jpe`/`jfif`/`pjp`、`tif`/`tiff`、`svg`（原先
++  已有 `jpg/jpeg/png/gif/webp/bmp/avif/heic`）；Go 侧 `mimeFor` 与回环流服务器
++  的 `mime.AddExtensionType` 都给它们正确的 Content-Type，不再回落到
++  `application/octet-stream`。应用内解码器（Skia）本身可能读不了 HEIC/TIFF/SVG，
++  这时错误卡片会说明是格式问题，Android 上还可「用其他应用打开」：先把原图下载
++  到应用缓存（`<cache>/preview`），再用已有的 FileProvider 交给系统里能解码的
++  应用。
+ - **打开分享链接**：分享页的「打开分享链接」、文件页工具栏的链条按钮、桌面
+   `Ctrl/Cmd+Shift+V`，都会打开一个输入框（可「粘贴并识别」从整段文字里抓出
+   链接与提取码）；打开后浏览分享目录、勾选文件/文件夹，再选一个网盘目录
+@@ -321,9 +332,11 @@ CMake 会把它装进 bundle 的 `lib/`。
+   用 `PopScope(canPop: false)` 拦下来自己处理，所以不会一按就退出。
+ - **内置视频播放器**用 Android 原生 ExoPlayer（media3 1.11.1，Kotlin 平台视图
+   `bng/video`）播放，Flutter 只画控制层：整页进度条（可拖动）、播放/暂停、
+-  当前时间/总时长、顶部文件名、**全屏**按钮与画质下拉、底部画质胶囊，点画面
+-  隐藏/显示控件。全屏时进入沉浸式系统栏并请求横屏，退出、返回或销毁页面时恢复
+-  系统栏与方向。切换画质把 URL、当前位置、播放/暂停和 MIME 一起交给平台视图，
++  当前时间/总时长、顶部文件名与画质下拉、底部画质胶囊。平台视图会吃掉触摸
++  事件，所以它外面套了 `IgnorePointer`，上面再盖一层透明手势层：**单击画面**
++  显示/隐藏控制层，**双击画面**暂停/继续。控制层里进度条的右侧是**全屏**按钮
++  （顶栏不再放它）；全屏时进入沉浸式系统栏并请求横屏，退出、返回或销毁页面时
++  恢复系统栏与方向。切换画质把 URL、当前位置、播放/暂停和 MIME 一起交给平台视图，
+   由 `setMediaItem(item, position)` 一次换源（HLS 明确标成 m3u8，不靠 URL 后缀
+   猜）；12 秒内没有就绪就沿 1080/720 → 480 → 360 → 原画 自动退一档并提示
+   （「画质切换超时，已切到 流畅 480P」等），不会一直转圈。播放报错时显示错误码
+diff --git a/flutter/lib/screens/files.dart b/flutter/lib/screens/files.dart
+index 1f1805e..daa5a4e 100644
+--- a/flutter/lib/screens/files.dart
++++ b/flutter/lib/screens/files.dart
+@@ -1,5 +1,6 @@
+ /// 文件页：面包屑、搜索、列表/网格、多选与文件操作、长按详情、预览；
+-/// 桌面端支持快捷键与拖拽框选。
++/// 桌面端支持快捷键与拖拽框选。列表行上按住 0.5 秒进入框选待命、1 秒打开
++/// 操作菜单（见 [_HoldDragRecognizer] 与 [_FilesScreenState._onHoldStart]）。
+ library;
+ 
+ import 'dart:async';
+@@ -23,16 +24,26 @@ import 'video_player_page.dart';
+ /// 列表行高：桌面端框选按固定行高换算命中行。
+ const double _rowExtent = 68;
+ 
+-/// 按住行 1 秒后，竖向滑过这个距离才进入滑动框选。
++/// 按住行 0.5 秒（[_holdActivate]）后进入框选待命，竖向滑过这个距离才真正
++/// 开始滑动框选；只横向滑或一直不动，1 秒（[_holdMenuDelay]）到点弹操作菜单。
+ const double _holdDragSlop = 8;
+ 
++/// 按住多久进入"可拖拽框选"状态（对应 DragSelectRecyclerView 的
++/// long-press activation）。
++const Duration _holdActivate = Duration(milliseconds: 500);
++
++/// 进入框选待命后再等多久打开操作菜单：和 [_holdActivate] 相加约 1 秒，
++/// 即"长按 1 秒 = 文件操作菜单"（从按下时刻起算）。
++const Duration _holdMenuDelay = Duration(milliseconds: 500);
++
+ /// 框选时手指离列表上下边缘多近开始自动滚动，以及每帧最多滚多少。
+ const double _holdDragEdge = 48;
+ const double _holdDragEdgeMax = 12;
+ const double _holdDragMaxStep = 20;
+ 
+-/// 列表行的"按住 1 秒再滑"手势：只管"手指在行上停住满 1 秒"这一件事，
+-/// 之后是框选还是弹操作菜单交给 [_FilesScreenState] 的状态机。
++/// 列表行的"按住 0.5 秒进入框选、1 秒弹菜单"手势：它只管"手指在行上停住
++/// 满 [_holdActivate]"这一件事，之后是框选还是弹操作菜单交给
++/// [_FilesScreenState] 的状态机。
+ ///
+ /// 按下点不在任何一行上（空白、底部留白、下拉刷新区域）时直接不参与手势
+ /// 竞争，这些地方的单击、滚动和桌面框选行为因此完全不变。
+@@ -139,7 +150,7 @@ class _FilesScreenState extends State<FilesScreen> {
+   Set<String> _marqueeBase = {};
+   double _scrollOffset = 0;
+ 
+-  // 按住 1 秒再滑动选择
++  // 按住 0.5 秒进入框选待命、1 秒弹操作菜单
+   _HoldDragRecognizer? _holdRecognizer;
+   bool _holdActive = false;
+   bool _dragSelect = false;
+@@ -150,6 +161,8 @@ class _FilesScreenState extends State<FilesScreen> {
+   double _edgeSpeed = 0;
+   int _lastMoveSeen = 0;
+   Timer? _edgeTimer;
++  // 框选待命期间（0.5～1 秒）的菜单计时器：到点还没滑就打开操作菜单。
++  Timer? _detailsTimer;
+ 
+   AppStore get store => widget.store;
+   bool get _desktop => !PlatformBridge.isAndroid;
+@@ -171,6 +184,7 @@ class _FilesScreenState extends State<FilesScreen> {
+   @override
+   void dispose() {
+     _edgeTimer?.cancel();
++    _detailsTimer?.cancel();
+     _search.dispose();
+     _focus.dispose();
+     _scroll.dispose();
+@@ -482,13 +496,16 @@ class _FilesScreenState extends State<FilesScreen> {
+     if (mounted) setState(() {});
+   }
+ 
+-  // --- 按住 1 秒再滑动：多选 -------------------------------------------
++  // --- 按住 0.5 秒框选、1 秒弹菜单：多选 --------------------------------
+   //
+-  // 列表行的"操作子菜单"从 500 ms 的 onLongPress 改成按住 1 秒再松手：
+-  // 按住满 1 秒只给一下震动提示，界面上什么都不变；在此之后
+-  //   · 竖向滑过 8 就进入滑动框选：锚点行立即选中，手指滑到哪一行，就从
++  // 列表行上的手势对齐 DragSelectRecyclerView 的两个阶段：
++  //   · 按住 0.5 秒进入"框选待命"（只给一下震动提示，界面上什么都不变）；
++  //     竖向滑过 8 就进入滑动框选：锚点行立即选中，手指滑到哪一行，就从
+   //     锚点连成一段区间；贴着上下边缘时会自动滚动，一直选到列表尽头；
+-  //   · 只横向滑、或者没滑就松手，仍旧算长按，松手弹出操作菜单。
++  //   · 从按下算起满 1 秒还没滑，直接弹出该条目的操作菜单（不等松手），
++  //     随后结束按住状态，抬手/移动都不再重复触发；
++  //   · 0.5～1 秒之间没滑就松手，只当"激活了框选又放弃"：保持原选中项
++  //     不变、不弹菜单（操作菜单已经归 1 秒那条路）。
+   // 框选期间选择条必须等松手后再出现：它插进布局会把列表往下挤一截，
+   // 手指底下那一行跟着变，选中的区间就跟着错位了。
+   //
+@@ -534,9 +551,24 @@ class _FilesScreenState extends State<FilesScreen> {
+     _dragSelect = false;
+     _holdRecognizer?.resetVelocity();
+     _lastMoveSeen = _holdRecognizer?.moveCount ?? 0;
+-    // 震动只是提示"可以松手弹菜单、也可以上下滑框选"，失败（比如测试环境
+-    // 没有平台实现）不影响手势本身。
++    // 震动只是提示"可以上下滑框选、也可以继续按住等操作菜单"，失败（比如测试
++    // 环境没有平台实现）不影响手势本身。
+     HapticFeedback.mediumImpact().ignore();
++    // 长按成立（约 0.5 秒）之后再等 [_holdMenuDelay]，从按下算起约 1 秒；
++    // 这期间上下滑过 [_holdDragSlop] 就取消它、转入框选。
++    _detailsTimer?.cancel();
++    _detailsTimer = Timer(_holdMenuDelay, _openHeldDetails);
++  }
++
++  /// 长按满 1 秒还没开始滑动：直接打开该条目的操作菜单，不用等松手。
++  /// 打开前先结束按住状态，之后手指的移动/抬起都不会重复触发（也不会再
++  /// 因为松手弹一次菜单）。
++  void _openHeldDetails() {
++    _detailsTimer = null;
++    final held = _heldFile;
++    if (!_holdActive || !mounted || _dragSelect || held == null) return;
++    _endHold();
++    _showDetails(held);
+   }
+ 
+   void _onHoldMove(LongPressMoveUpdateDetails d) {
+@@ -545,10 +577,13 @@ class _FilesScreenState extends State<FilesScreen> {
+     if (y == null) return;
+     _dragLocalY = y;
+     if (!_dragSelect) {
+-      // 只横向滑或没动：仍按长按处理，等松手弹操作菜单。
++      // 只横向滑或没动：仍只是"框选待命"，等 1 秒到点弹操作菜单。
+       // 阈值从"长按成立那一刻"算起，按下到成立之间允许的 touch slop 不算。
+       final drift = d.offsetFromOrigin.dy - (_holdRecognizer?.acceptDriftY ?? 0);
+       if (drift.abs() < _holdDragSlop) return;
++      // 真的开始框选了：操作菜单那条路取消，松手只保留选择。
++      _detailsTimer?.cancel();
++      _detailsTimer = null;
+       setState(() => _dragSelect = true);
+       _startEdgeScroll();
+     }
+@@ -635,16 +670,21 @@ class _FilesScreenState extends State<FilesScreen> {
+   }
+ 
+   void _onHoldEnd(LongPressEndDetails d) {
+-    final held = _heldFile;
+-    final dragging = _dragSelect;
++    // 松手时的三种情况：
++    // - 已经滑过（_dragSelect）：框选结束，选择保留、选择条出现，不弹菜单；
++    // - 1 秒到点：菜单已经由 _openHeldDetails 弹出并清掉了按住状态，这里收尾；
++    // - 0.5～1 秒之间没滑就松手：只是"激活了框选又放弃"，按
++    //   DragSelectRecyclerView 的语义保持原选中项不变、不弹菜单——操作菜单
++    //   已经归 1 秒那条路，松手再弹会变成两个入口、还会误伤"点一下想取消"。
+     _endHold();
+-    if (!dragging && held != null) _showDetails(held);
+   }
+ 
+   /// 结束按住/框选状态；框选过的话补一次 setState，让延后的选择条出现。
+   void _endHold() {
+     _edgeTimer?.cancel();
+     _edgeTimer = null;
++    _detailsTimer?.cancel();
++    _detailsTimer = null;
+     final wasDrag = _dragSelect;
+     _edgeSpeed = 0;
+     _holdActive = false;
+@@ -1092,7 +1132,9 @@ class _FilesScreenState extends State<FilesScreen> {
+           _HoldDragRecognizer: GestureRecognizerFactoryWithHandlers<
+               _HoldDragRecognizer>(
+             () => _holdRecognizer = _HoldDragRecognizer(
+-              duration: const Duration(seconds: 1),
++              // 0.5 秒进入框选待命；再 0.5 秒（从按下算起共 1 秒）由
++              // _detailsTimer 打开操作菜单，见 _onHoldStart。
++              duration: _holdActivate,
+               allowedButtonsFilter: (buttons) => buttons == kPrimaryButton,
+               overRow: _overRow,
+             ),
+@@ -1135,7 +1177,8 @@ class _FilesScreenState extends State<FilesScreen> {
+                   itemCount: files.length,
+                   itemBuilder: (context, i) => Semantics(
+                     // 行原有的长按菜单在无障碍里还要有：补一个语义动作，
+-                    // 不恢复 500 ms 的手势（列表的长按已经是 1 秒按住）。
++                    // 不恢复 500 ms 的手势（列表上 0.5 秒按住是框选门限，
++                    // 操作菜单要按住 1 秒）。
+                     onLongPress: () => _showDetails(files[i]),
+                     child: FileRow(
+                       file: files[i],
+diff --git a/flutter/lib/screens/image_viewer_page.dart b/flutter/lib/screens/image_viewer_page.dart
+index 58c1ef5..5b5c815 100644
+--- a/flutter/lib/screens/image_viewer_page.dart
++++ b/flutter/lib/screens/image_viewer_page.dart
+@@ -7,9 +7,12 @@
+ /// - 键盘：Esc 关闭，+/- 缩放，0 复位（工具栏按钮也能用 Tab 聚焦、回车触发）。
+ library;
+ 
++import 'dart:io';
++
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ 
++import '../core/core_host.dart';
+ import '../core/models.dart';
+ import '../core/store.dart';
+ import '../design/pickers.dart';
+@@ -32,6 +35,17 @@ class ImageViewerPage extends StatefulWidget {
+   /// 双击放大到的倍数；再双击一次回到 1×。
+   static const double zoomedScale = 2.5;
+ 
++  /// 应用内解码器大概率读不了的图片格式：失败时说明原因，并在 Android
++  /// 上把图片存到缓存后交给系统里的其他应用打开。
++  static const Set<String> possiblyUndecodable = {
++    'svg',
++    'tif',
++    'tiff',
++    'heic',
++    'heif',
++    'avif',
++  };
++
+   static const Duration zoomDuration = Duration(milliseconds: 200);
+ 
+   final AppStore store;
+@@ -72,6 +86,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
+   Matrix4 _zoomEnd = Matrix4.identity();
+   Key _imageKey = UniqueKey();
+   Offset? _doubleTapAt;
++  bool _openingExternally = false;
+ 
+   AppStore get _store => widget.store;
+ 
+@@ -173,6 +188,65 @@ class _ImageViewerPageState extends State<ImageViewerPage>
+     setState(() => _imageKey = UniqueKey());
+   }
+ 
++  /// 文件扩展名（小写，不带点）：错误提示按它给出格式说明。
++  String get _ext {
++    final name = widget.file.name;
++    final i = name.lastIndexOf('.');
++    return i < 0 ? '' : name.substring(i + 1).toLowerCase();
++  }
++
++  /// 这个格式值得提示「可能无法在应用内解码」。
++  bool get _mayNotDecode =>
++      ImageViewerPage.possiblyUndecodable.contains(_ext);
++
++  /// 把图片下载到应用缓存，再交给系统里的其他应用打开。Image.network
++  /// 走 Flutter 自己的解码器，HEIC/TIFF/SVG 这类格式可能不在其中；系统
++  /// 里装了能解码的应用时，这条路仍然能看图。
++  Future<void> _openWithOtherApp() async {
++    if (!PlatformBridge.isAndroid || _openingExternally) return;
++    final url = widget.info.url;
++    if (url.isEmpty) {
++      _store.toast('图片地址为空，无法用其他应用打开', 'error');
++      return;
++    }
++    setState(() => _openingExternally = true);
++    File? local;
++    File? partial;
++    try {
++      final dirs = await PlatformBridge.appDirs();
++      final dir = Directory('${dirs.cache}/preview');
++      await dir.create(recursive: true);
++      final name = widget.file.name.replaceAll(RegExp(r'[/\\]'), '_');
++      final target = File('${dir.path}/$name');
++      final part = File('${target.path}.part');
++      local = target;
++      partial = part;
++      final client = HttpClient();
++      client.connectionTimeout = const Duration(seconds: 15);
++      try {
++        final request = await client.getUrl(Uri.parse(url));
++        final response = await request.close();
++        if (response.statusCode != HttpStatus.ok) {
++          throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
++        }
++        await response.pipe(part.openWrite());
++      } finally {
++        client.close(force: true);
++      }
++      await part.rename(target.path);
++      await PlatformBridge.openFile(target.path, mime: widget.info.mime);
++    } catch (_) {
++      for (final f in [partial, local]) {
++        try {
++          await f?.delete();
++        } catch (_) {}
++      }
++      _store.toast('图片下载到本地失败，无法用其他应用打开', 'error');
++    } finally {
++      if (mounted) setState(() => _openingExternally = false);
++    }
++  }
++
+   // --- 工具栏动作 -----------------------------------------------------
+ 
+   Future<void> _move() async {
+@@ -296,6 +370,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
+ 
+   /// 错误态：放在主题色的圆角面板上，浅色主题下文字也看得清。
+   Widget _errorState() {
++    final mayNotDecode = _mayNotDecode;
+     return Center(
+       child: Container(
+         margin: const EdgeInsets.all(BngSpace.xl),
+@@ -309,9 +384,27 @@ class _ImageViewerPageState extends State<ImageViewerPage>
+         child: BngEmptyState(
+           icon: Icons.broken_image_rounded,
+           title: '图片载入失败',
+-          subtitle: '链接可能已过期，或网络暂时不可用',
+-          action: BngButton('重试',
+-              icon: Icons.refresh_rounded, onPressed: _retry),
++          subtitle: mayNotDecode
++              ? '链接可能已过期，或网络暂时不可用\n'
++                  '该格式可能无法在应用内解码（${_ext.toUpperCase()}）'
++              : '链接可能已过期，或网络暂时不可用',
++          action: Wrap(
++            alignment: WrapAlignment.center,
++            spacing: BngSpace.sm,
++            runSpacing: BngSpace.sm,
++            children: [
++              BngButton('重试',
++                  icon: Icons.refresh_rounded, onPressed: _retry),
++              if (mayNotDecode && PlatformBridge.isAndroid)
++                BngButton(
++                  '用其他应用打开',
++                  icon: Icons.open_in_new_rounded,
++                  filled: false,
++                  busy: _openingExternally,
++                  onPressed: _openingExternally ? null : _openWithOtherApp,
++                ),
++            ],
++          ),
+         ),
+       ),
+     );
+diff --git a/flutter/lib/screens/video_player_page.dart b/flutter/lib/screens/video_player_page.dart
+index 9c6657b..2545ee3 100644
+--- a/flutter/lib/screens/video_player_page.dart
++++ b/flutter/lib/screens/video_player_page.dart
+@@ -125,9 +125,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+       return;
+     }
+     _ticker = Timer.periodic(const Duration(milliseconds: 400), (_) => _poll());
+-    // 平台视图会吃掉触摸事件，自动隐藏后就没法再点出来，所以 Android 上
+-    // 控制条常驻（只是盖住画面底部一条渐变）。
+-
++    // 触摸不再常驻控制层：AndroidView 上面盖了一层透明手势层（见 build），
++    // 单点切换控制层、双击播放/暂停。
+   }
+ 
+   @override
+@@ -369,13 +368,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final content = GestureDetector(
+-      onTap: _toggleControls,
+-      child: Stack(
+-        fit: StackFit.expand,
+-        children: [
+-          if (PlatformBridge.isAndroid)
+-            AndroidView(
++    final content = Stack(
++      fit: StackFit.expand,
++      children: [
++        if (PlatformBridge.isAndroid)
++          // 平台视图（SurfaceView）会自己吃掉触摸事件，IgnorePointer 让触摸
++          // 落到它上面的 Flutter 手势层，而不是被原生 View 截走。
++          IgnorePointer(
++            child: AndroidView(
+               key: _viewKey,
+               viewType: _viewType,
+               creationParams: {
+@@ -387,75 +387,89 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+                 _channel = MethodChannel('com.pengstem.baidunetgo/video/$id');
+                 _poll();
+               },
+-            )
+-          else
+-            Center(
+-              child: Padding(
+-                padding: const EdgeInsets.all(24),
+-                child: Column(
+-                  mainAxisSize: MainAxisSize.min,
+-                  children: [
+-                    Icon(Icons.open_in_new_rounded,
+-                        size: 40, color: Colors.white.withValues(alpha: 0.6)),
+-                    const SizedBox(height: 12),
+-                    Text('桌面版用系统播放器（mpv / VLC）播放',
+-                        style: BngType.body.copyWith(color: Colors.white)),
+-                    const SizedBox(height: 16),
+-                    BngButton(
+-                      _openedExternally ? '再次打开播放器' : '交给系统播放器',
+-                      icon: Icons.play_arrow_rounded,
+-                      onPressed: () =>
+-                          openExternalPlayer(_current.url, title: widget.file.name),
+-                    ),
+-                  ],
+-                ),
+-              ),
+             ),
+-          if (_buffering && _error.isEmpty)
+-            const Center(
+-              child: SizedBox(
+-                width: 34,
+-                height: 34,
+-                child: CircularProgressIndicator(
+-                    strokeWidth: 2.5, color: Colors.white70),
++          )
++        else
++          Center(
++            child: Padding(
++              padding: const EdgeInsets.all(24),
++              child: Column(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  Icon(Icons.open_in_new_rounded,
++                      size: 40, color: Colors.white.withValues(alpha: 0.6)),
++                  const SizedBox(height: 12),
++                  Text('桌面版用系统播放器（mpv / VLC）播放',
++                      style: BngType.body.copyWith(color: Colors.white)),
++                  const SizedBox(height: 16),
++                  BngButton(
++                    _openedExternally ? '再次打开播放器' : '交给系统播放器',
++                    icon: Icons.play_arrow_rounded,
++                    onPressed: () =>
++                        openExternalPlayer(_current.url, title: widget.file.name),
++                  ),
++                ],
+               ),
+             ),
+-          if (_error.isNotEmpty)
+-            Center(
+-              child: Padding(
+-                padding: const EdgeInsets.all(24),
+-                child: Column(
+-                  mainAxisSize: MainAxisSize.min,
+-                  children: [
+-                    Text(
+-                        _errorCode.isEmpty
+-                            ? _error
+-                            : '$_error（$_errorCode）',
+-                        textAlign: TextAlign.center,
+-                        style: BngType.small.copyWith(color: Colors.white70)),
+-                    const SizedBox(height: 16),
+-                    Wrap(
+-                      spacing: 10,
+-                      runSpacing: 8,
+-                      alignment: WrapAlignment.center,
+-                      children: [
+-                        BngButton('重试',
+-                            icon: Icons.refresh_rounded,
+-                            onPressed: PlatformBridge.isAndroid ? _retry : null),
+-                        BngButton('用系统播放器打开',
+-                            icon: Icons.open_in_new_rounded,
+-                            onPressed: () => openExternalPlayer(_current.url,
+-                                title: widget.file.name)),
+-                      ],
+-                    ),
+-                  ],
+-                ),
++          ),
++        // 透明手势层：点按切换控制层，双击播放/暂停。它排在平台视图之上、
++        // 控制层之下，所以按钮仍能正常点击；控制层隐藏时这一层也一直在，
++        // 否则隐藏后就再也点不出来了。
++        // 注意：onTap 和 onDoubleTap 同时挂着时，Flutter 会等约 300 ms 确认
++        // 不是双击后才派发单击，所以「点一下隐藏控件」会略微延迟。
++        if (PlatformBridge.isAndroid)
++          Positioned.fill(
++            child: GestureDetector(
++              key: const ValueKey('video-gesture-layer'),
++              behavior: HitTestBehavior.opaque,
++              onTap: _toggleControls,
++              onDoubleTap: _togglePlay,
++            ),
++          ),
++        if (_buffering && _error.isEmpty)
++          const Center(
++            child: SizedBox(
++              width: 34,
++              height: 34,
++              child: CircularProgressIndicator(
++                  strokeWidth: 2.5, color: Colors.white70),
++            ),
++          ),
++        if (_error.isNotEmpty)
++          Center(
++            child: Padding(
++              padding: const EdgeInsets.all(24),
++              child: Column(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  Text(
++                      _errorCode.isEmpty
++                          ? _error
++                          : '$_error（$_errorCode）',
++                      textAlign: TextAlign.center,
++                      style: BngType.small.copyWith(color: Colors.white70)),
++                  const SizedBox(height: 16),
++                  Wrap(
++                    spacing: 10,
++                    runSpacing: 8,
++                    alignment: WrapAlignment.center,
++                    children: [
++                      BngButton('重试',
++                          icon: Icons.refresh_rounded,
++                          onPressed: PlatformBridge.isAndroid ? _retry : null),
++                      BngButton('用系统播放器打开',
++                          icon: Icons.open_in_new_rounded,
++                          onPressed: () => openExternalPlayer(_current.url,
++                              title: widget.file.name)),
++                    ],
++                  ),
++                ],
+               ),
+             ),
+-          if (_controls) _topBar(),
+-          if (_controls) _bottomBar(),
+-        ],
+-      ),
++          ),
++        if (_controls) _topBar(),
++        if (_controls) _bottomBar(),
++      ],
+     );
+     return Scaffold(
+       backgroundColor: Colors.black,
+@@ -497,17 +511,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+                 style: BngType.bodyStrong.copyWith(color: Colors.white),
+               ),
+             ),
+-            if (PlatformBridge.isAndroid)
+-              IconButton(
+-                tooltip: _fullscreen ? '退出全屏' : '全屏',
+-                icon: Icon(
+-                  _fullscreen
+-                      ? Icons.fullscreen_exit_rounded
+-                      : Icons.fullscreen_rounded,
+-                  color: Colors.white,
+-                ),
+-                onPressed: _toggleFullscreen,
+-              ),
+             if (widget.qualities.length > 1) _qualityMenu(),
+           ],
+         ),
+@@ -618,6 +621,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+                   '${_clock(_position)} / ${_clock(_duration)}',
+                   style: BngType.tiny.copyWith(color: Colors.white),
+                 ),
++                // 全屏按钮就放在进度条这一行的右端（时间之后），不再放顶栏。
++                if (PlatformBridge.isAndroid)
++                  IconButton(
++                    tooltip: _fullscreen ? '退出全屏' : '全屏',
++                    icon: Icon(
++                      _fullscreen
++                          ? Icons.fullscreen_exit_rounded
++                          : Icons.fullscreen_rounded,
++                      color: Colors.white,
++                    ),
++                    onPressed: _toggleFullscreen,
++                  ),
+               ],
+             ),
+             if (widget.qualities.length > 1)
+diff --git a/flutter/test/back_and_video_test.dart b/flutter/test/back_and_video_test.dart
+index 3ceeba4..24f76a1 100644
+--- a/flutter/test/back_and_video_test.dart
++++ b/flutter/test/back_and_video_test.dart
+@@ -1,3 +1,4 @@
++import 'package:baidunetgo/core/core_host.dart';
+ import 'package:baidunetgo/core/models.dart';
+ import 'package:baidunetgo/core/store.dart';
+ import 'package:baidunetgo/design/shell.dart';
+@@ -61,6 +62,73 @@ void main() {
+     store.dispose();
+   });
+ 
++  testWidgets('视频播放页（Android）：全屏在底栏，点按切换控制层', (tester) async {
++    PlatformBridge.debugIsAndroidOverride = true;
++    addTearDown(() => PlatformBridge.debugIsAndroidOverride = null);
++    final store = makeStore();
++    final file = BngFile(
++        name: '影片.mp4', path: '/影片.mp4', isDir: false, size: 1024);
++    const qualities = [
++      VideoQuality(type: 'original', label: '原画', url: 'http://127.0.0.1:1/a.m3u8'),
++      VideoQuality(type: 'M3U8_AUTO_720', label: '高清 720P', url: 'http://127.0.0.1:1/b.m3u8'),
++    ];
++    await tester.pumpWidget(MaterialApp(
++      home: VideoPlayerPage(
++        store: store,
++        file: file,
++        qualities: qualities,
++      ),
++    ));
++    await tester.pump(const Duration(milliseconds: 200));
++
++    // 手势层：单点切换控制层、双击播放/暂停都挂在同一层上。
++    final layer = find.byKey(const ValueKey('video-gesture-layer'));
++    expect(layer, findsOneWidget);
++    final detector = tester.widget<GestureDetector>(layer);
++    expect(detector.onTap, isNotNull);
++    expect(detector.onDoubleTap, isNotNull);
++
++    // 全屏按钮在底栏（返回键那一行的下面、进度条右侧），顶栏没有。
++    final fullscreen = find.byIcon(Icons.fullscreen_rounded);
++    expect(fullscreen, findsOneWidget);
++    final back = find.byIcon(Icons.arrow_back_rounded);
++    expect(back, findsOneWidget);
++    expect(
++      tester.getCenter(fullscreen).dy,
++      greaterThan(tester.getCenter(back).dy),
++      reason: '全屏按钮应在底栏，而不是顶栏',
++    );
++    expect(
++      tester.getCenter(fullscreen).dx,
++      greaterThan(tester.getCenter(find.byType(Slider)).dx),
++      reason: '全屏按钮应在进度条右侧',
++    );
++
++    // 点一下画面隐藏控制层，再点一下恢复；控制层藏起来后手势层仍在。
++    final size = tester.getSize(find.byType(Scaffold));
++    final spot = Offset(size.width / 2, size.height * 0.35);
++    expect(find.byType(Slider), findsOneWidget);
++    await tester.tapAt(spot);
++    await tester.pump(const Duration(milliseconds: 400));
++    expect(find.byType(Slider), findsNothing);
++    expect(find.byIcon(Icons.fullscreen_rounded), findsNothing);
++    await tester.tapAt(spot);
++    await tester.pump(const Duration(milliseconds: 400));
++    expect(find.byType(Slider), findsOneWidget);
++    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
++
++    // 双击只切播放状态，不额外切换控制层。
++    await tester.tapAt(spot);
++    await tester.pump(const Duration(milliseconds: 50));
++    await tester.tapAt(spot);
++    await tester.pump(const Duration(milliseconds: 400));
++    expect(find.byType(Slider), findsOneWidget);
++
++    // 卸载页面，停掉进度轮询的 Timer。
++    await tester.pumpWidget(const SizedBox());
++    store.dispose();
++  });
++
+   test('HLS 地址与 MIME 的判定', () {
+     const hls = 'http://127.0.0.1:4321/hls/abc/M3U8_AUTO_720.m3u8';
+     expect(isHlsUrl(hls), isTrue);
+diff --git a/flutter/test/files_drag_select_test.dart b/flutter/test/files_drag_select_test.dart
+index 8582943..0606a2f 100644
+--- a/flutter/test/files_drag_select_test.dart
++++ b/flutter/test/files_drag_select_test.dart
+@@ -1,6 +1,12 @@
+-/// 列表行的"按住 1 秒再滑"手势：按住满 1 秒只给震动提示，之后竖向滑动进入
+-/// 滑动框选（锚点 + 手指所在行的连续区间，松手才显示选择条），只横向滑或不滑
+-/// 就松手则弹详情菜单；贴着上下边缘会自动滚动，滚动快慢跟着手指的竖向速度。
++/// 列表行的"按住 0.5 秒进入框选、1 秒弹操作菜单"手势（语义对齐
++/// DragSelectRecyclerView 的 long-press activation）：
++///
++/// - 按住满 0.5 秒只给震动提示、进入"框选待命"，界面上什么都不变；
++/// - 之后竖向滑过 8 px 进入滑动框选（锚点 + 手指所在行的连续区间，松手才
++///   显示选择条），贴着上下边缘会自动滚动，滚动快慢跟着手指的竖向速度；
++/// - 从按下算起满 1 秒还没滑，直接弹出该条目的操作菜单，不用等松手；
++/// - 0.5～1 秒之间没滑就松手，只当"激活了框选又放弃"：保持原选中项不变，
++///   不弹菜单（操作菜单已经归 1 秒那条路）。
+ ///
+ /// 这些用例都按真实几何算期望：行高 68、列表顶部留白 4（见
+ /// lib/screens/files.dart 的 _rowExtent 与 BngSpace.xs）。所以从某行文字的
+@@ -58,10 +64,10 @@ Set<String> pathsBetween(int a, int b) {
+   return {for (var i = lo; i <= hi; i++) '/file$i.txt'};
+ }
+ 
+-/// 在某点上按住 1.1 秒（长按门限正好 1000 ms），返回还按着的手势。
++/// 在某点上按住 0.6 秒（框选门限正好 500 ms），返回还按着的手势。
+ Future<TestGesture> holdAt(WidgetTester tester, Offset position) async {
+   final gesture = await tester.startGesture(position);
+-  await tester.pump(const Duration(milliseconds: 1100));
++  await tester.pump(const Duration(milliseconds: 600));
+   return gesture;
+ }
+ 
+@@ -119,14 +125,16 @@ int lastSelectedIndex(AppStore store, Set<String> selection) {
+ }
+ 
+ void main() {
+-  testWidgets('按住 1 秒再下滑：从锚点连成一段，拖动中不显示选择条', (tester) async {
++  testWidgets('按住 0.5 秒再下滑：从锚点连成一段，拖动中不显示选择条', (tester) async {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+     await tester.pump();
+ 
+     final anchor = indexOfFile(store, 'file2.txt');
+-    final gesture = await holdAt(tester, tester.getCenter(find.text('file2.txt')));
+-    expect(store.selection, isEmpty, reason: '按住 1 秒只是震动提示，不该选中任何行');
++    final gesture =
++        await holdAt(tester, tester.getCenter(find.text('file2.txt')));
++    expect(store.selection, isEmpty, reason: '按住 0.5 秒只是进入框选待命，不该选中任何行');
++    expect(find.text('位置'), findsNothing, reason: '还没到 1 秒，不弹菜单');
+ 
+     await gesture.moveBy(const Offset(0, 200));
+     await tester.pump();
+@@ -138,6 +146,12 @@ void main() {
+         reason: '拖动框选期间选择条不能出现（它插进布局会让行错位）');
+     expect(find.text('位置'), findsNothing, reason: '拖动过就不该弹详情菜单');
+ 
++    // 开始滑动时就该取消"1 秒弹菜单"的计时器：继续按住超过 1 秒也不弹。
++    await tester.pump(const Duration(milliseconds: 500));
++    expect(find.text('位置'), findsNothing,
++        reason: '进入框选后 1 秒菜单计时器必须已经取消');
++    expect(store.selection, expected, reason: '框选期间选择不该被计时器改掉');
++
+     await gesture.up();
+     await tester.pump();
+ 
+@@ -147,13 +161,14 @@ void main() {
+     store.dispose();
+   });
+ 
+-  testWidgets('按住 1 秒再上滑：选中锚点上方的行', (tester) async {
++  testWidgets('按住 0.5 秒再上滑：选中锚点上方的行', (tester) async {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+     await tester.pump();
+ 
+     final anchor = indexOfFile(store, 'file4.txt');
+-    final gesture = await holdAt(tester, tester.getCenter(find.text('file4.txt')));
++    final gesture =
++        await holdAt(tester, tester.getCenter(find.text('file4.txt')));
+     await gesture.moveBy(const Offset(0, -136));
+     await tester.pump();
+ 
+@@ -164,24 +179,53 @@ void main() {
+     await gesture.up();
+     await tester.pump();
+     expect(find.byType(SelectionBar), findsOneWidget);
++    expect(find.text('位置'), findsNothing);
+     expect(store.selection, pathsBetween(anchor, anchor - 2));
+     store.dispose();
+   });
+ 
+-  testWidgets('按住 1 秒不动就松手：弹详情菜单，且不选中任何行', (tester) async {
++  testWidgets('按住不动到 1 秒：不用松手就弹详情菜单，松手不重复弹', (tester) async {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+     await tester.pump();
+ 
+-    final gesture = await holdAt(tester, tester.getCenter(find.text('file1.txt')));
+-    await gesture.up();
++    final gesture =
++        await holdAt(tester, tester.getCenter(find.text('file1.txt')));
++    expect(find.text('位置'), findsNothing, reason: '0.6 秒还没到菜单时间');
++
++    // 长按成立（0.5 秒）后再等 0.5 秒：从按下算起满 1 秒。
++    await tester.pump(const Duration(milliseconds: 500));
+     await pumpDialog(tester);
+ 
+-    expect(find.text('位置'), findsOneWidget, reason: '松手应该弹详情菜单');
++    expect(find.text('位置'), findsOneWidget, reason: '按住 1 秒不滑就该弹操作菜单');
+     expect(find.text('复制路径'), findsOneWidget);
+     expect(find.text('删除'), findsOneWidget);
+-    expect(store.selection, isEmpty, reason: '没拖动就不该选中任何行');
++    expect(store.selection, isEmpty, reason: '没滑动就不该选中任何行');
+     expect(find.byType(SelectionBar), findsNothing);
++
++    // 菜单已经打开、按住状态已经结束：抬手不能再弹一次。
++    await gesture.up();
++    await tester.pump();
++    expect(find.text('位置'), findsOneWidget, reason: '松手不该重复弹菜单');
++    store.dispose();
++  });
++
++  testWidgets('按住 0.6 秒就松手：不弹菜单，也不改变原有选择', (tester) async {
++    final store = makeStore();
++    store.setSelection({'/file9.txt'});
++    await tester.pumpWidget(wrap(store));
++    await tester.pump();
++    expect(find.byType(SelectionBar), findsOneWidget);
++
++    final gesture =
++        await holdAt(tester, tester.getCenter(find.text('file2.txt')));
++    await gesture.up();
++    await pumpDialog(tester);
++
++    expect(find.text('位置'), findsNothing,
++        reason: '0.5～1 秒之间没滑就松手只是激活了框选又放弃，不弹菜单');
++    expect(store.selection, {'/file9.txt'}, reason: '原有选择不该被改变');
++    expect(find.byType(SelectionBar), findsOneWidget);
+     store.dispose();
+   });
+ 
+@@ -224,7 +268,8 @@ void main() {
+     expect(find.byType(SelectionBar), findsOneWidget);
+ 
+     final anchor = indexOfFile(store, 'file1.txt');
+-    final gesture = await holdAt(tester, tester.getCenter(find.text('file1.txt')));
++    final gesture =
++        await holdAt(tester, tester.getCenter(find.text('file1.txt')));
+     // 两步走：先跨过 8 px 的进入门限，再滑满两行。如果拖动一开始就把本来就
+     // 显示着的选择条藏掉（列表会跟着上移约一条行高），第二步的落点就会多
+     // 选一行，这条断言能抓住那种回归。
+@@ -246,23 +291,6 @@ void main() {
+     store.dispose();
+   });
+ 
+-  testWidgets('只按住 700 ms 就松手：还没到 1 秒，只算一次点按', (tester) async {
+-    final store = makeStore();
+-    await tester.pumpWidget(wrap(store));
+-    await tester.pump();
+-
+-    final gesture =
+-        await tester.startGesture(tester.getCenter(find.text('file2.txt')));
+-    await tester.pump(const Duration(milliseconds: 700));
+-    await gesture.up();
+-    await pumpDialog(tester);
+-
+-    expect(find.text('位置'), findsNothing, reason: '长按门限是 1 秒，700 ms 不够，不弹菜单');
+-    // 不到长按门限的按住-松手仍然是一次点按：桌面端就是选中这一行。
+-    expect(store.selection, {'/file2.txt'});
+-    store.dispose();
+-  });
+-
+   testWidgets('滚动之后再按住滑动：行号按当前滚动位置换算', (tester) async {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+@@ -317,6 +345,8 @@ void main() {
+     expect(store.selection, contains('/file$anchor.txt'),
+         reason: '锚点行始终在选择里');
+     expect(find.byType(SelectionBar), findsNothing, reason: '拖动期间不显示选择条');
++    expect(find.text('位置'), findsNothing,
++        reason: '自动滚动期间也不能因为 1 秒计时器弹菜单');
+ 
+     await gesture.up();
+     await tester.pump();
+@@ -340,22 +370,29 @@ void main() {
+         reason: '快滑应该滚到更靠下的行（快 ${fast.last}，慢 ${slow.last}）');
+   });
+ 
+-  testWidgets('按住后只横向滑动再松手：算长按，弹详情菜单', (tester) async {
++  testWidgets('按住后只横向滑动：不进入框选，1 秒到点仍弹详情菜单', (tester) async {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+     await tester.pump();
+ 
+-    final gesture = await holdAt(tester, tester.getCenter(find.text('file2.txt')));
++    final gesture =
++        await holdAt(tester, tester.getCenter(find.text('file2.txt')));
+     await gesture.moveBy(const Offset(120, 0));
+     await tester.pump();
+     expect(store.selection, isEmpty, reason: '只有横向位移，不该进入滑动框选');
+     expect(find.byType(SelectionBar), findsNothing);
++    expect(find.text('位置'), findsNothing, reason: '横向滑不取消 1 秒计时器');
+ 
+-    await gesture.up();
++    // 只横向滑不算滑动框选：1 秒到点照样弹菜单，不用等松手。
++    await tester.pump(const Duration(milliseconds: 500));
+     await pumpDialog(tester);
+ 
+-    expect(find.text('位置'), findsOneWidget, reason: '只横向滑仍是长按，松手弹菜单');
++    expect(find.text('位置'), findsOneWidget, reason: '按住满 1 秒就该弹详情菜单');
+     expect(store.selection, isEmpty);
++
++    await gesture.up();
++    await tester.pump();
++    expect(find.text('位置'), findsOneWidget, reason: '松手不该重复弹菜单');
+     store.dispose();
+   });
+ }
+diff --git a/flutter/test/files_shortcuts_test.dart b/flutter/test/files_shortcuts_test.dart
+index d414c84..226107b 100644
+--- a/flutter/test/files_shortcuts_test.dart
++++ b/flutter/test/files_shortcuts_test.dart
+@@ -40,14 +40,14 @@ void main() {
+     final store = makeStore();
+     await tester.pumpWidget(wrap(store));
+     await tester.pump();
+-    // 长按的门限从 500 ms 改成了 1 秒：按住 1 秒不动再松手才弹详情菜单，
++    // 按住 0.5 秒进入框选待命，满 1 秒还没滑就直接弹详情菜单（不用松手）；
+     // tester.longPress（500 ms）已经不够了。
+     final gesture =
+         await tester.startGesture(tester.getCenter(find.text('a.txt')));
+-    await tester.pump(const Duration(milliseconds: 1100));
+-    // 按满 1 秒但还按着时不能先弹菜单：要等松手，否则没法继续滑进拖选。
++    await tester.pump(const Duration(milliseconds: 600));
++    // 0.5 秒只是"框选待命"，还没到菜单时间。
+     expect(find.text('位置'), findsNothing);
+-    await gesture.up();
++    await tester.pump(const Duration(milliseconds: 500));
+     await tester.pump();
+     await tester.pump(const Duration(milliseconds: 400));
+     expect(find.text('位置'), findsOneWidget);
+@@ -58,6 +58,10 @@ void main() {
+     expect(find.text('重命名'), findsOneWidget);
+     expect(find.text('复制路径'), findsOneWidget);
+     expect(find.text('删除'), findsOneWidget);
++    // 松手不该重复弹一次。
++    await gesture.up();
++    await tester.pump();
++    expect(find.text('位置'), findsOneWidget);
+     store.dispose();
+   });
+ 
+diff --git a/flutter/test/image_viewer_test.dart b/flutter/test/image_viewer_test.dart
+index 500a69a..c8814e6 100644
+--- a/flutter/test/image_viewer_test.dart
++++ b/flutter/test/image_viewer_test.dart
+@@ -90,6 +90,35 @@ void main() {
+     store.dispose();
+   });
+ 
++  testWidgets('HEIC 载入失败时提示该格式可能无法在应用内解码', (tester) async {
++    final store = makeStore();
++    const file = BngFile(
++      name: '照片.heic',
++      path: '/照片/照片.heic',
++      isDir: false,
++      size: 4096,
++      mtime: 1700000000,
++    );
++    const info =
++        PreviewInfo(kind: 'image', url: 'http://127.0.0.1:9/x.heic');
++    await tester.pumpWidget(
++      wrap(ImageViewerPage(store: store, file: file, info: info)),
++    );
++    await tester.pump();
++
++    // 测试环境的 HttpClient 对网络图片返回 400，正好落到 errorBuilder。
++    await tester.pump(const Duration(milliseconds: 300));
++    expect(find.text('图片载入失败'), findsOneWidget);
++    expect(
++      find.textContaining('该格式可能无法在应用内解码（HEIC）'),
++      findsOneWidget,
++    );
++    expect(find.text('重试'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++
++    store.dispose();
++  });
++
+   testWidgets('双击在 1× 与 2.5× 之间切换', (tester) async {
+     final store = makeStore();
+     await tester.pumpWidget(
+diff --git a/internal/service/files.go b/internal/service/files.go
+index 6fa0a83..a276fbb 100644
+--- a/internal/service/files.go
++++ b/internal/service/files.go
+@@ -765,7 +765,12 @@ var textExtensions = map[string]bool{
+ // imageExtensions are previewed as pictures.
+ var imageExtensions = map[string]bool{
+ 	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+-	".bmp": true, ".avif": true, ".heic": true,
++	".bmp": true, ".avif": true, ".heic": true, ".heif": true,
++	".jpe": true, ".jfif": true, ".pjp": true,
++	".tif": true, ".tiff": true,
++	// SVG is an image document the front end may not decode; it is still
++	// previewed as an image rather than as text so the viewer decides.
++	".svg": true,
+ }
+ 
+ // videoExtensions are played through the stream server.
+@@ -900,6 +905,16 @@ func mimeFor(ext string) string {
+ 		return "image/bmp"
+ 	case ".avif":
+ 		return "image/avif"
++	case ".heic":
++		return "image/heic"
++	case ".heif":
++		return "image/heif"
++	case ".jpe", ".jfif", ".pjp":
++		return "image/jpeg"
++	case ".tif", ".tiff":
++		return "image/tiff"
++	case ".svg":
++		return "image/svg+xml"
+ 	case ".mp4", ".m4v":
+ 		return "video/mp4"
+ 	case ".webm":
+diff --git a/internal/service/files_mime_test.go b/internal/service/files_mime_test.go
+new file mode 100644
+index 0000000..c094e64
+--- /dev/null
++++ b/internal/service/files_mime_test.go
+@@ -0,0 +1,53 @@
++package service
++
++import "testing"
++
++// TestImageMimeFor covers the picture types Preview can classify as images
++// and the Content-Type it hands the front end.
++func TestImageMimeFor(t *testing.T) {
++	tests := []struct {
++		ext  string
++		want string
++	}{
++		{".jpg", "image/jpeg"},
++		{".jpeg", "image/jpeg"},
++		{".jpe", "image/jpeg"},
++		{".jfif", "image/jpeg"},
++		{".pjp", "image/jpeg"},
++		{".png", "image/png"},
++		{".gif", "image/gif"},
++		{".webp", "image/webp"},
++		{".bmp", "image/bmp"},
++		{".avif", "image/avif"},
++		{".heic", "image/heic"},
++		{".heif", "image/heif"},
++		{".tif", "image/tiff"},
++		{".tiff", "image/tiff"},
++		{".svg", "image/svg+xml"},
++	}
++	for _, tt := range tests {
++		if !imageExtensions[tt.ext] {
++			t.Errorf("imageExtensions[%q] = false, want true", tt.ext)
++		}
++		if got := mimeFor(tt.ext); got != tt.want {
++			t.Errorf("mimeFor(%q) = %q, want %q", tt.ext, got, tt.want)
++		}
++	}
++}
++
++// TestEveryImageExtensionHasMime guards the two tables from drifting: an
++// image Preview would otherwise return an empty MIME, which Flutter hands to
++// Android's chooser as */*.
++func TestEveryImageExtensionHasMime(t *testing.T) {
++	for ext := range imageExtensions {
++		if got := mimeFor(ext); got == "" {
++			t.Errorf("imageExtensions has %q but mimeFor(%q) is empty", ext, ext)
++		}
++	}
++}
++
++func TestMimeForUnknown(t *testing.T) {
++	if got := mimeFor(".unknownext"); got != "" {
++		t.Errorf("mimeFor(.unknownext) = %q, want empty", got)
++	}
++}
+diff --git a/internal/stream/stream.go b/internal/stream/stream.go
+index 5276607..b088ba9 100644
+--- a/internal/stream/stream.go
++++ b/internal/stream/stream.go
+@@ -34,6 +34,24 @@ import (
+ 
+ const chunk = 2 << 20
+ 
++// Register the picture types Go's built-in table lacks (or gets wrong on
++// some systems), so serveHTTP's mime.TypeByExtension answers with the right
++// Content-Type. Players and Flutter's Image.network rely on it: anything
++// unknown is served as application/octet-stream.
++func init() {
++	for ext, typ := range map[string]string{
++		".heic": "image/heic",
++		".heif": "image/heif",
++		".avif": "image/avif",
++		".jfif": "image/jpeg",
++		".webp": "image/webp",
++		".tiff": "image/tiff",
++		".svg":  "image/svg+xml",
++	} {
++		_ = mime.AddExtensionType(ext, typ)
++	}
++}
++
+ // Server serves registered files.
+ type Server struct {
+ 	src     remote.Source
+diff --git a/internal/stream/stream_test.go b/internal/stream/stream_test.go
+index b4fa04e..5d10d45 100644
+--- a/internal/stream/stream_test.go
++++ b/internal/stream/stream_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"bytes"
+ 	"io"
+ 	"math/rand"
++	"mime"
+ 	"net/http"
+ 	"testing"
+ 
+@@ -54,3 +55,22 @@ func TestServesOpenRanges(t *testing.T) {
+ 		t.Error("an unknown token was served")
+ 	}
+ }
++
++// TestPictureMimeTypes checks the init() registrations that serveHTTP's
++// mime.TypeByExtension relies on; unregistered picture types would be sent
++// as application/octet-stream and refused by image decoders.
++func TestPictureMimeTypes(t *testing.T) {
++	for ext, want := range map[string]string{
++		".heic": "image/heic",
++		".heif": "image/heif",
++		".avif": "image/avif",
++		".jfif": "image/jpeg",
++		".webp": "image/webp",
++		".tiff": "image/tiff",
++		".svg":  "image/svg+xml",
++	} {
++		if got := mime.TypeByExtension(ext); got != want {
++			t.Errorf("mime.TypeByExtension(%q) = %q, want %q", ext, got, want)
++		}
++	}
++}
