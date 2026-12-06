@@ -1,0 +1,795 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sun, 6 Dec 2026 00:26:53 +0800
+Subject: [PATCH] feat(app): migrate the file manager chrome to Compose
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The file manager entry on the home page opened a screen that still said
+"not migrated to Compose". Move its chrome — top app bar (title, root
+subtitle, back arrow), overflow menu, current-path strip and empty state
+— to Material 3 Compose in FileManagerScreen.kt, hosted by the existing
+FileManagerActivity.
+
+The migration is intentionally scoped to the chrome: file rows are still
+rendered by FileListAdapter/ItemFileBinding through an AndroidView, and
+the built-in editor is still FileEditorActivity, so neither their look
+nor their behaviour changes. Every menu action (new file/folder, refresh,
+switch root, show hidden, all-files access settings), state restoration,
+saved last path and the back-at-root behaviour are preserved, and the
+list keeps its scroll position across configuration changes.
+
+The Compose home entry now launches FileManagerActivity directly, which
+keeps FileManagerActivity as the editor's up-navigation parent. The
+activity's dead layout file is removed with the XML chrome.
+---
+ .../android/ui/files/FileManagerActivity.kt   | 209 ++++--------
+ .../android/ui/files/FileManagerScreen.kt     | 297 ++++++++++++++++++
+ .../ui/main/compose/home/HomeScreen.kt        |  19 +-
+ .../main/res/layout/activity_file_manager.xml |  64 ----
+ docs/settings-compose-migration.md            |   2 +-
+ 5 files changed, 379 insertions(+), 212 deletions(-)
+ create mode 100644 app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerScreen.kt
+ delete mode 100644 app/src/main/res/layout/activity_file_manager.xml
+
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerActivity.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerActivity.kt
+index dc25d71f..15db273e 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerActivity.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerActivity.kt
+@@ -13,25 +13,25 @@ import android.content.SharedPreferences
+ import android.os.Build
+ import android.os.Bundle
+ import android.text.InputType
+-import android.view.Menu
+-import android.view.MenuItem
+-import android.view.View
+-import android.view.ViewGroup
+ import android.view.WindowManager
+ import android.widget.EditText
+ import android.widget.Toast
+ import androidx.activity.addCallback
++import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
+ import androidx.appcompat.app.AlertDialog
+ import androidx.appcompat.app.AppCompatActivity
+-import androidx.core.content.ContextCompat
+-import androidx.core.view.ViewCompat
+-import androidx.core.view.WindowInsetsCompat
+-import androidx.core.view.updateLayoutParams
+-import androidx.core.view.updatePadding
+-import androidx.recyclerview.widget.LinearLayoutManager
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
+ import org.fcitx.fcitx5.android.R
+-import org.fcitx.fcitx5.android.databinding.ActivityFileManagerBinding
++import org.fcitx.fcitx5.android.ui.main.compose.FcitxSettingsTheme
+ import java.io.File
+ import java.io.IOException
+ import java.util.Locale
+@@ -41,11 +41,14 @@ import java.util.Locale
+  *
+  * The activity only browses inside one of two roots: the app-specific external
+  * files directory or shared storage (when "All files access" is granted).
++ *
++ * The screen chrome (top app bar, overflow menu, path strip, empty state) is now
++ * rendered with Jetpack Compose by [FileManagerScreen]; the file list rows still come
++ * from the existing [FileListAdapter] and the built-in editor is still
++ * [FileEditorActivity], so their presentation is unchanged.
+  */
+ class FileManagerActivity : AppCompatActivity() {
+ 
+-    private lateinit var binding: ActivityFileManagerBinding
+-    private lateinit var adapter: FileListAdapter
+     private lateinit var preferences: SharedPreferences
+     private lateinit var appRoot: File
+     private lateinit var sharedRoot: File
+@@ -54,7 +57,15 @@ class FileManagerActivity : AppCompatActivity() {
+     private var currentDir: File = File("/")
+     private var lastAppDir: File? = null
+     private var lastSharedDir: File? = null
+-    private var showHidden = true
++
++    // Compose-observed screen state. Every refresh() writes these so the toolbar, path
++    // strip and list always reflect the current directory.
++    private var showHidden by mutableStateOf(true)
++    private var entriesState by mutableStateOf<List<FileEntry>>(emptyList())
++    private var pathState by mutableStateOf("")
++    private var subtitleState by mutableStateOf("")
++    private var showAllFilesOptionState by mutableStateOf(false)
++    private var scrollToTopTick by mutableIntStateOf(0)
+ 
+     private val rootDir: File
+         get() = when (rootType) {
+@@ -66,58 +77,46 @@ class FileManagerActivity : AppCompatActivity() {
+         super.onCreate(savedInstanceState)
+         enableEdgeToEdge()
+ 
+-        binding = ActivityFileManagerBinding.inflate(layoutInflater)
+-        // The toolbar has a fixed ?attr/actionBarSize height.  Adding the status
+-        // bar inset as padding without growing the toolbar clips its title and
+-        // navigation icon, so keep the original height and add the inset to it.
+-        // minimumHeight is the resolved ?attr/actionBarSize; fall back to the
+-        // layout height for safety.
+-        val toolbarHeight = binding.toolbar.minimumHeight.takeIf { it > 0 }
+-            ?: binding.toolbar.layoutParams.height
+-        val recyclerBottomPadding = binding.recyclerView.paddingBottom
+-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
+-            val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
+-            val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
+-            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+-            binding.root.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+-                leftMargin = maxOf(navBars.left, cutout.left)
+-                rightMargin = maxOf(navBars.right, cutout.right)
+-            }
+-            binding.toolbar.updateLayoutParams {
+-                height = toolbarHeight + statusBars.top
+-            }
+-            binding.toolbar.updatePadding(top = statusBars.top)
+-            binding.recyclerView.updatePadding(bottom = recyclerBottomPadding + navBars.bottom)
+-            binding.emptyView.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+-                bottomMargin = navBars.bottom
+-            }
+-            windowInsets
+-        }
+-        setContentView(binding.root)
+-
+-        setSupportActionBar(binding.toolbar)
+-        supportActionBar?.apply {
+-            setDisplayHomeAsUpEnabled(true)
+-            // Horizontal back arrow.  The dedicated drawable is tinted with the
+-            // AppCompat colorControlNormal attribute so it stays visible on both
+-            // light and dark toolbars.
+-            setHomeAsUpIndicator(R.drawable.ic_arrow_back_24)
+-        }
+-        binding.toolbar.overflowIcon =
+-            ContextCompat.getDrawable(this, R.drawable.ic_more_vert_24)
+-
+         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+         appRoot = StorageAccess.appFilesRoot(this)
+         sharedRoot = StorageAccess.sharedStorageRoot()
+ 
+         showHidden = savedInstanceState?.getBoolean(KEY_SHOW_HIDDEN, true) ?: true
+         restoreInitialState(savedInstanceState)
+-        updateToolbar()
+ 
+-        adapter = FileListAdapter(::onEntryClick, ::onEntryLongClick)
+-        binding.recyclerView.layoutManager = LinearLayoutManager(this)
+-        binding.recyclerView.adapter = adapter
++        setContent {
++            FcitxSettingsTheme {
++                Surface(
++                    modifier = Modifier.fillMaxSize(),
++                    color = MaterialTheme.colorScheme.surface,
++                ) {
++                    FileManagerScreen(
++                        title = stringResource(R.string.file_manager_title),
++                        subtitle = subtitleState,
++                        path = pathState,
++                        showHidden = showHidden,
++                        showAllFilesOption = showAllFilesOptionState,
++                        entries = entriesState,
++                        scrollToTopTick = scrollToTopTick,
++                        onBack = { if (isAtRoot()) finish() else goUp() },
++                        onNewFile = { showCreateEntryDialog(isDirectory = false) },
++                        onNewFolder = { showCreateEntryDialog(isDirectory = true) },
++                        onRefresh = { refresh() },
++                        onSwitchRoot = { showSwitchRootDialog() },
++                        onToggleShowHidden = {
++                            showHidden = !showHidden
++                            refresh()
++                        },
++                        onOpenAllFilesSettings = { openAllFilesSettings() },
++                        onEntryClick = ::onEntryClick,
++                        onEntryLongClick = ::onEntryLongClick,
++                    )
++                }
++            }
++        }
+ 
++        // The first refresh happens in onResume(), which runs before the first frame is
++        // drawn, so the screen never paints an empty list.
+         onBackPressedDispatcher.addCallback(this) {
+             if (isAtRoot()) finish() else goUp()
+         }
+@@ -127,7 +126,6 @@ class FileManagerActivity : AppCompatActivity() {
+         super.onResume()
+         // Also refreshes file sizes after returning from the editor and the
+         // "All files access" menu after returning from system settings.
+-        invalidateOptionsMenu()
+         refresh()
+     }
+ 
+@@ -143,78 +141,6 @@ class FileManagerActivity : AppCompatActivity() {
+         outState.putBoolean(KEY_SHOW_HIDDEN, showHidden)
+     }
+ 
+-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+-        menu.add(Menu.NONE, MENU_NEW_FILE, 0, R.string.file_manager_new_file)
+-            .setIcon(R.drawable.ic_note_add_24)
+-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+-        menu.add(Menu.NONE, MENU_NEW_FOLDER, 1, R.string.file_manager_new_folder)
+-            .setIcon(R.drawable.ic_create_folder_24)
+-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+-        menu.add(Menu.NONE, MENU_REFRESH, 2, R.string.file_manager_refresh)
+-            .setIcon(R.drawable.ic_refresh_24)
+-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+-        menu.add(Menu.NONE, MENU_SWITCH_ROOT, 3, R.string.file_manager_switch_root)
+-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+-        menu.add(Menu.NONE, MENU_TOGGLE_HIDDEN, 4, R.string.file_manager_show_hidden)
+-            .setCheckable(true)
+-            .setChecked(showHidden)
+-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+-            !StorageAccess.hasAllFilesAccess(this)
+-        ) {
+-            menu.add(
+-                Menu.NONE,
+-                MENU_ALL_FILES_SETTINGS,
+-                5,
+-                R.string.file_manager_open_all_files_settings
+-            ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+-        }
+-        return true
+-    }
+-
+-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+-        return when (item.itemId) {
+-            android.R.id.home -> {
+-                if (isAtRoot()) finish() else goUp()
+-                true
+-            }
+-
+-            MENU_NEW_FILE -> {
+-                showCreateEntryDialog(isDirectory = false)
+-                true
+-            }
+-
+-            MENU_NEW_FOLDER -> {
+-                showCreateEntryDialog(isDirectory = true)
+-                true
+-            }
+-
+-            MENU_REFRESH -> {
+-                refresh()
+-                true
+-            }
+-
+-            MENU_SWITCH_ROOT -> {
+-                showSwitchRootDialog()
+-                true
+-            }
+-
+-            MENU_TOGGLE_HIDDEN -> {
+-                showHidden = !showHidden
+-                item.isChecked = showHidden
+-                refresh()
+-                true
+-            }
+-
+-            MENU_ALL_FILES_SETTINGS -> {
+-                openAllFilesSettings()
+-                true
+-            }
+-
+-            else -> super.onOptionsItemSelected(item)
+-        }
+-    }
+-
+     private fun restoreInitialState(savedInstanceState: Bundle?) {
+         val restored = restoreFromState(savedInstanceState)
+         if (restored != null) {
+@@ -307,14 +233,13 @@ class FileManagerActivity : AppCompatActivity() {
+             }
+         }
+ 
+-        adapter.submitList(entries)
+-        binding.emptyView.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
++        entriesState = entries
+         updatePath()
+         updateToolbar()
+     }
+ 
+     private fun updatePath() {
+-        binding.path.text = try {
++        pathState = try {
+             val rootPath = rootDir.canonicalPath
+             val currentPath = currentDir.canonicalPath
+             when {
+@@ -329,14 +254,16 @@ class FileManagerActivity : AppCompatActivity() {
+     }
+ 
+     private fun updateToolbar() {
+-        supportActionBar?.title = getString(R.string.file_manager_title)
+-        supportActionBar?.subtitle = getString(
++        subtitleState = getString(
+             if (rootType == RootType.APP) {
+                 R.string.file_manager_root_app
+             } else {
+                 R.string.file_manager_root_shared
+             }
+         )
++        // "All files access" settings row is only useful on Android 11+ before it is granted.
++        showAllFilesOptionState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
++                !StorageAccess.hasAllFilesAccess(this)
+     }
+ 
+     private fun onEntryClick(entry: FileEntry) {
+@@ -408,7 +335,7 @@ class FileManagerActivity : AppCompatActivity() {
+             lastSharedDir = dir
+         }
+         refresh()
+-        binding.recyclerView.scrollToPosition(0)
++        scrollToTopTick++
+     }
+ 
+     private fun isAtRoot(): Boolean = runCatching {
+@@ -467,7 +394,6 @@ class FileManagerActivity : AppCompatActivity() {
+         }
+         updateToolbar()
+         refresh()
+-        invalidateOptionsMenu()
+     }
+ 
+     private fun showAllFilesPermissionDialog() {
+@@ -715,12 +641,5 @@ class FileManagerActivity : AppCompatActivity() {
+         private const val KEY_CURRENT_PATH = "current_path"
+         private const val KEY_ROOT = "root"
+         private const val KEY_SHOW_HIDDEN = "show_hidden"
+-
+-        private const val MENU_NEW_FILE = 1
+-        private const val MENU_NEW_FOLDER = 2
+-        private const val MENU_REFRESH = 3
+-        private const val MENU_SWITCH_ROOT = 4
+-        private const val MENU_TOGGLE_HIDDEN = 5
+-        private const val MENU_ALL_FILES_SETTINGS = 6
+     }
+ }
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerScreen.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerScreen.kt
+new file mode 100644
+index 00000000..9f8a7f09
+--- /dev/null
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerScreen.kt
+@@ -0,0 +1,297 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ * SPDX-FileCopyrightText: Copyright 2026 Fcitx5 for Android Contributors
++ */
++package org.fcitx.fcitx5.android.ui.files
++
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.rounded.ArrowBack
++import androidx.compose.material.icons.automirrored.rounded.NoteAdd
++import androidx.compose.material.icons.rounded.Check
++import androidx.compose.material.icons.rounded.CreateNewFolder
++import androidx.compose.material.icons.rounded.MoreVert
++import androidx.compose.material.icons.rounded.Refresh
++import androidx.compose.material.icons.rounded.SwapHoriz
++import androidx.compose.material.icons.rounded.Visibility
++import androidx.compose.material.icons.rounded.VisibilityOff
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.HorizontalDivider
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TopAppBar
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberUpdatedState
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import androidx.recyclerview.widget.LinearLayoutManager
++import androidx.recyclerview.widget.RecyclerView
++import org.fcitx.fcitx5.android.R
++
++/**
++ * Compose chrome for [FileManagerActivity]: the top app bar (title, root subtitle, back
++ * arrow, overflow menu), the current-path strip and the empty state.
++ *
++ * Only the surrounding chrome is Compose here; the file list rows are still rendered by the
++ * existing [FileListAdapter] inside an [AndroidView] and the built-in editor stays
++ * [FileEditorActivity], so their look and behaviour are unchanged by the migration.
++ */
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++fun FileManagerScreen(
++    title: String,
++    subtitle: String,
++    path: String,
++    showHidden: Boolean,
++    showAllFilesOption: Boolean,
++    entries: List<FileEntry>,
++    scrollToTopTick: Int,
++    onBack: () -> Unit,
++    onNewFile: () -> Unit,
++    onNewFolder: () -> Unit,
++    onRefresh: () -> Unit,
++    onSwitchRoot: () -> Unit,
++    onToggleShowHidden: () -> Unit,
++    onOpenAllFilesSettings: () -> Unit,
++    onEntryClick: (FileEntry) -> Unit,
++    onEntryLongClick: (FileEntry) -> Unit,
++) {
++    var menuExpanded by remember { mutableStateOf(false) }
++
++    // The adapter is created once; keep the newest click handlers alive through the lambdas
++    // it captured so a recomposition never leaves it pointing at a stale callback.
++    val currentEntryClick = rememberUpdatedState(onEntryClick)
++    val currentEntryLongClick = rememberUpdatedState(onEntryLongClick)
++    val listAdapter = remember {
++        FileListAdapter(
++            { currentEntryClick.value(it) },
++            { currentEntryLongClick.value(it) },
++        )
++    }
++    // Non-observable holder: the factory runs during composition, so writing snapshot state
++    // there would schedule a pointless recomposition.
++    val recyclerHolder = remember { arrayOfNulls<RecyclerView>(1) }
++    // Rotation recreates the view hierarchy; keep the first visible row across recreation.
++    var firstVisibleRow by rememberSaveable { mutableStateOf(0) }
++    val rowPadding = with(LocalDensity.current) { 4.dp.roundToPx() }
++
++    LaunchedEffect(entries) { listAdapter.submitList(entries) }
++    LaunchedEffect(scrollToTopTick) { recyclerHolder[0]?.scrollToPosition(0) }
++
++    Scaffold(
++        topBar = {
++            TopAppBar(
++                title = {
++                    Column {
++                        Text(
++                            text = title,
++                            style = MaterialTheme.typography.titleMedium,
++                            fontWeight = FontWeight.Bold,
++                            maxLines = 1,
++                        )
++                        Text(
++                            text = subtitle,
++                            style = MaterialTheme.typography.bodySmall,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                            maxLines = 1,
++                        )
++                    }
++                },
++                navigationIcon = {
++                    IconButton(onClick = onBack) {
++                        Icon(
++                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
++                            contentDescription = null,
++                        )
++                    }
++                },
++                actions = {
++                    IconButton(onClick = { menuExpanded = true }) {
++                        Icon(imageVector = Icons.Rounded.MoreVert, contentDescription = null)
++                    }
++                    DropdownMenu(
++                        expanded = menuExpanded,
++                        onDismissRequest = { menuExpanded = false },
++                    ) {
++                        DropdownMenuItem(
++                            text = { Text(stringResource(R.string.file_manager_new_file)) },
++                            leadingIcon = {
++                                Icon(
++                                    imageVector = Icons.AutoMirrored.Rounded.NoteAdd,
++                                    contentDescription = null,
++                                )
++                            },
++                            onClick = {
++                                menuExpanded = false
++                                onNewFile()
++                            },
++                        )
++                        DropdownMenuItem(
++                            text = { Text(stringResource(R.string.file_manager_new_folder)) },
++                            leadingIcon = {
++                                Icon(Icons.Rounded.CreateNewFolder, contentDescription = null)
++                            },
++                            onClick = {
++                                menuExpanded = false
++                                onNewFolder()
++                            },
++                        )
++                        DropdownMenuItem(
++                            text = { Text(stringResource(R.string.file_manager_refresh)) },
++                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
++                            onClick = {
++                                menuExpanded = false
++                                onRefresh()
++                            },
++                        )
++                        DropdownMenuItem(
++                            text = { Text(stringResource(R.string.file_manager_switch_root)) },
++                            leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
++                            onClick = {
++                                menuExpanded = false
++                                onSwitchRoot()
++                            },
++                        )
++                        DropdownMenuItem(
++                            text = { Text(stringResource(R.string.file_manager_show_hidden)) },
++                            leadingIcon = {
++                                Icon(
++                                    imageVector = if (showHidden) {
++                                        Icons.Rounded.Visibility
++                                    } else {
++                                        Icons.Rounded.VisibilityOff
++                                    },
++                                    contentDescription = null,
++                                )
++                            },
++                            trailingIcon = {
++                                if (showHidden) {
++                                    Icon(Icons.Rounded.Check, contentDescription = null)
++                                }
++                            },
++                            onClick = {
++                                menuExpanded = false
++                                onToggleShowHidden()
++                            },
++                        )
++                        if (showAllFilesOption) {
++                            DropdownMenuItem(
++                                text = {
++                                    Text(
++                                        stringResource(R.string.file_manager_open_all_files_settings)
++                                    )
++                                },
++                                onClick = {
++                                    menuExpanded = false
++                                    onOpenAllFilesSettings()
++                                },
++                            )
++                        }
++                    }
++                },
++            )
++        },
++    ) { padding ->
++        Column(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(padding),
++        ) {
++            Text(
++                text = path,
++                style = MaterialTheme.typography.labelMedium,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++                maxLines = 1,
++                // The old TextView used ellipsize="start": keep the deepest segment visible.
++                overflow = TextOverflow.StartEllipsis,
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .padding(horizontal = 16.dp, vertical = 8.dp),
++            )
++            HorizontalDivider()
++            Box(modifier = Modifier.fillMaxSize()) {
++                AndroidView(
++                    modifier = Modifier.fillMaxSize(),
++                    factory = { ctx ->
++                        RecyclerView(ctx).apply {
++                            layoutManager = LinearLayoutManager(ctx)
++                            adapter = listAdapter
++                            isVerticalScrollBarEnabled = true
++                            clipToPadding = false
++                            setPadding(0, rowPadding, 0, rowPadding)
++                            // ListAdapter applies its diff asynchronously, so restoring the
++                            // saved row has to wait for the first batch of items.
++                            val rv = this
++                            val restoreObserver =
++                                object : RecyclerView.AdapterDataObserver() {
++                                    override fun onChanged() = restore()
++
++                                    override fun onItemRangeInserted(
++                                        positionStart: Int,
++                                        itemCount: Int,
++                                    ) = restore()
++
++                                    private fun restore() {
++                                        runCatching {
++                                            listAdapter.unregisterAdapterDataObserver(this)
++                                        }
++                                        if (firstVisibleRow <= 0) return
++                                        // post() keeps the call out of a layout pass.
++                                        rv.post { rv.scrollToPosition(firstVisibleRow) }
++                                    }
++                                }
++                            listAdapter.registerAdapterDataObserver(restoreObserver)
++                            addOnScrollListener(object : RecyclerView.OnScrollListener() {
++                                override fun onScrollStateChanged(
++                                    recyclerView: RecyclerView,
++                                    newState: Int,
++                                ) {
++                                    if (newState == RecyclerView.SCROLL_STATE_IDLE) {
++                                        val position = (recyclerView.layoutManager
++                                                as? LinearLayoutManager)
++                                            ?.findFirstVisibleItemPosition()
++                                        if (position != null && position >= 0) {
++                                            firstVisibleRow = position
++                                        }
++                                    }
++                                }
++                            })
++                            recyclerHolder[0] = this
++                        }
++                    },
++                )
++                if (entries.isEmpty()) {
++                    Text(
++                        text = stringResource(R.string.file_manager_error_list),
++                        style = MaterialTheme.typography.bodyLarge,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier
++                            .align(Alignment.Center)
++                            .padding(24.dp),
++                    )
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/compose/home/HomeScreen.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/compose/home/HomeScreen.kt
+index c7e0be93..3a42c3e4 100644
+--- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/compose/home/HomeScreen.kt
++++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/compose/home/HomeScreen.kt
+@@ -4,6 +4,7 @@
+  */
+ package org.fcitx.fcitx5.android.ui.main.compose.home
+ 
++import android.content.Intent
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+@@ -43,10 +44,12 @@ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.input.nestedscroll.nestedScroll
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+ import org.fcitx.fcitx5.android.R
++import org.fcitx.fcitx5.android.ui.files.FileManagerActivity
+ import org.fcitx.fcitx5.android.ui.main.compose.LocalSettingsNavigator
+ import org.fcitx.fcitx5.android.ui.main.compose.SettingsRoutes
+ import org.fcitx.fcitx5.android.ui.main.compose.components.SectionLabel
+@@ -155,6 +158,7 @@ private val sections = listOf(
+ @Composable
+ fun HomeScreen() {
+     val navigator = LocalSettingsNavigator.current
++    val context = LocalContext.current
+     val scrollBehavior =
+         TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+     val scheme = MaterialTheme.colorScheme
+@@ -200,8 +204,19 @@ fun HomeScreen() {
+             sections.forEach { section ->
+                 item { SectionLabel(stringResource(section.titleRes)) }
+                 items(section.entries, key = { it.route }) { entry ->
+-                    val open = remember(entry.route, navigator) {
+-                        { navigator.navigate(entry.route) }
++                    val open = remember(entry.route, navigator, context) {
++                        {
++                            // The file manager stays its own activity so its built-in editor
++                            // keeps FileManagerActivity as its up-navigation parent. Only its
++                            // chrome has been migrated to Compose.
++                            if (entry.route == SettingsRoutes.FILES) {
++                                context.startActivity(
++                                    Intent(context, FileManagerActivity::class.java)
++                                )
++                            } else {
++                                navigator.navigate(entry.route)
++                            }
++                        }
+                     }
+                     SettingsRow(
+                         title = stringResource(entry.titleRes),
+diff --git a/app/src/main/res/layout/activity_file_manager.xml b/app/src/main/res/layout/activity_file_manager.xml
+deleted file mode 100644
+index 8dea0f45..00000000
+--- a/app/src/main/res/layout/activity_file_manager.xml
++++ /dev/null
+@@ -1,64 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:layout_width="match_parent"
+-    android:layout_height="match_parent"
+-    android:orientation="vertical"
+-    tools:context=".ui.files.FileManagerActivity">
+-
+-    <androidx.appcompat.widget.Toolbar
+-        android:id="@+id/toolbar"
+-        android:layout_width="match_parent"
+-        android:layout_height="?attr/actionBarSize"
+-        android:background="?android:attr/colorPrimary"
+-        android:elevation="4dp"
+-        android:minHeight="?attr/actionBarSize"
+-        app:titleTextColor="?android:attr/textColorPrimary" />
+-
+-    <TextView
+-        android:id="@+id/path"
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:background="?android:attr/colorBackground"
+-        android:clickable="false"
+-        android:ellipsize="start"
+-        android:focusable="false"
+-        android:maxLines="1"
+-        android:paddingStart="16dp"
+-        android:paddingTop="8dp"
+-        android:paddingEnd="16dp"
+-        android:paddingBottom="8dp"
+-        android:textAppearance="?android:attr/textAppearanceSmall"
+-        tools:text="/data/rime" />
+-
+-    <View
+-        android:layout_width="match_parent"
+-        android:layout_height="1dp"
+-        android:background="?android:attr/listDivider" />
+-
+-    <FrameLayout
+-        android:layout_width="match_parent"
+-        android:layout_height="0dp"
+-        android:layout_weight="1">
+-
+-        <androidx.recyclerview.widget.RecyclerView
+-            android:id="@+id/recyclerView"
+-            android:layout_width="match_parent"
+-            android:layout_height="match_parent"
+-            android:clipToPadding="false"
+-            android:paddingTop="4dp"
+-            android:paddingBottom="4dp"
+-            android:scrollbars="vertical" />
+-
+-        <TextView
+-            android:id="@+id/emptyView"
+-            android:layout_width="match_parent"
+-            android:layout_height="match_parent"
+-            android:gravity="center"
+-            android:padding="24dp"
+-            android:text="@string/file_manager_error_list"
+-            android:textAppearance="?android:attr/textAppearanceMedium"
+-            android:visibility="gone" />
+-    </FrameLayout>
+-</LinearLayout>
+diff --git a/docs/settings-compose-migration.md b/docs/settings-compose-migration.md
+index 405c652d..993248da 100644
+--- a/docs/settings-compose-migration.md
++++ b/docs/settings-compose-migration.md
+@@ -28,7 +28,7 @@ The input view (keyboard, candidate bar, popups) is untouched.
+ | Developer | `developer` | ✅ Compose (logs, verbose log, inspector, restart, delete-and-sync, heap dump) |
+ | Theme editor | `theme` | ⏳ legacy (`openNative`) |
+ | Typing stats detail | `stats` | ✅ Compose (`screens/StatsScreen.kt`): palette sheet with per-option previews, custom color (reuses the legacy `HeatmapColorPickerDialog`), tracking switch via `TypingStatsManager.setEnabled`, reset with confirm dialog. The home heatmap card is `home/HeatmapCard.kt` |
+-| File manager | `files` | ⏳ legacy (`openNative`) |
++| File manager | `files` | ✅ Compose chrome (own activity `FileManagerActivity` + `ui/files/FileManagerScreen.kt`): top app bar, overflow menu, path strip and empty state are Compose; the file list rows still use `FileListAdapter` and the built-in editor stays `FileEditorActivity` (unchanged) |
+ | Quick phrase / punctuation / table IM / pinyin dict editors | — | ⏳ legacy (reachable from RawConfig external actions) |
+ 
+ ## Legacy escape hatch
