@@ -1,0 +1,2829 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 21 Nov 2026 11:01:00 +0800
+Subject: [PATCH] =?UTF-8?q?Start=20the=20first=20automatic=20backup=20abou?=
+ =?UTF-8?q?t=20four=20seconds=20after=20launch=20(even=20when=20the=20last?=
+ =?UTF-8?q?=20run=20is=20recent)=20and=20ask=20before=20overwriting=20a=20?=
+ =?UTF-8?q?cloud=20copy=20that=20is=20not=20the=20one=20this=20app=20uploa?=
+ =?UTF-8?q?ded:=20collect=20every=20true=20conflict=20after=20the=20scan?=
+ =?UTF-8?q?=20(a=20different=20cloud=20MD5,=20or=20for=20encrypted=20backu?=
+ =?UTF-8?q?ps=20a=20cloud=20mtime=20later=20than=20our=20upload),=20show?=
+ =?UTF-8?q?=20a=20global=20=E5=A4=87=E4=BB=BD=E5=86=B2=E7=AA=81=20dialog?=
+ =?UTF-8?q?=20comparing=20each=20side's=20size,=20times=20and=20MD5=20with?=
+ =?UTF-8?q?=20per-file=20=E8=A6=86=E7=9B=96/=E8=B7=B3=E8=BF=87=20(default?=
+ =?UTF-8?q?=20=E8=B7=B3=E8=BF=87),=20remember=20skip=20decisions=20in=20ba?=
+ =?UTF-8?q?ckup-state.json=20until=20either=20side=20changes,=20and=20cach?=
+ =?UTF-8?q?e=20the=20cloud=20backup=20folders'=20MD5s=20from=20one=20recur?=
+ =?UTF-8?q?sive=20listing=20per=20run=20(refreshed=20with=20any=20addition?=
+ =?UTF-8?q?,=20removal=20or=20change).=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ AGENTS.md                            |   2 +-
+ CHANGELOG.md                         |   5 +
+ CLAUDE.md                            |   2 +-
+ README.md                            |   3 +-
+ app/backup.go                        | 154 ++++-
+ app/backup_page.go                   | 145 +++++
+ app/backup_test.go                   | 416 +++++++++++++
+ app/ops.go                           |  67 +-
+ docs/BACKUP.md                       |  24 +-
+ internal/backup/backup.go            | 460 +++++++++++++-
+ internal/backup/backup_test.go       | 873 +++++++++++++++++++++++++++
+ internal/backup/birthtime_darwin.go  |  20 +
+ internal/backup/birthtime_linux.go   |  30 +
+ internal/backup/birthtime_other.go   |  15 +
+ internal/backup/birthtime_windows.go |  21 +
+ internal/backup/state.go             |  33 +-
+ 16 files changed, 2186 insertions(+), 84 deletions(-)
+ create mode 100644 internal/backup/birthtime_darwin.go
+ create mode 100644 internal/backup/birthtime_linux.go
+ create mode 100644 internal/backup/birthtime_other.go
+ create mode 100644 internal/backup/birthtime_windows.go
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 3030971..5bb9b44 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -98,7 +98,7 @@ Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `play
+ 
+ **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
+ 
+-**Automatic backups (`internal/backup`, `internal/pgp`, `app/backup.go`).** The settings page's 备份 section mirrors chosen local folders into a netdisk folder (`<dest>/<folder name>/<relative path>`), incrementally: `backup.Run` walks a folder, skips a file whose size and mtime are what `backup.State` records under its absolute local path, creates the remote folders it needs through the small `backup.Client` interface (`List`/`Mkdir`/`Upload`, adapted from `*baidu.Client` in `app/backup.go`), uploads up to `Parallel` files at once with the app's upload connection count, and reports progress from worker goroutines (the app coalesces it through `a.update`). Encrypted runs stream each file through `pgp.Encrypt` into a temp file in `os.TempDir()`, upload it as `<name>.gpg`, and remove it even on failure. The engine never deletes anything, collects per-file errors instead of aborting, and leaves a failed file out of the state so the next run retries it. State lives in `backup-state.json` under the user data dir (`backupStoreDir` points tests at a temp folder; nothing is written when signed in to the fake netdisk); the passphrase is not in `settings.json` but sealed with a keyring key in `backup-key.enc` (`backup-key.key` when there is no keyring) by `app/backup_key.go`, a second file/key pair so that signing out — which clears the session's — does not lose it. `app/backup.go` schedules runs (`time.AfterFunc` → `a.update`, first run a couple of minutes after launch, then every interval, one at a time, cancelled on sign-out/quit/settings change) and `app/backup_page.go` draws the section. `internal/pgp` encrypts with a passphrase only — AES-256, iterated+salted SHA-256 S2K, no compression, MDC — so `gpg -d file.gpg` opens the backup on any machine; the Android client writes the same format. `docs/BACKUP.md` is the user-facing description.
++**Automatic backups (`internal/backup`, `internal/pgp`, `app/backup.go`).** The settings page's 备份 section mirrors chosen local folders into a netdisk folder (`<dest>/<folder name>/<relative path>`), incrementally: `backup.Run` walks a folder, skips a file whose size and mtime are what `backup.State` records under its absolute local path, creates the remote folders it needs through the small `backup.Client` interface (`List`/`Mkdir`/`Upload`, adapted from `*baidu.Client` in `app/backup.go`), uploads up to `Parallel` files at once with the app's upload connection count, and reports progress from worker goroutines (the app coalesces it through `a.update`). Encrypted runs stream each file through `pgp.Encrypt` into a temp file in `os.TempDir()`, upload it as `<name>.gpg`, and remove it even on failure. The engine never deletes anything, collects per-file errors instead of aborting, and leaves a failed file out of the state so the next run retries it. State lives in `backup-state.json` under the user data dir (`backupStoreDir` points tests at a temp folder; nothing is written when signed in to the fake netdisk); the passphrase is not in `settings.json` but sealed with a keyring key in `backup-key.enc` (`backup-key.key` when there is no keyring) by `app/backup_key.go`, a second file/key pair so that signing out — which clears the session's — does not lose it. `app/backup.go` schedules runs (`time.AfterFunc` → `a.update`, the first about 4 seconds after launch — opening the app backs up — then every interval, one at a time, cancelled on sign-out/quit/settings change) and `app/backup_page.go` draws the section. Before uploading a file whose cloud copy is not the one this app last uploaded (a different cloud MD5; for encrypted backups a cloud mtime later than the recorded upload), `Run` collects every such conflict and calls `Config.ResolveConflicts` once; the app shows a 备份冲突 modal (global, rendered from `ops.go`'s `dialogs`) with per-file 覆盖/跳过 and remembers 跳过 decisions in `State.Decisions` until either side changes. `State.RemoteMD5` caches the cloud backup folders' hashes, refreshed from one recursive listing per run, and Android keeps the same caches (`remoteMd5`/`decisions`) in its state files; background Android runs skip conflicts silently without remembering them, so the next foreground run asks again. `internal/pgp` encrypts with a passphrase only — AES-256, iterated+salted SHA-256 S2K, no compression, MDC — so `gpg -d file.gpg` opens the backup on any machine; the Android client writes the same format. `docs/BACKUP.md` is the user-facing description.
+ 
+ **Session storage (`internal/auth`).** Credentials are AES-GCM encrypted in `session.enc` under the user data dir. The key lives in `mygo.Secrets` (the system keyring), with a 0600 key-file fallback. macOS ties the keychain's "Always Allow" to the code signature, and an ad-hoc signature changes with every build, so each rebuild asks again unless it is signed with a fixed identity (`-sign`). A real identity turns on the hardened runtime, under which wazero's compiled code (PDFium) is killed: `entitlements.plist` grants `allow-unsigned-executable-memory` for it. Settings are plain JSON (`app/settings.go`).
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5ce1887..c00cd7f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,11 @@
+ - 图片与视频预览改为轻量外部播放器：应用内不再画图片与视频，图片交给 **imv**（下载成 0600 临时文件，退出即删），视频与部分音频交给 **mpv**；文本 / 代码 / Markdown / PDF / MP3·OGG·WAV 仍在应用内看与听。找不到 imv / mpv 时，或右键「打开方式…」，可从检测到的应用里选一个，或用系统文件选择器指定，并按图片 / 视频分别记住（设置「播放与预览」里也能改）。
+ - 视频播放支持网盘转码画质：mpv 里同时提供 原画 与网盘转码的 1080P / 720P / 480P / 360P（按片源高度与会员等级出现），`Ctrl+1…9` 直接切换、`Ctrl+Q` 打开画质菜单，切换时保留当前进度、暂停与倍速。播放列表与分片都由本地回环服务代理（`internal/stream`）：每次加载重新取 m3u8，分片地址过期时自动换新，并绕过转码 CDN 偶发返回给 ffmpeg/libcurl 的坏响应；mpv 只看见回环地址，不接触网盘 Cookie。假网盘补上了 `/api/filemetas` 与 `/api/streaming`、分片端点和带广告令牌的 133 路径，`internal/baidu` 新增 `VideoQualities` / `VideoPlaylist`。
+ 
++- **打开应用即备份 + 同名文件冲突询问**（桌面与 Android）：
++  - 桌面「自动备份」打开且设了间隔后，打开应用约 4 秒就会先跑一次（上次运行的记录再新也会跑，只补传变化），随后按间隔运行；Android 在应用前台打开时（每进程一次）按自动备份配置先跑文件夹、再跑相册。
++  - 上传前发现网盘上已有同名文件、且它不是本机上次上传的那一份时（明文按 MD5 判断；加密备份的云端 MD5 是 `.gpg` 密文，改用云端修改时间晚于本机上次上传时间来判断），先弹「备份冲突」：逐项列出本机与云端的大小、修改 / 创建时间与 MD5 前 12 位，逐行选「覆盖」（上传本机版本）或「跳过」（保留云端版本），也可「全部覆盖」「全部跳过」（默认跳过）；取消会停止整次备份。跳过的决定缓存在状态文件里，本机或云端任意一侧再变化才重新询问；本机自己改过、云端仍是上次上传那份的文件不算冲突，按增量直接覆盖。
++  - 每次运行开始时递归列一次网盘备份目录，把其中每个文件的 MD5 等信息缓存进状态文件（桌面 `backup-state.json` 的 `remote_md5`，Android 的 `remoteMd5`），目录有增删改时整体换成新结果，不留过期条目。
++  - Android 后台（WorkManager 周期任务、界面不可见）遇到冲突一律跳过且不记忆，下次打开应用在前台运行时再询问。详见 [docs/BACKUP.md](docs/BACKUP.md)。
+ - Android 客户端支持应用内检查更新：登录约 30 秒后自动静默检查一次（每小时至多一次，可在「关于」里关闭），「检查更新」手动随时可查；发现新版本弹出对话框显示版本号与更新说明，可选「忽略此版本」「去下载」（浏览器）或「打开 F-Droid」，绝不自动下载或安装。feed 地址构建时注入（默认 `https://software.sparkzh.top/baidunetgo/update.json`），只比较 versionCode，字段缺失或网络失败都静默降级。
+ - 备份新增 **GPG 密钥加密（收件人）与签名**，桌面与 Android 同一套语义：加密方式可选 仅密码 / 收件人密钥 / 密码+密钥——收件人模式下文件用导入的公钥加密（ PKESK ），无需把备份口令交给另一台机器；密码+密钥时两种方式同时可用（同一会话密钥，`gpg -d` 用口令或任一私钥都能解）。打开「签名」后每个上传的 .gpg 都附带本人密钥的 OpenPGP 签名（SHA-256），`gpg -d` 会显示签名校验结果。收件人从公钥文件导入或粘贴（按 key ID 去重、显示身份与短指纹、私钥会被拒收）；签名密钥可导入私钥（导入时先验证口令）或现场生成 RSA-3072 密钥对（公钥可复制 / 存 .asc 发给对方）。桌面端密钥存为用户数据目录的 `backup-recipients.asc` / `backup-signer.asc`（0600），签名口令并入已有的口令密封机制；Android 端存进 Keystore 加密的 `pgp-keys.json.enc`。两端加密核心都用真实 gpg 2.4 做了双向互操作测试（gpg 解我们的输出、验我们的签名；我们解 gpg 的输出、验 gpg 的签名）。桌面 28 项、Android 15 项加密测试全绿；详见 [docs/BACKUP.md](docs/BACKUP.md)。
+ - Android 客户端（`android/`，APK）：Kotlin + Jetpack Compose 的 Material 3 界面（动态取色、深浅色、底部四个标签页、大标题栏），扫码登录；**自动备份文件夹**（系统目录选择器选文件夹、网盘目标目录、间隔、WorkManager 后台定时与前台服务手动运行、实时进度与取消、每个文件夹的上次结果）；**相册备份**可按相册勾选要备份的相册（照片与视频、数量与体积、上次同步时间、全选 / 全不选、仅 WiFi）；两端共用一套备份语义：同样的目录布局（`<备份到>/<文件夹名>/<相对路径>`、相册为 `<备份到>/相册/<相册名>/<文件名>`）、同样的跳过规则与按大小 + 修改时间的增量判断；**加密备份**用与桌面端相同的 OpenPGP 对称加密（AES-256、iterated+salted SHA-256 S2K、不压缩、带 MDC），口令存在 Android Keystore 的 AES/GCM 密钥加密的存储里，网盘上的文件以 `.gpg` 结尾、两端都能用 `gpg -d` 解开；登录凭据与口令同样只用 Keystore 加密保存。`:core`（网盘客户端 / OpenPGP / 备份引擎，纯 JVM、可单测）与 `:app`（界面 / MediaStore / SAF / WorkManager / 前台服务）分工，网盘协议与桌面 Go 端一致（precreate → superfile2 → create 分片上传），用仓库里的 `cmd/fakepand` 假网盘做端到端测试、用本机 `gpg` 双向验证加密。构建、签名与限制见 [docs/ANDROID.md](docs/ANDROID.md)，接口约定见 `android/docs/CORE-API.md`。
+diff --git a/CLAUDE.md b/CLAUDE.md
+index c5cd625..2d23fd3 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -98,7 +98,7 @@ Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `play
+ 
+ **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
+ 
+-**Automatic backups (`internal/backup`, `internal/pgp`, `app/backup.go`).** The settings page's 备份 section mirrors chosen local folders into a netdisk folder (`<dest>/<folder name>/<relative path>`), incrementally: `backup.Run` walks a folder, skips a file whose size and mtime are what `backup.State` records under its absolute local path, creates the remote folders it needs through the small `backup.Client` interface (`List`/`Mkdir`/`Upload`, adapted from `*baidu.Client` in `app/backup.go`), uploads up to `Parallel` files at once with the app's upload connection count, and reports progress from worker goroutines (the app coalesces it through `a.update`). Encrypted runs stream each file through `pgp.Encrypt` into a temp file in `os.TempDir()`, upload it as `<name>.gpg`, and remove it even on failure. The engine never deletes anything, collects per-file errors instead of aborting, and leaves a failed file out of the state so the next run retries it. State lives in `backup-state.json` under the user data dir (`backupStoreDir` points tests at a temp folder; nothing is written when signed in to the fake netdisk); the passphrase is not in `settings.json` but sealed with a keyring key in `backup-key.enc` (`backup-key.key` when there is no keyring) by `app/backup_key.go`, a second file/key pair so that signing out — which clears the session's — does not lose it. `app/backup.go` schedules runs (`time.AfterFunc` → `a.update`, first run a couple of minutes after launch, then every interval, one at a time, cancelled on sign-out/quit/settings change) and `app/backup_page.go` draws the section. `internal/pgp` encrypts with a passphrase only — AES-256, iterated+salted SHA-256 S2K, no compression, MDC — so `gpg -d file.gpg` opens the backup on any machine; the Android client writes the same format. `docs/BACKUP.md` is the user-facing description.
++**Automatic backups (`internal/backup`, `internal/pgp`, `app/backup.go`).** The settings page's 备份 section mirrors chosen local folders into a netdisk folder (`<dest>/<folder name>/<relative path>`), incrementally: `backup.Run` walks a folder, skips a file whose size and mtime are what `backup.State` records under its absolute local path, creates the remote folders it needs through the small `backup.Client` interface (`List`/`Mkdir`/`Upload`, adapted from `*baidu.Client` in `app/backup.go`), uploads up to `Parallel` files at once with the app's upload connection count, and reports progress from worker goroutines (the app coalesces it through `a.update`). Encrypted runs stream each file through `pgp.Encrypt` into a temp file in `os.TempDir()`, upload it as `<name>.gpg`, and remove it even on failure. The engine never deletes anything, collects per-file errors instead of aborting, and leaves a failed file out of the state so the next run retries it. State lives in `backup-state.json` under the user data dir (`backupStoreDir` points tests at a temp folder; nothing is written when signed in to the fake netdisk); the passphrase is not in `settings.json` but sealed with a keyring key in `backup-key.enc` (`backup-key.key` when there is no keyring) by `app/backup_key.go`, a second file/key pair so that signing out — which clears the session's — does not lose it. `app/backup.go` schedules runs (`time.AfterFunc` → `a.update`, the first about 4 seconds after launch — opening the app backs up — then every interval, one at a time, cancelled on sign-out/quit/settings change) and `app/backup_page.go` draws the section. Before uploading a file whose cloud copy is not the one this app last uploaded (a different cloud MD5; for encrypted backups a cloud mtime later than the recorded upload), `Run` collects every such conflict and calls `Config.ResolveConflicts` once; the app shows a 备份冲突 modal (global, rendered from `ops.go`'s `dialogs`) with per-file 覆盖/跳过 and remembers 跳过 decisions in `State.Decisions` until either side changes. `State.RemoteMD5` caches the cloud backup folders' hashes, refreshed from one recursive listing per run, and Android keeps the same caches (`remoteMd5`/`decisions`) in its state files; background Android runs skip conflicts silently without remembering them, so the next foreground run asks again. `internal/pgp` encrypts with a passphrase only — AES-256, iterated+salted SHA-256 S2K, no compression, MDC — so `gpg -d file.gpg` opens the backup on any machine; the Android client writes the same format. `docs/BACKUP.md` is the user-facing description.
+ 
+ **Session storage (`internal/auth`).** Credentials are AES-GCM encrypted in `session.enc` under the user data dir. The key lives in `mygo.Secrets` (the system keyring), with a 0600 key-file fallback. macOS ties the keychain's "Always Allow" to the code signature, and an ad-hoc signature changes with every build, so each rebuild asks again unless it is signed with a fixed identity (`-sign`). A real identity turns on the hardened runtime, under which wazero's compiled code (PDFium) is killed: `entitlements.plist` grants `allow-unsigned-executable-memory` for it. Settings are plain JSON (`app/settings.go`).
+ 
+diff --git a/README.md b/README.md
+index f39c125..4f371d4 100644
+--- a/README.md
++++ b/README.md
+@@ -28,7 +28,8 @@
+   - 结果行右键可以打开预览（图片用 imv）、在文件夹中显示、复制路径
+ - **挂载目录**（Linux）：在「挂载」页选一个网盘文件夹和一个空的本地文件夹，用 FUSE 把它挂到本机（只读），文件管理器、播放器、编辑器都能直接打开网盘里的文件，不必先下载；挂载点必须有 `fuse3` 与 `/dev/fuse`，退出登录或关闭应用时自动卸载，可设为启动后自动挂载。只读是刻意的：写入要先解决网盘的替换、回收站与并发改名语义，这一版不做
+ - **传输**：多连接分块下载、断点续传、过期链接自动刷新；上传支持秒传与分片；拖文件进窗口即上传
+-- **自动备份文件夹**（设置「备份」）：把任意多个本机文件夹按 15 分钟 / 30 分钟 / 1 小时 / 6 小时 / 24 小时的间隔（或仅手动）镜像到网盘的一个目录（默认 `/备份`），只传新增和改动过的文件（按大小与修改时间判断），可随时「立即备份」或取消，进度与上次结果就在设置页里；网盘上按需要建目录，从不删除两边的文件
++- **自动备份文件夹**（设置「备份」）：把任意多个本机文件夹按 15 分钟 / 30 分钟 / 1 小时 / 6 小时 / 24 小时的间隔（或仅手动）镜像到网盘的一个目录（默认 `/备份`），只传新增和改动过的文件（按大小与修改时间判断），**打开应用约 4 秒后自动先跑一次**，可随时「立即备份」或取消，进度与上次结果就在设置页里；网盘上按需要建目录，从不删除两边的文件
++  - **内容不同的同名文件先询问**：云端已有同名文件、但内容不是本机上次上传的那份时（加密备份看云端 `.gpg` 的修改时间），先弹「备份冲突」列表，逐项比较本机与云端的大小、修改 / 创建时间与 MD5，逐行选「覆盖」或「跳过」（可全部覆盖 / 全部跳过，默认跳过）；跳过的决定会缓存，本机或云端再变化才会重新询问
+   - **加密备份**：打开后每个文件在本地流式加密再上传，名字变成 `xxx.jpg.gpg`，口令只存在系统钥匙串里（取不到时用 0600 的加密文件），不写进设置、也不随备份上传；格式是标准 OpenPGP 对称加密（AES-256、iterated+salted SHA-256 S2K、不压缩、带完整性校验），在任何装了 GnuPG 的机器上用 `gpg -d` 就能解开，和 Android 端的备份互相通用，细节见 [docs/BACKUP.md](docs/BACKUP.md)
+ - **自动调优**：按实测依次选出下载线路、每个文件的连接数、块大小、同时传输的文件数和上传连接数，每种会员等级每周测一次；连接数也可以手动指定
+ - **跟系统配合**：只运行一个实例，Dock 图标显示传输数和进度，传输时不让电脑休眠，完成后发通知（点开定位到文件），断网或睡眠时传输排队，恢复后接着传；网盘请求和扫码登录跟随系统代理与 PAC
+diff --git a/app/backup.go b/app/backup.go
+index f61b943..360490e 100644
+--- a/app/backup.go
++++ b/app/backup.go
+@@ -42,10 +42,11 @@ const (
+ 	backupKeysPlaceholder = "recipient-keys"
+ )
+ 
+-// backupFirstDelay is how long after signing in the first automatic run
+-// waits, so that a launch is not slowed down by it. A shorter interval
+-// wins; tests shorten it.
+-var backupFirstDelay = 2 * time.Minute
++// backupFirstDelay is how long after launch the first automatic run waits:
++// long enough that the window comes up and the first frames are not slowed
++// down by a backup of everything, short enough that opening the app is
++// enough to have it backed up. A shorter interval wins; tests shorten it.
++var backupFirstDelay = 4 * time.Second
+ 
+ // backupPickFolders asks for the local folders to back up; a variable so
+ // tests can stand in for the native chooser. It runs on a goroutine.
+@@ -101,7 +102,10 @@ func (b backupClient) List(ctx context.Context, dir string) ([]backup.RemoteFile
+ 	}
+ 	out := make([]backup.RemoteFile, 0, len(files))
+ 	for _, f := range files {
+-		out = append(out, backup.RemoteFile{Name: f.Name, Size: f.Size, MD5: f.MD5, IsDir: f.IsDir})
++		out = append(out, backup.RemoteFile{
++			Name: f.Name, Size: f.Size, MD5: f.MD5, IsDir: f.IsDir,
++			CTime: f.Ctime, MTime: f.Mtime,
++		})
+ 	}
+ 	return out, nil
+ }
+@@ -125,6 +129,11 @@ type backupState struct {
+ 	next     time.Time          // when that timer fires, zero for none
+ 	loaded   bool               // backup-state.json was read
+ 	st       *backup.State      // what was backed up, as the engine keeps it
++	// launchPending marks that backup-state.json was read at launch: the
++	// first timer arranged afterwards runs soon after the app opens, even
++	// when the last run is recent. It is consumed once, by the first timer
++	// actually arranged.
++	launchPending bool
+ 
+ 	// What the last completed run did, as the page shows it and the state
+ 	// file keeps it.
+@@ -134,6 +143,11 @@ type backupState struct {
+ 	failed   int
+ 	errs     []string // per-file errors of the last run
+ 	lastErr  string   // why the whole last run failed, when it did
++	// conflictCount and conflictSkipped are what the last run found of the
++	// files whose netdisk copy changed meanwhile: how many, and how many of
++	// them were left as they are.
++	conflictCount   int
++	conflictSkipped int
+ 
+ 	// folderFiles and folderAt are how many files the state knows of each
+ 	// local folder, and when that folder was last backed up, by cleaned
+@@ -203,6 +217,15 @@ type backupState struct {
+ 
+ 	// detailsOpen is the 查看详情 dialog of the last run's errors.
+ 	detailsOpen bool
++
++	// The 备份冲突 question of the run under way: the conflicts the engine
++	// found, the choice per conflict, the channel the answer goes back on,
++	// and whether the modal shows. The modal is drawn globally, above every
++	// page, as the run may be automatic and the user anywhere.
++	conflicts       []backup.Conflict
++	conflictChoices []backup.Action
++	conflictReply   chan []backup.Action
++	conflictOpen    bool
+ }
+ 
+ // backupStateFile is what backup-state.json holds: the engine's record of
+@@ -218,6 +241,11 @@ type backupStateFile struct {
+ 	LastError string                    `json:"last_error,omitempty"`
+ 	Errors    []string                  `json:"errors,omitempty"`
+ 	Folders   map[string]backupFolderAt `json:"folders,omitempty"`
++	// Conflicts and ConflictSkipped are what the last run found of the files
++	// whose netdisk copy changed meanwhile. They are optional, so an older
++	// build reads a state file without them.
++	Conflicts       int `json:"conflicts,omitempty"`
++	ConflictSkipped int `json:"conflict_skipped,omitempty"`
+ }
+ 
+ // backupFolderAt is what the state file keeps of one local folder: how many
+@@ -592,6 +620,10 @@ func (a *App) backupFileLoaded() {
+ 	}
+ 	if f, ok := readBackupStateFile(p); ok {
+ 		a.applyBackupStateFile(f)
++		// The state file was there: the app was opened with backups
++		// configured, so the first run arranged from now goes soon rather
++		// than at the end of the interval.
++		b.launchPending = true
+ 		return
+ 	}
+ 	b.st = backup.NewState()
+@@ -608,6 +640,7 @@ func (a *App) applyBackupStateFile(f backupStateFile) {
+ 	b.st = &f.State
+ 	b.lastRun = f.LastRun
+ 	b.uploaded, b.skipped, b.failed = f.Uploaded, f.Skipped, f.Failed
++	b.conflictCount, b.conflictSkipped = f.Conflicts, f.ConflictSkipped
+ 	b.lastErr = f.LastError
+ 	b.errs = f.Errors
+ 	b.folderFiles = map[string]int{}
+@@ -651,16 +684,24 @@ func (a *App) saveBackupState() {
+ 		for remote, md5 := range b.st.RemoteMD5 {
+ 			st.RemoteMD5[remote] = md5
+ 		}
++		// The decisions about conflicts are the engine's; they are carried
++		// over so that a conflict settled once is not asked about again.
++		st.Decisions = make(map[string]backup.Decision, len(b.st.Decisions))
++		for key, d := range b.st.Decisions {
++			st.Decisions[key] = d
++		}
+ 	}
+ 	f := backupStateFile{
+-		State:     *st,
+-		LastRun:   b.lastRun,
+-		Uploaded:  b.uploaded,
+-		Skipped:   b.skipped,
+-		Failed:    b.failed,
+-		LastError: b.lastErr,
+-		Errors:    b.errs,
+-		Folders:   map[string]backupFolderAt{},
++		State:           *st,
++		LastRun:         b.lastRun,
++		Uploaded:        b.uploaded,
++		Skipped:         b.skipped,
++		Failed:          b.failed,
++		LastError:       b.lastErr,
++		Errors:          b.errs,
++		Folders:         map[string]backupFolderAt{},
++		Conflicts:       b.conflictCount,
++		ConflictSkipped: b.conflictSkipped,
+ 	}
+ 	for local := range b.folderAt {
+ 		f.Folders[local] = backupFolderAt{Files: b.folderFiles[local], At: b.folderAt[local]}
+@@ -826,6 +867,9 @@ func (a *App) startBackup(manual bool) bool {
+ 	}
+ 	st := b.st
+ 	report := a.backupReporter()
++	// The files whose netdisk copy changed since the last upload are asked
++	// about once per run, after its scan and before anything is sent.
++	cfg.ResolveConflicts = a.resolveBackupConflicts
+ 
+ 	go func() {
+ 		res, err := backup.Run(ctx, cl, cfg, st, pass, report)
+@@ -873,11 +917,15 @@ func (a *App) finishedBackup(s *session, cfg backup.Config, res backup.Result, e
+ 	b := &a.backup
+ 	b.running, b.cancel = false, nil
+ 	b.progress = backup.Progress{}
++	// A run never leaves its conflict question behind: it was answered, the
++	// run was canceled, or it failed before asking.
++	b.conflicts, b.conflictChoices, b.conflictReply, b.conflictOpen = nil, nil, nil, false
+ 	canceled := errors.Is(err, context.Canceled)
+ 	if !canceled {
+ 		now := time.Now()
+ 		b.lastRun = now
+ 		b.uploaded, b.skipped, b.failed = res.Uploaded, res.Skipped, res.Failed
++		b.conflictCount, b.conflictSkipped = res.Conflicts, res.ConflictSkipped
+ 		b.errs = backupErrorStrings(res.Errors)
+ 		b.lastErr = ""
+ 		if err != nil {
+@@ -910,6 +958,9 @@ func (a *App) finishedBackup(s *session, cfg backup.Config, res backup.Result, e
+ 		if res.Failed > 0 {
+ 			msg += "，失败 " + itoa(res.Failed) + " 个"
+ 		}
++		if res.Conflicts > 0 {
++			msg += "，冲突 " + itoa(res.Conflicts) + " 个（跳过 " + itoa(res.ConflictSkipped) + " 个）"
++		}
+ 		if cfg.Encrypt {
+ 			msg += "，已加密（" + a.backupEncryptSummary() + "）"
+ 		}
+@@ -954,6 +1005,69 @@ func (a *App) cancelBackup() {
+ 	}
+ }
+ 
++// resolveBackupConflicts asks what to do with the files whose netdisk copy
++// changed since the last upload: it opens the 备份冲突 modal on the UI thread
++// and waits for its answer, or for the run to be canceled. Every file
++// defaults to 跳过, the choice that loses nothing. It is the engine's
++// Config.ResolveConflicts, which the engine calls on a goroutine of its own,
++// so all it touches is written back through a.update.
++func (a *App) resolveBackupConflicts(ctx context.Context, cs []backup.Conflict) ([]backup.Action, error) {
++	choices := make([]backup.Action, len(cs))
++	for i := range choices {
++		choices[i] = backup.Skip
++	}
++	// Buffered, so that the answer never blocks the UI thread, even when the
++	// run was canceled at the same moment.
++	reply := make(chan []backup.Action, 1)
++	a.update(func() {
++		if ctx.Err() != nil {
++			return // the run was canceled before the question was shown
++		}
++		b := &a.backup
++		b.conflicts = cs
++		b.conflictChoices = choices
++		b.conflictReply = reply
++		b.conflictOpen = true
++	})
++	select {
++	case got := <-reply:
++		return got, nil
++	case <-ctx.Done():
++		// The dialog, if it was shown, closes with the run; nothing is left
++		// waiting on a reply no one will send.
++		a.update(func() {
++			b := &a.backup
++			b.conflicts, b.conflictChoices, b.conflictReply = nil, nil, nil
++			b.conflictOpen = false
++		})
++		return nil, ctx.Err()
++	}
++}
++
++// answerBackupConflicts hands the choices made in the 备份冲突 modal to the run
++// waiting for them and closes the modal.
++func (a *App) answerBackupConflicts(choices []backup.Action) {
++	b := &a.backup
++	if b.conflictReply != nil {
++		select {
++		case b.conflictReply <- choices:
++		default:
++			// A run that is already gone takes no answer.
++		}
++	}
++	b.conflicts, b.conflictChoices, b.conflictReply = nil, nil, nil
++	b.conflictOpen = false
++}
++
++// cancelBackupConflicts closes the 备份冲突 modal and stops the run it belongs
++// to: 取消 and Escape mean stop this backup, not skip every conflict.
++func (a *App) cancelBackupConflicts() {
++	b := &a.backup
++	b.conflicts, b.conflictChoices, b.conflictReply = nil, nil, nil
++	b.conflictOpen = false
++	a.cancelBackup()
++}
++
+ // applyBackupSettings saves the backup settings and lets the scheduler
+ // follow them; a run under way is stopped, as what it backs up or how may
+ // have changed.
+@@ -1027,6 +1141,14 @@ func (a *App) restartBackupTimer() {
+ 	a.backupFileLoaded()
+ 	d := iv
+ 	switch {
++	case a.backup.launchPending:
++		// The app was opened with backups configured: one run goes soon
++		// after the launch, even when the last run is recent. Consuming the
++		// flag here — after the early returns that arrange nothing — is what
++		// makes it exactly once: a later settings change or finished run
++		// takes the interval logic below.
++		d = min(iv, backupFirstDelay)
++		a.backup.launchPending = false
+ 	case a.backup.lastRun.IsZero():
+ 		// The first run waits a moment, so a launch is not slowed down by
+ 		// a backup of everything.
+@@ -1078,6 +1200,9 @@ func (a *App) backupTimerFired() {
+ func (a *App) backupStatus() string {
+ 	b := &a.backup
+ 	if b.running {
++		if b.conflictOpen {
++			return "等待确认 " + itoa(len(b.conflicts)) + " 个备份冲突…"
++		}
+ 		p := b.progress
+ 		if p.Files == 0 {
+ 			return "正在扫描文件…"
+@@ -1104,6 +1229,9 @@ func (a *App) backupStatus() string {
+ 	if b.failed > 0 {
+ 		detail += " · 失败 " + itoa(b.failed) + " 个"
+ 	}
++	if b.conflictCount > 0 {
++		detail += " · 冲突 " + itoa(b.conflictCount) + " 个（跳过 " + itoa(b.conflictSkipped) + " 个）"
++	}
+ 	if len(b.errs) > 0 {
+ 		detail += " · 有错误"
+ 	}
+diff --git a/app/backup_page.go b/app/backup_page.go
+index 58e15c6..c1e43c5 100644
+--- a/app/backup_page.go
++++ b/app/backup_page.go
+@@ -2,8 +2,10 @@ package app
+ 
+ import (
+ 	"os"
++	"path"
+ 	"path/filepath"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/egoist/mygo/ui"
+ 
+@@ -744,3 +746,146 @@ func (a *App) saveBackupPassphrase() {
+ func (a *App) runBackupNow() {
+ 	a.startBackup(true)
+ }
++
++// backupConflictModal draws the 备份冲突 question of the run under way, above
++// every page and dialog: an automatic run may find conflicts while the user
++// is anywhere. Each file defaults to 跳过, the choice that loses nothing;
++// 开始上传 sends the choices to the run, and 取消, Escape or a click on the
++// backdrop stop the run instead.
++func (a *App) backupConflictModal(c *ui.Context, t *ui.Theme, p *palette) {
++	b := &a.backup
++	if !b.conflictOpen || len(b.conflictChoices) != len(b.conflicts) {
++		return
++	}
++	cs := b.conflicts
++	answered, stopping := false, false
++	modal := ui.Modal(c, &b.conflictOpen, func() {
++		dialogTitle(c, t, "备份冲突",
++			"云端已有 "+itoa(len(cs))+" 个同名但内容不同的文件：覆盖=上传本机版本，跳过=保留云端版本")
++		ui.Column(c).Width(580).Gap(12).Children(func() {
++			backupConflictBulkRow(c, t, p, b)
++			// About 320 DIP of list, less when there are only a few files
++			// so that the question does not sit in a sea of empty panel.
++			height := float32(320)
++			if h := float32(len(cs)) * 84; h < height {
++				height = max(h, 96)
++			}
++			ui.Scroll(c).Height(height).Children(func() {
++				ui.Column(c).Gap(12).Padding(4, 0).Children(func() {
++					for i := range cs {
++						i := i
++						backupConflictRow(c, t, p, cs[i], &b.conflictChoices[i])
++					}
++				})
++			})
++			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
++				if pill(c, t, p, "", "取消（停止本次备份）", false).Clicked() {
++					stopping = true
++				}
++				if pill(c, t, p, "upload", "开始上传", true).AutoFocus().Clicked() {
++					answered = true
++				}
++			})
++		})
++	})
++	switch {
++	case answered:
++		a.answerBackupConflicts(append([]backup.Action(nil), b.conflictChoices...))
++	case stopping || modal.Dismissed():
++		a.cancelBackupConflicts()
++	}
++}
++
++// backupConflictBulkRow sets every conflict's choice at once, and counts the
++// choices made so far.
++func backupConflictBulkRow(c *ui.Context, t *ui.Theme, p *palette, b *backupState) {
++	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
++		if pill(c, t, p, "", "全部覆盖", false).Clicked() {
++			for i := range b.conflictChoices {
++				b.conflictChoices[i] = backup.Overwrite
++			}
++		}
++		if pill(c, t, p, "", "全部跳过", false).Clicked() {
++			for i := range b.conflictChoices {
++				b.conflictChoices[i] = backup.Skip
++			}
++		}
++		over, skip := backupChoiceCounts(b.conflictChoices)
++		ui.Text(c, "将覆盖 "+itoa(over)+" 个，跳过 "+itoa(skip)+" 个").
++			FontSize(11).TextColor(t.TextMuted).SingleLine()
++	})
++}
++
++// backupChoiceCounts counts how many conflicts would be overwritten and how
++// many skipped.
++func backupChoiceCounts(choices []backup.Action) (overwrite, skip int) {
++	for _, choice := range choices {
++		if choice == backup.Overwrite {
++			overwrite++
++		} else {
++			skip++
++		}
++	}
++	return overwrite, skip
++}
++
++// backupConflictRow is one file of the 备份冲突 modal: its name and relative
++// path, what the local and the cloud copy are, and the 覆盖/跳过 choice at its
++// end. The cloud side notes that an encrypted backup's copy is .gpg
++// ciphertext, so its size and MD5 are the encrypted ones.
++func backupConflictRow(c *ui.Context, t *ui.Theme, p *palette, cf backup.Conflict, choice *backup.Action) {
++	now := time.Now()
++	cloud := "云端 · " + humanSize(cf.RemoteSize) +
++		" · 创建 " + backupConflictWhen(cf.RemoteCreated, now) +
++		" · 修改 " + backupConflictWhen(cf.RemoteModTime, now) +
++		" · MD5 " + backupMD5Prefix(cf.RemoteMD5)
++	if cf.Encrypted {
++		cloud += " · .gpg 密文"
++	}
++	rel := filepath.ToSlash(cf.Rel)
++	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
++		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
++			ui.Text(c, path.Base(rel)).SingleLine().Shrink(1)
++			if rel != path.Base(rel) {
++				// The folder within the backed-up one, when there is one.
++				ui.Text(c, rel).FontSize(11).TextColor(t.TextMuted).SingleLine()
++			}
++			ui.Text(c, "本机 · "+humanSize(cf.LocalSize)+
++				" · 修改 "+backupConflictWhen(cf.LocalModTime, now)+
++				" · MD5 "+backupMD5Prefix(cf.LocalMD5)).
++				FontSize(11).TextColor(t.TextMuted).SingleLine()
++			ui.Text(c, cloud).FontSize(11).TextColor(t.TextMuted).SingleLine()
++		})
++		chosen := 0 // 覆盖
++		if *choice == backup.Skip {
++			chosen = 1
++		}
++		segmented(c, t, p, &chosen, "覆盖", "跳过").Shrink(0)
++		if chosen == 0 {
++			*choice = backup.Overwrite
++		} else {
++			*choice = backup.Skip
++		}
++	})
++}
++
++// backupConflictWhen writes one of the conflict dialog's times, a dash for a
++// time the netdisk did not give.
++func backupConflictWhen(at, now time.Time) string {
++	if at.IsZero() {
++		return "—"
++	}
++	return stampTime(at.Unix(), now)
++}
++
++// backupMD5Prefix writes an MD5 as the conflict dialog shows it: its first
++// twelve hex digits, or a dash when the netdisk gave none.
++func backupMD5Prefix(sum string) string {
++	if sum == "" {
++		return "—"
++	}
++	if len(sum) > 12 {
++		return sum[:12]
++	}
++	return sum
++}
+diff --git a/app/backup_test.go b/app/backup_test.go
+index 5314311..485615c 100644
+--- a/app/backup_test.go
++++ b/app/backup_test.go
+@@ -13,6 +13,7 @@ import (
+ 	"github.com/egoist/mygo/ui"
+ 
+ 	"github.com/pengstem/baidunetgo/internal/backup"
++	"github.com/pengstem/baidunetgo/internal/fakepan"
+ 	"github.com/pengstem/baidunetgo/internal/pgp"
+ )
+ 
+@@ -868,3 +869,418 @@ func TestBackupRunPromptsForMissingPieces(t *testing.T) {
+ 		t.Errorf("no 收件人 dialog was opened; recOpen %v", a.backup.recOpen)
+ 	}
+ }
++
++// backupRunOnce runs the backup by hand and waits for it to finish.
++func backupRunOnce(t *testing.T, a *App, tt *ui.Tester) {
++	t.Helper()
++	a.runBackupNow()
++	waitBackupDone(t, tt, a)
++}
++
++// backupTrueConflict backs the tree up once, then makes one file a true
++// conflict: another device replaced the netdisk copy, and the local file
++// changed as well. It returns the local tree and the netdisk path.
++func backupTrueConflict(t *testing.T, a *App, tt *ui.Tester, srv *fakepan.Server) (local, remote string) {
++	t.Helper()
++	local, _ = backupLocalTree(t)
++	a.settings.Backup = backupSettings{Dest: "/备份", Folders: []backup.Folder{{Local: local}}}
++	a.applyBackupSettings()
++	backupRunOnce(t, a, tt)
++	if a.backup.lastErr != "" {
++		t.Fatalf("the first run failed: %s", a.backup.lastErr)
++	}
++	if a.backup.uploaded == 0 {
++		t.Fatal("the first run uploaded nothing")
++	}
++	remote = "/备份/" + filepath.Base(local) + "/a.txt"
++	// Another device writes its own version of the file...
++	srv.Add(fakepan.Node{Path: remote, Data: []byte("另一台设备写的版本")})
++	// ...and the local one changes here meanwhile.
++	if err := os.WriteFile(filepath.Join(local, "a.txt"), []byte("本机改过的版本"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	return local, remote
++}
++
++// waitBackupRun watches a run to its end, reporting whether the conflict
++// question was ever shown while it went on.
++func waitBackupRun(t *testing.T, tt *ui.Tester, a *App) (asked bool) {
++	t.Helper()
++	deadline := time.Now().Add(10 * time.Second)
++	for {
++		if a.backup.conflictOpen {
++			asked = true
++		}
++		if !a.backup.running {
++			return asked
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("the backup run never finished")
++		}
++		time.Sleep(5 * time.Millisecond)
++		tt.Advance(20 * time.Millisecond)
++	}
++}
++
++// TestBackupConflictOverwrite makes a true conflict — both the netdisk copy
++// and the local file changed — checks the 备份冲突 question, and answers
++// 全部覆盖 + 开始上传: the local version replaces the cloud one.
++func TestBackupConflictOverwrite(t *testing.T) {
++	backupTestDirs(t)
++	a, tt, srv := signedIn(t)
++	_, remote := backupTrueConflict(t, a, tt, srv)
++
++	a.runBackupNow()
++	waitUntil(t, tt, "the 备份冲突 question", func() bool { return a.backup.conflictOpen })
++	tt.Advance(200 * time.Millisecond)
++	if !tt.HasText("备份冲突") {
++		t.Errorf("no 备份冲突 title; texts %q", tt.Texts())
++	}
++	if !tt.HasText("a.txt") {
++		t.Errorf("the conflicting file is not named; texts %q", tt.Texts())
++	}
++	if !tt.HasText("本机 · ") || !tt.HasText("云端 · ") {
++		t.Errorf("no local-vs-cloud comparison; texts %q", tt.Texts())
++	}
++	if got := len(a.backup.conflictChoices); got != 1 || a.backup.conflictChoices[0] != backup.Skip {
++		t.Fatalf("choices %v, want one default skip", a.backup.conflictChoices)
++	}
++	save(t, tt, "settings-backup-conflict")
++
++	if err := tt.Click("全部覆盖"); err != nil {
++		t.Fatal(err)
++	}
++	tt.Advance(200 * time.Millisecond)
++	if got := a.backup.conflictChoices[0]; got != backup.Overwrite {
++		t.Fatalf("全部覆盖 left the choice %v", got)
++	}
++	if err := tt.Click("开始上传"); err != nil {
++		t.Fatal(err)
++	}
++	waitBackupDone(t, tt, a)
++	if a.backup.lastErr != "" {
++		t.Fatalf("the run failed: %s", a.backup.lastErr)
++	}
++	if got, want := string(srv.Data(remote)), "本机改过的版本"; got != want {
++		t.Errorf("the netdisk copy is %q, want the local version %q", got, want)
++	}
++	if a.backup.conflictCount != 1 || a.backup.conflictSkipped != 0 {
++		t.Errorf("the run reports %d conflicts, %d skipped, want 1 and 0",
++			a.backup.conflictCount, a.backup.conflictSkipped)
++	}
++	if a.backup.conflictOpen || a.backup.conflictReply != nil || a.backup.conflicts != nil {
++		t.Errorf("the question was left behind: open %v reply %v conflicts %v",
++			a.backup.conflictOpen, a.backup.conflictReply, a.backup.conflicts)
++	}
++	// The summary names the conflict.
++	if got := a.backupStatus(); !strings.Contains(got, "冲突 1 个（跳过 0 个）") {
++		t.Errorf("the summary is %q, want it to count the conflict", got)
++	}
++	a.router.Push("/settings")
++	waitFor(t, tt, "备份到")
++	scrollToShow(t, tt, "备份状态")
++	if !tt.HasText("冲突 1 个（跳过 0 个）") {
++		t.Errorf("the 备份状态 row does not count the conflict; texts %q", tt.Texts())
++	}
++}
++
++// TestBackupConflictAutomatic checks that an automatic run asks about a true
++// conflict too, with the question over whatever page the user is on, and that
++// answering it lets the run upload.
++func TestBackupConflictAutomatic(t *testing.T) {
++	backupTestDirs(t)
++	a, tt, srv := signedIn(t)
++	t.Cleanup(a.stopBackup)
++	_, remote := backupTrueConflict(t, a, tt, srv)
++
++	// 自动备份 is on and the last run was long enough ago that the next one
++	// is due at once, as on a later launch.
++	a.backup.lastRun = time.Now().Add(-2 * time.Hour)
++	a.settings.Backup.Auto = true
++	a.settings.Backup.Interval = 60
++	a.applyBackupSettings()
++	waitUntil(t, tt, "the automatic run's 备份冲突 question", func() bool { return a.backup.conflictOpen })
++	tt.Advance(200 * time.Millisecond)
++	if !tt.HasText("备份冲突") {
++		t.Errorf("the automatic run asked no question; texts %q", tt.Texts())
++	}
++	if err := tt.Click("全部覆盖"); err != nil {
++		t.Fatal(err)
++	}
++	tt.Advance(200 * time.Millisecond)
++	if err := tt.Click("开始上传"); err != nil {
++		t.Fatal(err)
++	}
++	waitBackupDone(t, tt, a)
++	if a.backup.lastErr != "" {
++		t.Fatalf("the automatic run failed: %s", a.backup.lastErr)
++	}
++	if got, want := string(srv.Data(remote)), "本机改过的版本"; got != want {
++		t.Errorf("the netdisk copy is %q, want the local version %q", got, want)
++	}
++	if a.backup.conflictCount != 1 {
++		t.Errorf("the automatic run reports %d conflicts, want 1", a.backup.conflictCount)
++	}
++}
++
++// TestBackupConflictSkipKeepsCloud answers 全部跳过 + 开始上传: the cloud copy
++// stays, the skip is counted and remembered in the state file, and a second
++// run does not ask again.
++func TestBackupConflictSkipKeepsCloud(t *testing.T) {
++	_, stateDir := backupTestDirs(t)
++	a, tt, srv := signedIn(t)
++	_, remote := backupTrueConflict(t, a, tt, srv)
++
++	a.runBackupNow()
++	waitUntil(t, tt, "the 备份冲突 question", func() bool { return a.backup.conflictOpen })
++	tt.Advance(200 * time.Millisecond)
++	if err := tt.Click("全部跳过"); err != nil {
++		t.Fatal(err)
++	}
++	tt.Advance(200 * time.Millisecond)
++	if got := a.backup.conflictChoices[0]; got != backup.Skip {
++		t.Fatalf("全部跳过 left the choice %v", got)
++	}
++	if err := tt.Click("开始上传"); err != nil {
++		t.Fatal(err)
++	}
++	waitBackupDone(t, tt, a)
++	if a.backup.lastErr != "" {
++		t.Fatalf("the run failed: %s", a.backup.lastErr)
++	}
++	if got, want := string(srv.Data(remote)), "另一台设备写的版本"; got != want {
++		t.Errorf("the netdisk copy is %q, want it untouched as %q", got, want)
++	}
++	if a.backup.conflictCount != 1 || a.backup.conflictSkipped != 1 || a.backup.skipped < 1 {
++		t.Errorf("the run reports %d conflicts, %d skipped, %d skipped files, want 1, 1 and at least 1",
++			a.backup.conflictCount, a.backup.conflictSkipped, a.backup.skipped)
++	}
++
++	// The decision is kept in the state file, beside the engine's record.
++	statePath := filepath.Join(stateDir, backupStateName)
++	waitUntil(t, tt, "the skipped decision in the state file", func() bool {
++		f, ok := readBackupStateFile(statePath)
++		return ok && len(f.Decisions) > 0 && f.ConflictSkipped > 0
++	})
++	f, _ := readBackupStateFile(statePath)
++	if f.Conflicts != 1 || f.ConflictSkipped != 1 {
++		t.Errorf("the state file keeps %d conflicts, %d skipped, want 1 and 1",
++			f.Conflicts, f.ConflictSkipped)
++	}
++
++	// The same conflict is not asked about again: the remembered decision
++	// still covers it, and the cloud copy is still untouched.
++	a.runBackupNow()
++	if asked := waitBackupRun(t, tt, a); asked {
++		t.Error("the same conflict was asked about a second time")
++	}
++	if a.backup.lastErr != "" {
++		t.Fatalf("the second run failed: %s", a.backup.lastErr)
++	}
++	if got, want := string(srv.Data(remote)), "另一台设备写的版本"; got != want {
++		t.Errorf("the second run changed the netdisk copy: %q, want %q", got, want)
++	}
++	if a.backup.conflictSkipped != 1 {
++		t.Errorf("the second run skipped %d conflicts, want the remembered one", a.backup.conflictSkipped)
++	}
++}
++
++// TestBackupLocalEditOverwrites checks that a file edited here, whose netdisk
++// copy is still this app's last upload, is no conflict: it is uploaded without
++// asking.
++func TestBackupLocalEditOverwrites(t *testing.T) {
++	backupTestDirs(t)
++	a, tt, srv := signedIn(t)
++	local, files := backupLocalTree(t)
++	a.settings.Backup = backupSettings{Dest: "/备份", Folders: []backup.Folder{{Local: local}}}
++	a.applyBackupSettings()
++	backupRunOnce(t, a, tt)
++	if a.backup.lastErr != "" {
++		t.Fatalf("the first run failed: %s", a.backup.lastErr)
++	}
++	remote := "/备份/" + filepath.Base(local) + "/a.txt"
++	changed := "本机又改了一次"
++	if err := os.WriteFile(filepath.Join(local, "a.txt"), []byte(changed), 0o644); err != nil {
++		t.Fatal(err)
++	}
++
++	a.runBackupNow()
++	if asked := waitBackupRun(t, tt, a); asked {
++		t.Error("a local edit asked about a conflict, though the cloud copy is this app's own upload")
++	}
++	if a.backup.lastErr != "" {
++		t.Fatalf("the run failed: %s", a.backup.lastErr)
++	}
++	if a.backup.uploaded != 1 || a.backup.conflictCount != 0 {
++		t.Errorf("the run uploaded %d files and found %d conflicts, want 1 and 0 (of %d files)",
++			a.backup.uploaded, a.backup.conflictCount, len(files))
++	}
++	if got := string(srv.Data(remote)); got != changed {
++		t.Errorf("the netdisk copy is %q, want the local edit %q", got, changed)
++	}
++}
++
++// TestBackupLaunchRunScheduling checks that opening the app schedules one run
++// soon after the launch even though the state file says the last run was a
++// moment ago, and that the launch flag is consumed exactly once: the run after
++// it follows the interval again.
++func TestBackupLaunchRunScheduling(t *testing.T) {
++	_, stateDir := backupTestDirs(t)
++	oldFirst := backupFirstDelay
++	backupFirstDelay = 20 * time.Millisecond
++	t.Cleanup(func() { backupFirstDelay = oldFirst })
++
++	// A state file from a run a moment ago: the plain interval logic would
++	// wait the whole hour, as the launch is inside the interval.
++	if err := writeBackupStateFile(filepath.Join(stateDir, backupStateName), backupStateFile{
++		LastRun: time.Now().Add(-time.Minute),
++	}); err != nil {
++		t.Fatal(err)
++	}
++	a, tt, _ := signedIn(t)
++	t.Cleanup(a.stopBackup)
++	// The sign-in read the state file before any folder was configured, so
++	// the launch run is still pending.
++	if !a.backup.launchPending {
++		t.Fatal("reading the state file at launch did not leave a launch run pending")
++	}
++	local, files := backupLocalTree(t)
++	a.settings.Backup = backupSettings{
++		Auto:     true,
++		Dest:     "/备份",
++		Interval: 60,
++		Folders:  []backup.Folder{{Local: local}},
++	}
++	a.applyBackupSettings()
++	if a.backup.timer == nil || a.backup.next.IsZero() {
++		t.Fatal("no automatic run was arranged")
++	}
++	if d := time.Until(a.backup.next); d > 5*time.Second || d < 0 {
++		t.Errorf("the launch run is due in %v, want it soon", d)
++	}
++	if a.backup.launchPending {
++		t.Error("the launch flag was not consumed by the timer arranged")
++	}
++	// The launch run goes by itself and uploads the tree.
++	waitUntil(t, tt, "the launch run", func() bool {
++		return !a.backup.running && a.backup.uploaded == len(files)
++	})
++	if a.backup.lastErr != "" {
++		t.Fatalf("the launch run failed: %s", a.backup.lastErr)
++	}
++	// Only once: the next run follows the interval.
++	if d := time.Until(a.backup.next); d < 30*time.Minute {
++		t.Errorf("the run after the launch is due in %v, want the hour's interval", d)
++	}
++}
++
++// TestBackupConflictCancel checks that 取消（停止本次备份）stops the run
++// instead of skipping every conflict, and that nothing of the question is left
++// behind.
++func TestBackupConflictCancel(t *testing.T) {
++	backupTestDirs(t)
++	a, tt, srv := signedIn(t)
++	_, remote := backupTrueConflict(t, a, tt, srv)
++
++	a.runBackupNow()
++	waitUntil(t, tt, "the 备份冲突 question", func() bool { return a.backup.conflictOpen })
++	tt.Advance(200 * time.Millisecond)
++	if err := tt.Click("取消（停止本次备份）"); err != nil {
++		t.Fatal(err)
++	}
++	waitUntil(t, tt, "the canceled run", func() bool { return !a.backup.running })
++	if a.backup.conflictOpen || a.backup.conflictReply != nil || a.backup.conflicts != nil || a.backup.conflictChoices != nil {
++		t.Errorf("the canceled run left the question behind: open %v reply %v conflicts %v choices %v",
++			a.backup.conflictOpen, a.backup.conflictReply, a.backup.conflicts, a.backup.conflictChoices)
++	}
++	if got, want := string(srv.Data(remote)), "另一台设备写的版本"; got != want {
++		t.Errorf("the canceled run changed the netdisk copy: %q, want %q", got, want)
++	}
++}
++
++// TestBackupConflictEscape stops the run with Escape too: closing the modal
++// means stop this backup, not skip every conflict.
++func TestBackupConflictEscape(t *testing.T) {
++	backupTestDirs(t)
++	a, tt, srv := signedIn(t)
++	_, remote := backupTrueConflict(t, a, tt, srv)
++
++	a.runBackupNow()
++	waitUntil(t, tt, "the 备份冲突 question", func() bool { return a.backup.conflictOpen })
++	tt.Advance(200 * time.Millisecond)
++	tt.Key(0, ui.KeyEscape)
++	waitUntil(t, tt, "the canceled run", func() bool { return !a.backup.running })
++	if a.backup.conflictOpen || a.backup.conflictReply != nil {
++		t.Errorf("Escape left the question behind: open %v reply %v", a.backup.conflictOpen, a.backup.conflictReply)
++	}
++	if got, want := string(srv.Data(remote)), "另一台设备写的版本"; got != want {
++		t.Errorf("Escape changed the netdisk copy: %q, want %q", got, want)
++	}
++}
++
++// TestBackupConflictModalChoices draws the 备份冲突 modal without a run behind
++// it: it shows both sides of a plain and an encrypted copy, the choice per row
++// switches, and 开始上传 sends the choices on the reply channel.
++func TestBackupConflictModalChoices(t *testing.T) {
++	backupTestDirs(t)
++	a, tt, _ := signedIn(t)
++	now := time.Now()
++	cs := []backup.Conflict{
++		{
++			Folder: "/tmp/备", Local: "/tmp/备/a.txt", Rel: "a.txt", Remote: "/备份/备/a.txt",
++			LocalSize: 1024, LocalModTime: now.Add(-time.Hour), LocalMD5: "0123456789abcdef0123456789abcdef",
++			RemoteSize: 2048, RemoteCreated: now.Add(-48 * time.Hour), RemoteModTime: now.Add(-24 * time.Hour),
++			RemoteMD5: "fedcba9876543210fedcba9876543210",
++		},
++		{
++			Folder: "/tmp/备", Local: "/tmp/备/sub/b.txt", Rel: "sub/b.txt", Remote: "/备份/备/sub/b.txt.gpg",
++			LocalSize: 30, LocalModTime: now, LocalMD5: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
++			RemoteSize: 40, RemoteModTime: now, RemoteMD5: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Encrypted: true,
++		},
++	}
++	reply := make(chan []backup.Action, 1)
++	a.backup.conflicts = cs
++	a.backup.conflictChoices = []backup.Action{backup.Skip, backup.Skip}
++	a.backup.conflictReply = reply
++	a.backup.conflictOpen = true
++	tt.Advance(200 * time.Millisecond)
++	if !tt.HasText("备份冲突") {
++		t.Errorf("no 备份冲突 title; texts %q", tt.Texts())
++	}
++	for _, want := range []string{"a.txt", "sub/b.txt", "本机 · 1.0 KB", "云端 · 2.0 KB", "0123456789ab", ".gpg 密文"} {
++		if !tt.HasText(want) {
++			t.Errorf("%q missing from the modal; texts %q", want, tt.Texts())
++		}
++	}
++	save(t, tt, "settings-backup-conflict-modal")
++	// The status line says why the run waits.
++	a.backup.running = true
++	if got := a.backupStatus(); !strings.Contains(got, "等待确认 2 个备份冲突") {
++		t.Errorf("the status line is %q, want it to wait on 2 conflicts", got)
++	}
++	a.backup.running = false
++	// The first row switches to 覆盖, the second stays 跳过.
++	if err := tt.Click("覆盖"); err != nil {
++		t.Fatal(err)
++	}
++	tt.Advance(200 * time.Millisecond)
++	if a.backup.conflictChoices[0] != backup.Overwrite || a.backup.conflictChoices[1] != backup.Skip {
++		t.Fatalf("choices after switching the first row: %v", a.backup.conflictChoices)
++	}
++	if err := tt.Click("开始上传"); err != nil {
++		t.Fatal(err)
++	}
++	tt.Advance(200 * time.Millisecond)
++	select {
++	case got := <-reply:
++		if len(got) != 2 || got[0] != backup.Overwrite || got[1] != backup.Skip {
++			t.Errorf("the answer is %v, want overwrite then skip", got)
++		}
++	default:
++		t.Fatal("开始上传 sent nothing on the reply channel")
++	}
++	if a.backup.conflictOpen || a.backup.conflictReply != nil || a.backup.conflicts != nil {
++		t.Errorf("the modal left state behind: open %v reply %v conflicts %v",
++			a.backup.conflictOpen, a.backup.conflictReply, a.backup.conflicts)
++	}
++}
+diff --git a/app/ops.go b/app/ops.go
+index 293f0a7..3714b23 100644
+--- a/app/ops.go
++++ b/app/ops.go
+@@ -165,39 +165,41 @@ func (a *App) remove(dir string, files []baidu.File) {
+ 	}()
+ }
+ 
+-// dialogs builds the dialog open, if any.
++// dialogs builds the dialog open, if any, then the backup conflict question.
++// That one is not a.dlg's: a backup run on a goroutine opens it, and it must
++// show on every page, above whatever dialog is open.
+ func (a *App) dialogs(c *ui.Context, t *ui.Theme, p *palette) {
+ 	d := &a.dlg
+-	if d.kind == dlgNone {
+-		return
+-	}
+-	open := d.open
+-	ui.DialogBase(c, &d.open, func(backdrop, panel ui.Element) {
+-		backdrop.Background(p.Scrim)
+-		width := float32(420)
+-		if d.kind == dlgSaveLink {
+-			width = 480
+-		}
+-		panel.Width(width).Padding(20).Gap(14).Radius(14).Background(p.Card).Border(1, p.Hairline).
+-			Shadow(0, 16, 40, -12, p.Shadow).Transition(popIn)
+-		switch d.kind {
+-		case dlgMove, dlgCopy:
+-			a.pickerDialog(c, t, p)
+-		case dlgShare:
+-			a.shareDialog(c, t, p)
+-		case dlgSaveLink:
+-			a.saveLinkDialog(c, t, p)
+-		case dlgOffline:
+-			a.offlineDialog(c, t, p)
+-		case dlgInfo:
+-			a.infoDialog(c, t, p)
+-		case dlgConflict:
+-			a.conflictDialog(c, t, p)
++	if d.kind != dlgNone {
++		open := d.open
++		ui.DialogBase(c, &d.open, func(backdrop, panel ui.Element) {
++			backdrop.Background(p.Scrim)
++			width := float32(420)
++			if d.kind == dlgSaveLink {
++				width = 480
++			}
++			panel.Width(width).Padding(20).Gap(14).Radius(14).Background(p.Card).Border(1, p.Hairline).
++				Shadow(0, 16, 40, -12, p.Shadow).Transition(popIn)
++			switch d.kind {
++			case dlgMove, dlgCopy:
++				a.pickerDialog(c, t, p)
++			case dlgShare:
++				a.shareDialog(c, t, p)
++			case dlgSaveLink:
++				a.saveLinkDialog(c, t, p)
++			case dlgOffline:
++				a.offlineDialog(c, t, p)
++			case dlgInfo:
++				a.infoDialog(c, t, p)
++			case dlgConflict:
++				a.conflictDialog(c, t, p)
++			}
++		})
++		if open && !d.open && d.busy {
++			d.open = true // keep it while the netdisk works
+ 		}
+-	})
+-	if open && !d.open && d.busy {
+-		d.open = true // keep it while the netdisk works
+ 	}
++	a.backupConflictModal(c, t, p)
+ }
+ 
+ func dirLabel(dir string) string {
+@@ -247,8 +249,11 @@ func (a *App) dialogButtons(c *ui.Context, t *ui.Theme, p *palette, label string
+ func (a *App) fileActions(c *ui.Context, l *listing) {
+ 	// A paste, a move or a copy of the picker runs with its dialog closed
+ 	// but busy: another key must not start a second one beside it. An undo
+-	// under way is the same: the keys yield to it.
+-	if a.dlg.open || a.dlg.busy || a.openWith.open || a.undoBusy || a.pv != nil || a.renaming != nil || a.creating != nil {
++	// under way is the same: the keys yield to it. So do they to the 打开方式
++	// chooser and to the backup conflict question, which may come up over the
++	// browser from a run on a goroutine.
++	if a.dlg.open || a.dlg.busy || a.openWith.open || a.undoBusy || a.pv != nil || a.renaming != nil || a.creating != nil ||
++		a.backup.conflictOpen {
+ 		return
+ 	}
+ 	if l.dir != "/" && (c.Shortcut(ui.Alt, ui.KeyUp) || c.Shortcut(ui.Cmd, ui.KeyUp)) {
+diff --git a/docs/BACKUP.md b/docs/BACKUP.md
+index d6bd7b1..cd9172a 100644
+--- a/docs/BACKUP.md
++++ b/docs/BACKUP.md
+@@ -12,13 +12,27 @@
+ 
+ ## 增量
+ 
+-每个文件的键是「备份源 + 相对路径」，值记下大小与修改时间（精确到纳秒，Android 用毫秒）。下次运行时大小与修改时间都没变就跳过，不读文件、也不碰网盘；变了才重新上传并覆盖网盘上的同名文件。备份状态存在本机的用户数据目录里：
++每个文件的键是「备份源 + 相对路径」，值记下大小与修改时间（精确到纳秒，Android 用毫秒）。下次运行时大小与修改时间都没变就跳过，不读文件、也不碰网盘；变了才重新上传并覆盖网盘上的同名文件。
+ 
+-- 桌面：`backup-state.json`（`version`、`entries`、`last_run`、`uploaded`/`skipped`/`failed`、`last_error`、`errors`、`folders`）。
+-- Android：`filesDir/folder-backup.json`、`filesDir/album-backup.json`。
++每次运行开始时还会递归列一次网盘上的备份目录，把其中每个文件的 MD5、大小与时间缓存进状态文件（桌面 `remote_md5`），并和上一次的缓存比对：目录里新增、删除或改动过文件时，缓存整体换成这次列表看到的内容，不会留下过期条目。有了这份本地缓存，运行才能在不下载云端文件的情况下判断「云端已有的同名文件」是不是本机上次上传的那一份，以及内容是否已经一致。
++
++备份状态存在本机的用户数据目录里：
++
++- 桌面：`backup-state.json`（`version`、`entries`、`remote_md5`、`decisions`、`last_run`、`uploaded`/`skipped`/`failed`、`conflicts`/`conflict_skipped`、`last_error`、`errors`、`folders`）。
++- Android：`filesDir/folder-backup.json`、`filesDir/album-backup.json`（`entries`、`remoteMd5`、`decisions` 等字段与桌面同义）。
+ 
+ 两个文件都按原子写入（先写临时文件再改名）、权限 `0600`，内容坏掉或被旧版本写过时当作从未备份过，重跑一遍即可，不会报错也不会误删。
+ 
++## 内容不一致时（冲突）
++
++上传前，如果网盘上同一个路径已经有一个文件，而它**不是本机上次上传的那一份**（列表里的 MD5 与状态记录的对不上；加密备份则看云端 `.gpg` 的修改时间是否晚于本机上次上传的时间），就直接覆盖会丢掉别人的改动，所以先弹「备份冲突」：
++
++- 列出每一个冲突文件，本机一侧显示大小、修改时间、创建时间（文件系统支持时）与 MD5 前 12 位，云端一侧显示大小、创建时间、修改时间与 MD5 前 12 位；加密备份的云端 MD5 是 `.gpg` 密文的，会注明「.gpg 密文」，无法和本机明文的 MD5 直接比较，只能看大小与时间。
++- 每一行单独选「覆盖」（上传本机版本）或「跳过」（保留云端版本），也可以「全部覆盖」「全部跳过」，默认是**跳过**；「取消」会停止整次备份，什么都不写。
++- 选「跳过」的决定会记进状态文件的 `decisions`，只要本机文件与云端副本都没变，下次运行不再询问；本机内容或云端文件任意一侧变了，就会重新询问。选「覆盖」则正常上传，并清掉这条决定。
++- 本机自己改过的文件（云端仍是本机上次上传的那份）不算冲突，按增量直接覆盖上传，不会弹窗。
++- Android 在后台（WorkManager 周期任务、界面不可见）遇到冲突时一律跳过且**不记忆**，等下次打开应用在前台运行时再询问；桌面自动备份在应用内运行，正常弹窗。
++
+ ## 跳过规则
+ 
+ 以下名字在任何深度都不备份：`.git`、`node_modules`、`.cache`、`.Trash`、`.DS_Store`、`Thumbs.db`，以及以 `~$` 开头的 Office 锁文件；桌面还可以在配置里追加（`exclude`，只增不减）。Android 的 SAF 目录还会限制单次扫描的文件数，避免一次遍历太久。
+@@ -67,7 +81,7 @@ for f in *.gpg; do gpg --batch --yes --pinentry-mode loopback --passphrase "$PW"
+ 
+ ## 何时运行
+ 
+-- 桌面：`自动备份` 打开且设了间隔后，启动约两分钟后跑第一次，此后按间隔（15 分钟 / 30 分钟 / 1 小时 / 6 小时 / 24 小时，或仅手动）触发；同一时间只跑一个，注销、退出或改动设置会停掉当前的运行。「立即备份」可随时手动跑，运行中变为「取消」。
+-- Android：`WorkManager` 周期任务（最小 15 分钟）在后台跑，用户手动触发的运行放在前台服务里，带进度通知与取消按钮；打开「仅 WiFi」后只在非计费网络下跑。
++- 桌面：`自动备份` 打开且设了间隔后，**打开应用约 4 秒后先跑一次**（上次运行的记录再新也会跑，只补传变化），此后按间隔（15 分钟 / 30 分钟 / 1 小时 / 6 小时 / 24 小时，或仅手动）触发；同一时间只跑一个，注销、退出或改动设置会停掉当前的运行。「立即备份」可随时手动跑，运行中变为「取消」。
++- Android：`WorkManager` 周期任务（最小 15 分钟）在后台跑，用户手动触发的运行放在前台服务里，带进度通知与取消按钮；打开「仅 WiFi」后只在非计费网络下跑。此外，应用在前台打开时（每进程一次）会按「自动备份」的配置自动跑一轮：先文件夹、再相册，只在前台可见时发起，冲突会弹窗询问；后台周期任务遇到冲突则静默跳过（不记忆）。
+ 
+ 失败不会中断整次备份：出错的文件记进结果、留在状态文件之外，下次重跑时再试；「查看详情」（Android：错误详情）列出出错的文件与原因。
+\ No newline at end of file
+diff --git a/internal/backup/backup.go b/internal/backup/backup.go
+index 6129b4a..142bcfb 100644
+--- a/internal/backup/backup.go
++++ b/internal/backup/backup.go
+@@ -3,6 +3,12 @@
+ // way, creates the netdisk folders as they are needed, uploads several files at
+ // once, reports progress as it goes, and stops when its context is canceled.
+ // It never deletes anything, locally or on the netdisk.
++//
++// A netdisk copy that is not the one this app last uploaded (another device
++// put it there) is not replaced silently: the run collects those conflicts and
++// asks the caller once, before uploading anything (Config.ResolveConflicts).
++// The caller's skips are remembered in the State, so they are not asked about
++// again until one side changes.
+ package backup
+ 
+ import (
+@@ -60,8 +66,15 @@ type RemoteFile struct {
+ 	Size int64
+ 	// MD5 is the netdisk's MD5 of the file's content, lowercase hex, empty when
+ 	// the netdisk gives none. For an encrypted upload it is the MD5 of the
+-	// .gpg ciphertext, so the engine uses it only to tell whether a file exists.
+-	MD5   string
++	// .gpg ciphertext, so the engine uses it to tell whether a file exists and,
++	// for an unencrypted run, whether the content is the local file's.
++	MD5 string
++	// CTime and MTime are the netdisk's creation and modification times, in
++	// Unix seconds, and zero when the netdisk gives none. The engine uses
++	// MTime only to judge an encrypted copy that may be its own upload (see
++	// runner.conflict), and passes both on to the caller in a Conflict.
++	CTime int64
++	MTime int64
+ 	IsDir bool
+ }
+ 
+@@ -104,6 +117,53 @@ type Config struct {
+ 	// (see the pgp bridge file in this package), else the run fails with a
+ 	// clear error when Encrypt is set.
+ 	EncryptStream func(dst io.Writer, src io.Reader, passphrase string) error `json:"-"`
++	// ResolveConflicts is asked once per run, after the walk and before
++	// anything is uploaded, what to do with the files whose netdisk target
++	// holds a copy this app did not upload (see Conflict): it returns one
++	// Overwrite or Skip per conflict, in the same order. A returned error (or
++	// a wrong number of decisions) makes the run fail with it. nil means every
++	// conflict is skipped, without remembering the skip, so a caller that
++	// wires a resolver later is asked about them then.
++	ResolveConflicts func(ctx context.Context, conflicts []Conflict) ([]Action, error) `json:"-"`
++}
++
++// Action is what the caller decided about one Conflict.
++type Action int
++
++// The answers Config.ResolveConflicts may give.
++const (
++	// Overwrite uploads the local file, replacing the netdisk copy.
++	Overwrite Action = iota
++	// Skip leaves the netdisk copy alone and uploads nothing for this file.
++	// The decision is remembered in the State, so the same conflict is not
++	// asked about again until the local file or the netdisk copy changes.
++	Skip
++)
++
++// Conflict is one local file whose netdisk target holds a copy that is not the
++// one this app last uploaded, so that replacing it would throw away what
++// another device (or another person) put there. Both sides are described as
++// the run sees them, so that the caller can show the user what would be lost.
++type Conflict struct {
++	Folder string // absolute local root of the folder being backed up
++	Local  string // absolute local path of the file
++	Rel    string // the file's path relative to Folder, "/"-separated
++	Remote string // full netdisk path of the copy that is there
++
++	LocalSize    int64     // the local file's size in bytes
++	LocalModTime time.Time // the local file's modification time
++	LocalCreated time.Time // the local file's creation time, zero when unknown
++	LocalMD5     string    // lowercase hex MD5 of the local plaintext
++
++	RemoteSize    int64     // the netdisk copy's size in bytes
++	RemoteModTime time.Time // the netdisk copy's modification time, zero when unknown
++	RemoteCreated time.Time // the netdisk copy's creation time, zero when unknown
++	// RemoteMD5 is the netdisk's MD5 of the copy's content, empty when the
++	// netdisk gives none.
++	RemoteMD5 string
++	// Encrypted says whether the run encrypts: the netdisk copy is then a
++	// .gpg file and RemoteMD5 is the MD5 of its ciphertext.
++	Encrypted bool
+ }
+ 
+ // FileError is one file or folder the run could not back up. Err is never nil.
+@@ -152,10 +212,16 @@ type Progress struct {
+ type Result struct {
+ 	Folders  int         // folders processed (configured entries reached)
+ 	Uploaded int         // files sent
+-	Skipped  int         // files already backed up unchanged
++	Skipped  int         // files already backed up unchanged, and conflicts left alone
+ 	Failed   int         // files that could not be backed up
+ 	Bytes    int64       // bytes of the uploaded files, as they are locally
+ 	Errors   []FileError // what failed, in the order it failed
++	// Conflicts is how many files the run found whose netdisk copy is not the
++	// one it uploaded, the ones already decided in an earlier run included.
++	Conflicts int
++	// ConflictSkipped is how many of Conflicts were left alone: the skips the
++	// caller chose this run, and the ones a remembered decision already covered.
++	ConflictSkipped int
+ }
+ 
+ // encryptFn is the signature of Config.EncryptStream.
+@@ -172,10 +238,17 @@ var pgpEncrypt encryptFn
+ // os.TempDir() and uploaded with a ".gpg" suffix, and the temporary file is
+ // removed whether the upload worked or not.
+ //
++// The run has two phases: it walks every folder first, collecting the files to
++// upload and the conflicts of what is already on the netdisk, then asks
++// cfg.ResolveConflicts about all the conflicts at once, then makes the folders
++// and uploads. Nothing is written to the netdisk before that answer, so a
++// caller that cancels a dialog leaves both sides as they were.
++//
+ // A failure of one file does not abort the run: it is collected in Result and
+-// left out of the state, so the next run retries it. Cancellation by ctx stops
+-// promptly, keeps what was done, and returns ctx.Err() (context.Canceled), with
+-// the partial result.
++// left out of the state, so the next run retries it. An error from
++// cfg.ResolveConflicts (or a wrong number of decisions) does abort it.
++// Cancellation by ctx stops promptly, keeps what was done, and returns ctx.Err()
++// (context.Canceled), with the partial result.
+ //
+ // st is written from worker goroutines while Run is in flight: the caller must
+ // not touch it until Run returns, then save it (State.Save).
+@@ -193,6 +266,9 @@ func Run(ctx context.Context, cl Client, cfg Config, st *State, passphrase strin
+ 	if st.Entries == nil {
+ 		st.Entries = map[string]Entry{}
+ 	}
++	if st.Decisions == nil {
++		st.Decisions = map[string]Decision{}
++	}
+ 	enc := cfg.EncryptStream
+ 	if cfg.Encrypt && enc == nil {
+ 		enc = pgpEncrypt
+@@ -224,6 +300,7 @@ func Run(ctx context.Context, cl Client, cfg Config, st *State, passphrase strin
+ 		listings: map[string]map[string]bool{},
+ 		made:     map[string]bool{},
+ 		dirErr:   map[string]error{},
++		listed:   map[string]bool{},
+ 	}
+ 	return r.run(ctx)
+ }
+@@ -265,7 +342,7 @@ func (r *runner) excluded(name string) bool {
+ 	return r.excludes[name] || strings.HasPrefix(name, "~$")
+ }
+ 
+-// pending is one file to upload.
++// pending is one file the run may upload.
+ type pending struct {
+ 	folder  string // absolute local root
+ 	local   string // absolute local path
+@@ -274,14 +351,21 @@ type pending struct {
+ 	size    int64
+ 	modNano int64
+ 	md5     string // lowercase hex MD5 of the local plaintext, set before upload
++	// ask is the index of the file in the run's conflict list, or -1 when its
++	// upload needs no decision. A conflict that is resolved to a skip is
++	// dropped instead of uploaded (see runner.applyDecisions).
++	ask  int
++	drop bool
+ }
+ 
+ // remoteMeta is what a fresh listing says of one file under the backup
+-// directories: its content MD5 and size. MD5 is empty when the netdisk gave
+-// none.
++// directories: its content MD5, size and times. MD5 is empty when the netdisk
++// gave none, and the times are in Unix seconds, zero when it gave none.
+ type remoteMeta struct {
+-	md5  string
+-	size int64
++	md5   string
++	size  int64
++	ctime int64
++	mtime int64
+ }
+ 
+ // runner is one run's state.
+@@ -304,6 +388,10 @@ type runner struct {
+ 	listings map[string]map[string]bool // known entries of a listed parent
+ 	made     map[string]bool            // netdisk directories the run knows exist
+ 	dirErr   map[string]error           // directories whose creation failed
++	// listed holds the netdisk directories whose listing this run got from the
++	// netdisk rather than from the cache, so that a directory whose listing
++	// failed is never judged for conflicts on what the cache remembers.
++	listed map[string]bool
+ 
+ 	// fresh is the netdisk backup directory's files, listed once at the start
+ 	// of the run, keyed by full netdisk path. It is read-only after the build.
+@@ -353,6 +441,14 @@ func (r *runner) run(ctx context.Context) (Result, error) {
+ 		r.fresh = map[string]remoteMeta{}
+ 	}
+ 
++	// Phase one: walk every folder and collect what is to be uploaded, with the
++	// conflicts of what another device put on the netdisk kept apart. Uploading
++	// starts only after the caller has answered about all of them, so that the
++	// run makes the netdisk change in one go (and files found in the last
++	// folder are not already overwritten while the caller is still deciding
++	// about the first).
++	var plans []folderPlan
++	var conflicts []Conflict
+ 	for _, j := range jobs {
+ 		if ctx.Err() != nil {
+ 			break
+@@ -360,21 +456,314 @@ func (r *runner) run(ctx context.Context) (Result, error) {
+ 		r.mu.Lock()
+ 		r.res.Folders++
+ 		r.mu.Unlock()
+-		if err := r.folder(ctx, j.local, j.base); err != nil {
++		plan, err := r.scan(ctx, j.local, j.base, &conflicts)
++		if err != nil {
++			// Only cancellation stops the walk; file failures were collected
++			// as they happened.
++			break
++		}
++		plans = append(plans, plan)
++	}
++	if err := ctx.Err(); err != nil {
++		return r.result(), err
++	}
++
++	// Phase two: one answer for all the conflicts, then the uploads.
++	actions, remembered, err := r.resolve(ctx, conflicts)
++	if err != nil {
++		return r.result(), err
++	}
++	r.applyDecisions(plans, conflicts, actions, remembered)
++	for i := range plans {
++		if err := ctx.Err(); err != nil {
++			return r.result(), err
++		}
++		if err := r.uploadFolder(ctx, plans[i]); err != nil {
+ 			// Only cancellation stops the run; file and folder failures were
+ 			// collected as they happened.
+ 			break
+ 		}
+ 	}
+-	r.mu.Lock()
+-	res := r.res
+-	r.mu.Unlock()
++	res := r.result()
+ 	if err := ctx.Err(); err != nil {
+ 		return res, err
+ 	}
+ 	return res, nil
+ }
+ 
++// result is a copy of the result counters as they are now.
++func (r *runner) result() Result {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	return r.res
++}
++
++// folderPlan is one folder's share of a run as the walk found it: the files it
++// wants to upload, the conflicts among them included once the caller has
++// decided about them.
++type folderPlan []pending
++
++// scan walks one folder, sorting its files into the ones the run uploads on its
++// own and the ones whose netdisk copy is somebody else's, which are appended to
++// conflicts (and asked about once all folders are walked). A conflict the
++// caller already decided in an earlier run, unchanged on both sides, is skipped
++// here and never reaches the conflict list.
++func (r *runner) scan(ctx context.Context, local, base string, conflicts *[]Conflict) (folderPlan, error) {
++	files, err := r.walk(ctx, local, base)
++	if err != nil {
++		return nil, err
++	}
++	for i := range files {
++		p := &files[i]
++		c, ok := r.conflict(*p)
++		if !ok {
++			continue
++		}
++		r.countConflict()
++		if r.decided(c) {
++			// The caller's answer still stands: the local file and the
++			// netdisk copy are both as they were when it was given.
++			r.skipConflict(*p, c, false)
++			p.drop = true
++			continue
++		}
++		p.ask = len(*conflicts)
++		*conflicts = append(*conflicts, c)
++	}
++	return files, nil
++}
++
++// resolve puts every conflict of the run to the caller at once and waits for
++// the answer. remembered is false when there is no resolver, which means every
++// conflict is skipped and nothing is written down. Cancellation while the
++// caller is deciding is not waited for: the run gives up with ctx.Err(), and
++// the answer's goroutine is free to finish into the buffered channel.
++func (r *runner) resolve(ctx context.Context, conflicts []Conflict) (actions []Action, remembered bool, err error) {
++	if len(conflicts) == 0 {
++		return nil, false, nil
++	}
++	if r.cfg.ResolveConflicts == nil {
++		return nil, false, nil
++	}
++	type answer struct {
++		actions []Action
++		err     error
++	}
++	ch := make(chan answer, 1) // buffered: a late answer must not block its goroutine
++	go func() {
++		actions, err := r.cfg.ResolveConflicts(ctx, conflicts)
++		ch <- answer{actions: actions, err: err}
++	}()
++	var got answer
++	select {
++	case <-ctx.Done():
++		return nil, false, ctx.Err()
++	case got = <-ch:
++	}
++	if got.err != nil {
++		return nil, false, fmt.Errorf("backup: resolving %d conflicts: %w", len(conflicts), got.err)
++	}
++	if len(got.actions) != len(conflicts) {
++		return nil, false, fmt.Errorf("backup: ResolveConflicts returned %d decisions for %d conflicts", len(got.actions), len(conflicts))
++	}
++	for i, a := range got.actions {
++		if a != Overwrite && a != Skip {
++			return nil, false, fmt.Errorf("backup: ResolveConflicts returned action %d for %s, want Overwrite or Skip", a, conflicts[i].Local)
++		}
++	}
++	return got.actions, true, nil
++}
++
++// applyDecisions carries out the caller's answers: a skipped file is counted,
++// remembered and left out of the uploads, an overwritten one forgets an earlier
++// decision and stays in its folder's uploads. Without a resolver every conflict
++// is skipped, and nothing is remembered, so wiring one later asks again.
++func (r *runner) applyDecisions(plans []folderPlan, conflicts []Conflict, actions []Action, remembered bool) {
++	for pi := range plans {
++		for fi := range plans[pi] {
++			p := &plans[pi][fi]
++			if p.ask < 0 {
++				continue
++			}
++			action := Skip
++			if remembered {
++				action = actions[p.ask]
++			}
++			switch action {
++			case Skip:
++				r.skipConflict(*p, conflicts[p.ask], remembered)
++				p.drop = true
++			case Overwrite:
++				r.clearDecision(p.local)
++			}
++		}
++	}
++}
++
++// conflict says whether p's netdisk target holds a copy that is not the one
++// this app uploaded, and describes both sides when it does.
++//
++// The judgement needs a listing of the file's netdisk directory that this run
++// got from the netdisk: a directory whose listing failed is filled in from the
++// cache, which says nothing about who wrote what there, so its files keep the
++// old incremental behaviour and report no conflict.
++//
++// An unencrypted copy is somebody else's when its content MD5 is not the local
++// file's and is not the MD5 the state recorded for this app's last upload of
++// the file. A netdisk copy without an MD5 cannot be compared, and is left to
++// the upload (it is older than the netdisk's MD5 support, not a conflict).
++//
++// An encrypted copy is the ciphertext of a file whose plaintext this run cannot
++// see, so content cannot decide it. It counts as this app's own upload when the
++// state recorded an upload of this file to this netdisk name and the copy is
++// not newer than that upload (see encryptedCopyIsOurs, the same rule checkFile
++// skips on). Anything else is somebody else's, even when the local file did not
++// change: a .gpg file another device wrote must not be replaced without a
++// question.
++func (r *runner) conflict(p pending) (Conflict, bool) {
++	// listed and fresh belong to the goroutine that walks the folders (see the
++	// runner's fields); the state is read under the mutex the workers use.
++	if !r.listed[path.Dir(p.remote)] {
++		return Conflict{}, false
++	}
++	r.mu.Lock()
++	entry, hasEntry := r.st.Entries[p.local]
++	r.mu.Unlock()
++	meta, present := r.fresh[p.remote]
++	if !present {
++		return Conflict{}, false
++	}
++	if !r.cfg.Encrypt {
++		if meta.md5 == "" || meta.md5 == p.md5 {
++			return Conflict{}, false
++		}
++		// The state's MD5 is this app's own upload: another device (or another
++		// person) put the copy that is there now.
++		own := hasEntry && entry.MD5 == meta.md5 && (entry.Remote == "" || entry.Remote == p.remote)
++		if own {
++			return Conflict{}, false
++		}
++	} else {
++		own := hasEntry && entry.Remote == p.remote && encryptedCopyIsOurs(entry, meta.mtime)
++		if own {
++			return Conflict{}, false
++		}
++	}
++	c := Conflict{
++		Folder:        p.folder,
++		Local:         p.local,
++		Rel:           p.rel,
++		Remote:        p.remote,
++		LocalSize:     p.size,
++		LocalModTime:  time.Unix(0, p.modNano),
++		LocalMD5:      p.md5,
++		RemoteSize:    meta.size,
++		RemoteModTime: unixTime(meta.mtime),
++		RemoteCreated: unixTime(meta.ctime),
++		RemoteMD5:     meta.md5,
++		Encrypted:     r.cfg.Encrypt,
++	}
++	// The local creation time is only there to describe the file to the caller,
++	// so only a conflict pays for the extra stat (an ordinary run never reads
++	// it), and a platform that cannot say leaves it zero.
++	if info, err := os.Stat(p.local); err == nil {
++		c.LocalCreated = fileCreated(p.local, info)
++	}
++	return c, true
++}
++
++// encryptedOwnWindow is how much later than this app's recorded upload, in
++// seconds, an encrypted netdisk copy may claim to be modified and still count
++// as that upload: the netdisk's modification time is its own, and an upload
++// takes a while, so an exact comparison would call every encrypted file a
++// conflict.
++const encryptedOwnWindow int64 = 10 * 60
++
++// encryptedCopyIsOurs says whether a .gpg copy a fresh listing shows is
++// plausibly the upload entry recorded: the netdisk gave no time the engine can
++// read (zero), the state has no upload time (an entry older than that field),
++// or the copy is not newer than the upload (plus encryptedOwnWindow of slack).
++//
++// This is the one rule the skip decisions of checkFile and the conflict check
++// share, because ciphertext says nothing about its plaintext: an encrypted copy
++// cannot be compared with the local file, so the netdisk's modification time is
++// the only signal that the copy is not the one this app uploaded. A .gpg file
++// written after the upload was written by somebody else, even when the local
++// file has not changed since, and only the caller can say whether it may be
++// replaced.
++func encryptedCopyIsOurs(entry Entry, remoteMTime int64) bool {
++	return remoteMTime == 0 || entry.At.IsZero() || remoteMTime <= entry.At.Unix()+encryptedOwnWindow
++}
++
++// unixTime turns a netdisk time in Unix seconds into a time, zero when the
++// netdisk gave none.
++func unixTime(sec int64) time.Time {
++	if sec == 0 {
++		return time.Time{}
++	}
++	return time.Unix(sec, 0)
++}
++
++// decided says whether the state holds the caller's last answer for exactly
++// this conflict: same netdisk file, same local content, same netdisk copy. A
++// change on either side makes it a new conflict, which is asked about again.
++func (r *runner) decided(c Conflict) bool {
++	r.mu.Lock()
++	d, ok := r.st.Decisions[c.Local]
++	r.mu.Unlock()
++	if !ok {
++		return false
++	}
++	return d.Remote == c.Remote &&
++		d.LocalMD5 == c.LocalMD5 &&
++		d.RemoteMD5 == c.RemoteMD5 &&
++		d.RemoteSize == c.RemoteSize &&
++		d.RemoteMTime == c.RemoteModTime.Unix() &&
++		d.Encrypted == c.Encrypted
++}
++
++// countConflict counts one conflict the run found, whether it is going to be
++// asked about or a remembered decision already covers it.
++func (r *runner) countConflict() {
++	r.mu.Lock()
++	r.res.Conflicts++
++	r.mu.Unlock()
++}
++
++// skipConflict counts one conflict left alone and reports the end of its file.
++// When remember is set the caller's answer is written to the state, so the next
++// run that finds the same conflict does not ask again; a conflict skipped
++// without a resolver is deliberately not written down.
++func (r *runner) skipConflict(p pending, c Conflict, remember bool) {
++	r.mu.Lock()
++	r.res.ConflictSkipped++
++	r.res.Skipped++
++	if remember {
++		if r.st.Decisions == nil {
++			r.st.Decisions = map[string]Decision{}
++		}
++		r.st.Decisions[p.local] = Decision{
++			Remote:      c.Remote,
++			LocalMD5:    c.LocalMD5,
++			RemoteMD5:   c.RemoteMD5,
++			RemoteSize:  c.RemoteSize,
++			RemoteMTime: c.RemoteModTime.Unix(),
++			Encrypted:   c.Encrypted,
++			At:          time.Now(),
++		}
++	}
++	r.mu.Unlock()
++	r.emit(Progress{Folder: p.folder, File: p.rel, Remote: p.remote, Done: p.size, Total: p.size, Encrypted: r.cfg.Encrypt})
++}
++
++// clearDecision forgets the caller's answer for a path, so that an overwrite
++// leaves nothing behind that could silence a later conflict there.
++func (r *runner) clearDecision(local string) {
++	r.mu.Lock()
++	delete(r.st.Decisions, local)
++	r.mu.Unlock()
++}
++
+ // buildFreshIndex lists every base directory and its subtree, returning the
+ // files it holds by full netdisk path. A directory that cannot be listed (it
+ // does not exist yet, or the netdisk refused) is treated as empty, but the
+@@ -393,7 +782,8 @@ func (r *runner) buildFreshIndex(ctx context.Context, bases []string) map[string
+ 
+ // listRemoteTree adds the files under dir to out, recursing into its
+ // subdirectories. On a listing error it keeps the cached MD5s under dir
+-// instead of dropping them.
++// instead of dropping them, and leaves the directory out of r.listed, so that
++// nothing under it is judged for conflicts on what the cache remembers.
+ func (r *runner) listRemoteTree(ctx context.Context, dir string, out map[string]remoteMeta) {
+ 	if err := ctx.Err(); err != nil {
+ 		return
+@@ -413,13 +803,14 @@ func (r *runner) listRemoteTree(ctx context.Context, dir string, out map[string]
+ 		}
+ 		return
+ 	}
++	r.listed[dir] = true
+ 	for _, f := range files {
+ 		p := path.Join(dir, f.Name)
+ 		if f.IsDir {
+ 			r.listRemoteTree(ctx, p, out)
+ 			continue
+ 		}
+-		out[p] = remoteMeta{md5: f.MD5, size: f.Size}
++		out[p] = remoteMeta{md5: f.MD5, size: f.Size, ctime: f.CTime, mtime: f.MTime}
+ 	}
+ }
+ 
+@@ -452,19 +843,17 @@ func remoteMD5Equal(a, b map[string]string) bool {
+ 	return true
+ }
+ 
+-// folder backs up one local directory into the netdisk directory base.
+-func (r *runner) folder(ctx context.Context, local, base string) error {
+-	files, err := r.walk(ctx, local, base)
+-	if err != nil {
+-		return err
+-	}
+-	if len(files) == 0 {
+-		return nil
+-	}
++// uploadFolder backs up what a folder's plan has left after the decisions:
++// the files no conflict was found for, and the ones the caller chose to
++// overwrite. A conflict the caller chose to skip was dropped from the plan.
++func (r *runner) uploadFolder(ctx context.Context, plan folderPlan) error {
+ 	// Make the remote folders first, in a fixed order, and only for the
+ 	// directories that hold something to upload.
+ 	var todo []pending
+-	for _, p := range files {
++	for _, p := range plan {
++		if p.drop {
++			continue
++		}
+ 		if err := ctx.Err(); err != nil {
+ 			return err
+ 		}
+@@ -549,6 +938,7 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 			remote:  remote,
+ 			size:    info.Size(),
+ 			modNano: info.ModTime().UnixNano(),
++			ask:     -1,
+ 		}
+ 		r.mu.Lock()
+ 		r.files++
+@@ -608,9 +998,13 @@ func (r *runner) checkFile(p pending) (skip bool, md5hex string, err error) {
+ 			if meta.md5 == "" || meta.md5 == entry.MD5 {
+ 				return true, "", nil
+ 			}
+-		default:
+-			// Encrypted: the netdisk's MD5 is of the ciphertext, so its mere
+-			// presence is what says the upload survived.
++		case encryptedCopyIsOurs(entry, meta.mtime):
++			// Encrypted: the netdisk's MD5 is of the ciphertext, so the copy
++			// cannot be compared with the local file. It is the app's own
++			// upload only while the netdisk's time does not say it was written
++			// after that upload (see encryptedCopyIsOurs); a newer .gpg copy
++			// falls through to the hash and from there to the conflict check,
++			// so the caller decides instead of it being overwritten silently.
+ 			return true, "", nil
+ 		}
+ 	}
+@@ -628,7 +1022,11 @@ func (r *runner) checkFile(p pending) (skip bool, md5hex string, err error) {
+ 		}
+ 	} else if hasEntry && entry.MD5 == md5hex {
+ 		// Same plaintext as the recorded upload, and the .gpg copy is there.
+-		if _, present := r.fresh[p.remote]; present {
++		// The copy still has to be plausibly that upload: a .gpg file written
++		// after it is somebody else's, even though the plaintext is the same,
++		// and belongs to the conflict check that follows (a skip here would
++		// hide a cloud copy another device replaced).
++		if meta, present := r.fresh[p.remote]; present && encryptedCopyIsOurs(entry, meta.mtime) {
+ 			return true, md5hex, nil
+ 		}
+ 	}
+diff --git a/internal/backup/backup_test.go b/internal/backup/backup_test.go
+index 47f7012..41ffd3e 100644
+--- a/internal/backup/backup_test.go
++++ b/internal/backup/backup_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"os"
+ 	"path"
+ 	"path/filepath"
++	"runtime"
+ 	"sort"
+ 	"strings"
+ 	"sync"
+@@ -46,6 +47,10 @@ type fakeClient struct {
+ type remoteNode struct {
+ 	isDir bool
+ 	data  []byte
++	// ctime and mtime are the times the fake netdisk reports for a file, in
++	// Unix seconds, zero when a test did not set them.
++	ctime int64
++	mtime int64
+ }
+ 
+ type uploadCall struct {
+@@ -93,6 +98,23 @@ func (f *fakeClient) putFile(p, content string) {
+ 	f.tree[p] = remoteNode{data: []byte(content)}
+ }
+ 
++// putFileAt makes a netdisk file with the creation and modification times the
++// netdisk reports for it; a zero time is reported as none.
++func (f *fakeClient) putFileAt(p, content string, created, modified time.Time) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.putDirLocked(path.Dir(p))
++	f.tree[p] = remoteNode{data: []byte(content), ctime: unixSec(created), mtime: unixSec(modified)}
++}
++
++// unixSec is a time as the netdisk reports it: Unix seconds, zero for none.
++func unixSec(t time.Time) int64 {
++	if t.IsZero() {
++		return 0
++	}
++	return t.Unix()
++}
++
+ // file returns the content of a netdisk file.
+ func (f *fakeClient) file(p string) (string, bool) {
+ 	f.mu.Lock()
+@@ -165,6 +187,7 @@ func (f *fakeClient) List(ctx context.Context, dir string) ([]RemoteFile, error)
+ 			rf := RemoteFile{Name: path.Base(p), Size: int64(len(node.data)), IsDir: node.isDir}
+ 			if !node.isDir {
+ 				rf.MD5 = md5Hex(node.data)
++				rf.CTime, rf.MTime = node.ctime, node.mtime
+ 			}
+ 			out = append(out, rf)
+ 		}
+@@ -1344,9 +1367,18 @@ func TestRemoteMD5PersistedAndRefreshed(t *testing.T) {
+ 	}
+ 
+ 	// Another device overwrote a.txt and added a file this run does not know.
++	// The overwritten copy is somebody else's, so the run asks before replacing
++	// it; this test is about the cache, so it says yes.
+ 	cl.putFile(remote, "HELLO") // same size, other MD5
+ 	cl.putFile("/备份/照片/other.txt", "from another device")
+ 	cl.reset()
++	cfg.ResolveConflicts = func(ctx context.Context, conflicts []Conflict) ([]Action, error) {
++		got := make([]Action, len(conflicts))
++		for i := range got {
++			got[i] = Overwrite
++		}
++		return got, nil
++	}
+ 	res, err := Run(ctx, cl, cfg, loaded, "", nil)
+ 	if err != nil {
+ 		t.Fatalf("second Run: %v", err)
+@@ -1356,6 +1388,9 @@ func TestRemoteMD5PersistedAndRefreshed(t *testing.T) {
+ 	if res.Uploaded != 1 {
+ 		t.Errorf("result = %+v, want a.txt uploaded back", res)
+ 	}
++	if res.Conflicts != 1 || res.ConflictSkipped != 0 {
++		t.Errorf("result = %+v, want the overwritten copy counted as one conflict", res)
++	}
+ 	if got, _ := cl.file(remote); got != "hello" {
+ 		t.Errorf("%s = %q, want the local plaintext restored", remote, got)
+ 	}
+@@ -1409,3 +1444,841 @@ func TestOldStateWithoutMD5Backfilled(t *testing.T) {
+ 		t.Errorf("entry MD5 = %q after the run, want it backfilled", got)
+ 	}
+ }
++
++// askLog is a Config.ResolveConflicts for a test: it records what the run put to
++// it, and answers with answer, or with nothing asked for when answer is nil
++// (Overwrite), every conflict answered with Overwrite.
++type askLog struct {
++	answer func(Conflict) Action
++	// before, when set, runs inside the call, so a test can check the netdisk
++	// is still untouched while the caller is deciding.
++	before func()
++	// err, when set, is what the resolver returns instead of decisions.
++	err error
++	// actions, when set, is returned as it is, for a wrong length or a value
++	// other than Overwrite and Skip.
++	actions []Action
++
++	calls [][]Conflict
++}
++
++func (a *askLog) resolve(_ context.Context, conflicts []Conflict) ([]Action, error) {
++	a.calls = append(a.calls, append([]Conflict(nil), conflicts...))
++	if a.before != nil {
++		a.before()
++	}
++	if a.err != nil {
++		return nil, a.err
++	}
++	if a.actions != nil {
++		return a.actions, nil
++	}
++	out := make([]Action, len(conflicts))
++	for i, c := range conflicts {
++		if a.answer != nil {
++			out[i] = a.answer(c)
++		}
++	}
++	return out, nil
++}
++
++// asked returns the conflicts of the run's one call, failing the test when the
++// resolver was called another number of times.
++func (a *askLog) asked(t *testing.T) []Conflict {
++	t.Helper()
++	if len(a.calls) != 1 {
++		t.Fatalf("the resolver was called %d times, want once", len(a.calls))
++	}
++	return a.calls[0]
++}
++
++// none fails the test when the resolver was called at all.
++func (a *askLog) none(t *testing.T) {
++	t.Helper()
++	if len(a.calls) != 0 {
++		t.Fatalf("the resolver was called %d times, want never", len(a.calls))
++	}
++}
++
++// conflictFixture is one local file whose netdisk target holds somebody else's
++// copy, ready for a run that has to ask about it.
++type conflictFixture struct {
++	dir    string
++	local  string
++	remote string
++	// created and modified are the times the fake netdisk reports for the
++	// remote copy; whole seconds, as the netdisk has them.
++	created  time.Time
++	modified time.Time
++	cl       *fakeClient
++	cfg      Config
++	st       *State
++}
++
++func newConflictFixture(t *testing.T) *conflictFixture {
++	t.Helper()
++	dir := t.TempDir()
++	f := &conflictFixture{
++		dir:      dir,
++		local:    write(t, dir, "a.txt", "hello"),
++		remote:   "/备份/照片/a.txt",
++		created:  time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC),
++		modified: time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC),
++		cl:       newFake(),
++		st:       NewState(),
++	}
++	f.cl.putFileAt(f.remote, "from another device", f.created, f.modified)
++	f.cfg = Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++	return f
++}
++
++// TestConflictCollectedAndOverwritten checks that a netdisk copy somebody else
++// wrote is reported with both sides described, that all of them are collected
++// across folders before anything is uploaded, and that an overwrite replaces
++// them.
++func TestConflictCollectedAndOverwritten(t *testing.T) {
++	dirA := t.TempDir()
++	dirB := t.TempDir()
++	localA := write(t, dirA, "a.txt", "hello")
++	localB := write(t, dirB, "b/c.txt", "ccc")
++	infoA, err := os.Stat(localA)
++	if err != nil {
++		t.Fatal(err)
++	}
++	created := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
++	modified := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
++	remoteA, remoteB := "/备份/一/a.txt", "/备份/二/b/c.txt"
++
++	cl := newFake()
++	cl.putFileAt(remoteA, "theirs", created, modified)
++	cl.putFileAt(remoteB, "theirs too", created, modified)
++	// A file with nothing on the netdisk is uploaded without a question.
++	write(t, dirA, "plain.txt", "plain")
++
++	asked := &askLog{answer: func(Conflict) Action { return Overwrite }}
++	asked.before = func() {
++		// The walk must be done and nothing written yet: overwriting the first
++		// folder's copy while the caller is still deciding about the second
++		// would make a cancelled run half done.
++		if ups := cl.uploadedRemotes(); len(ups) != 0 {
++			t.Errorf("the run uploaded %v while the conflicts were being resolved", ups)
++		}
++		if _, mkdirs, _ := cl.calls(); len(mkdirs) != 0 {
++			t.Errorf("the run made netdisk folders %v while the conflicts were being resolved", mkdirs)
++		}
++	}
++	cfg := Config{
++		Dest: "/备份",
++		Folders: []Folder{
++			{Local: dirA, Remote: "一"},
++			{Local: dirB, Remote: "二"},
++		},
++		ResolveConflicts: asked.resolve,
++	}
++	st := NewState()
++	res, err := Run(context.Background(), cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	conflicts := asked.asked(t)
++	if len(conflicts) != 2 {
++		t.Fatalf("%d conflicts, want 2: %+v", len(conflicts), conflicts)
++	}
++
++	a := conflicts[0]
++	if a.Folder != dirA || a.Local != localA || a.Rel != "a.txt" || a.Remote != remoteA {
++		t.Errorf("first conflict = %+v, want %s -> %s", a, localA, remoteA)
++	}
++	if a.LocalSize != int64(len("hello")) || a.LocalMD5 != md5Hex([]byte("hello")) {
++		t.Errorf("local side = size %d, MD5 %q; want %d and %q", a.LocalSize, a.LocalMD5, len("hello"), md5Hex([]byte("hello")))
++	}
++	if !a.LocalModTime.Equal(infoA.ModTime()) {
++		t.Errorf("LocalModTime = %v, want %v", a.LocalModTime, infoA.ModTime())
++	}
++	if a.LocalCreated.After(time.Now().Add(time.Minute)) {
++		t.Errorf("LocalCreated = %v, in the future", a.LocalCreated)
++	}
++	if a.RemoteSize != int64(len("theirs")) || a.RemoteMD5 != md5Hex([]byte("theirs")) {
++		t.Errorf("remote side = size %d, MD5 %q; want %d and %q", a.RemoteSize, a.RemoteMD5, len("theirs"), md5Hex([]byte("theirs")))
++	}
++	if !a.RemoteModTime.Equal(modified) || !a.RemoteCreated.Equal(created) {
++		t.Errorf("remote times = created %v, modified %v; want %v and %v", a.RemoteCreated, a.RemoteModTime, created, modified)
++	}
++	if a.Encrypted {
++		t.Error("the conflict says encrypted, but the run does not encrypt")
++	}
++
++	b := conflicts[1]
++	if b.Folder != dirB || b.Local != localB || b.Rel != "b/c.txt" || b.Remote != remoteB {
++		t.Errorf("second conflict = %+v, want %s -> %s", b, localB, remoteB)
++	}
++
++	if res.Conflicts != 2 || res.ConflictSkipped != 0 {
++		t.Errorf("result = %+v, want 2 conflicts and none skipped", res)
++	}
++	if res.Folders != 2 || res.Uploaded != 3 || res.Skipped != 0 || res.Failed != 0 {
++		t.Errorf("result = %+v, want 2 folders and 3 files uploaded", res)
++	}
++	for remote, want := range map[string]string{remoteA: "hello", remoteB: "ccc"} {
++		if got, ok := cl.file(remote); !ok || got != want {
++			t.Errorf("%s = %q, %v; want the local content %q", remote, got, ok, want)
++		}
++	}
++	if len(st.Decisions) != 0 {
++		t.Errorf("decisions = %v, want none after overwriting", st.Decisions)
++	}
++}
++
++// TestConflictSkipIsRemembered checks that a skip leaves the netdisk copy
++// alone, is counted as a conflict and as skipped, and is written to the state
++// so that the next run does not ask again.
++func TestConflictSkipIsRemembered(t *testing.T) {
++	f := newConflictFixture(t)
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	f.cfg.ResolveConflicts = asked.resolve
++	res, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	asked.asked(t)
++	if res.Uploaded != 0 || res.Skipped != 1 || res.Failed != 0 {
++		t.Errorf("result = %+v, want the file skipped", res)
++	}
++	if res.Conflicts != 1 || res.ConflictSkipped != 1 {
++		t.Errorf("result = %+v, want 1 conflict, 1 conflict skipped", res)
++	}
++	if ups := f.cl.uploadedRemotes(); len(ups) != 0 {
++		t.Errorf("uploaded %v, want nothing for a skipped conflict", ups)
++	}
++	if got, ok := f.cl.file(f.remote); !ok || got != "from another device" {
++		t.Errorf("%s = %q, %v; a skip must leave the netdisk copy alone", f.remote, got, ok)
++	}
++	d, ok := f.st.Decisions[f.local]
++	if !ok {
++		t.Fatalf("no decision recorded for %s: %v", f.local, f.st.Decisions)
++	}
++	if d.Remote != f.remote || d.LocalMD5 != md5Hex([]byte("hello")) || d.RemoteMD5 != md5Hex([]byte("from another device")) {
++		t.Errorf("decision = %+v, want the conflict as it was", d)
++	}
++	if d.RemoteSize != int64(len("from another device")) || d.RemoteMTime != f.modified.Unix() {
++		t.Errorf("decision = %+v, want the netdisk size %d and time %v", d, len("from another device"), f.modified)
++	}
++	if d.Encrypted {
++		t.Error("the decision says encrypted, but the run does not encrypt")
++	}
++	if d.At.IsZero() {
++		t.Error("the decision has no time")
++	}
++
++	// The same conflict again: no question, and the counters say so.
++	f.cl.reset()
++	again := &askLog{answer: func(Conflict) Action { return Overwrite }}
++	f.cfg.ResolveConflicts = again.resolve
++	res, err = Run(context.Background(), f.cl, f.cfg, f.st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	again.none(t)
++	if res.Uploaded != 0 || res.Skipped != 1 || res.Conflicts != 1 || res.ConflictSkipped != 1 {
++		t.Errorf("second result = %+v, want the remembered conflict skipped silently", res)
++	}
++	if _, mkdirs, _ := f.cl.calls(); len(mkdirs) != 0 {
++		t.Errorf("the second run made netdisk folders %v, want none", mkdirs)
++	}
++	if got, _ := f.cl.file(f.remote); got != "from another device" {
++		t.Errorf("%s = %q, want the netdisk copy untouched", f.remote, got)
++	}
++}
++
++// TestConflictAskedAgainAfterLocalChange checks that a remembered skip does not
++// outlive the local file it was made for.
++func TestConflictAskedAgainAfterLocalChange(t *testing.T) {
++	f := newConflictFixture(t)
++	f.cfg.ResolveConflicts = (&askLog{answer: func(Conflict) Action { return Skip }}).resolve
++	if _, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	if _, ok := f.st.Decisions[f.local]; !ok {
++		t.Fatalf("no decision after the skip: %v", f.st.Decisions)
++	}
++
++	// The local file is edited (same size, other content): a new conflict.
++	rewrite(t, f.local, "HELLO", f.modified.Add(time.Hour))
++	asked := &askLog{answer: func(Conflict) Action { return Overwrite }}
++	f.cfg.ResolveConflicts = asked.resolve
++	res, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	conflicts := asked.asked(t)
++	if len(conflicts) != 1 || conflicts[0].LocalMD5 != md5Hex([]byte("HELLO")) {
++		t.Fatalf("conflicts = %+v, want one with the new local content", conflicts)
++	}
++	if res.Uploaded != 1 || res.Conflicts != 1 || res.ConflictSkipped != 0 {
++		t.Errorf("result = %+v, want the overwritten file uploaded", res)
++	}
++	if got, _ := f.cl.file(f.remote); got != "HELLO" {
++		t.Errorf("%s = %q, want HELLO", f.remote, got)
++	}
++	if _, ok := f.st.Decisions[f.local]; ok {
++		t.Error("the decision survived the overwrite, so a later conflict would be silenced")
++	}
++}
++
++// TestConflictAskedAgainAfterRemoteChange checks that a remembered skip does not
++// outlive the netdisk copy it was made for.
++func TestConflictAskedAgainAfterRemoteChange(t *testing.T) {
++	f := newConflictFixture(t)
++	f.cfg.ResolveConflicts = (&askLog{answer: func(Conflict) Action { return Skip }}).resolve
++	if _, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++
++	// Another device changes the netdisk copy: a new conflict, even though the
++	// local file is untouched.
++	later := f.modified.Add(2 * time.Hour)
++	f.cl.putFileAt(f.remote, "newer from another device", f.created, later)
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	f.cfg.ResolveConflicts = asked.resolve
++	res, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	conflicts := asked.asked(t)
++	if len(conflicts) != 1 {
++		t.Fatalf("%d conflicts, want 1", len(conflicts))
++	}
++	if c := conflicts[0]; c.RemoteMD5 != md5Hex([]byte("newer from another device")) || !c.RemoteModTime.Equal(later) {
++		t.Errorf("conflict = %+v, want the new netdisk copy", c)
++	}
++	if res.Uploaded != 0 || res.Conflicts != 1 || res.ConflictSkipped != 1 || res.Skipped != 1 {
++		t.Errorf("result = %+v, want the new conflict skipped", res)
++	}
++	if got, _ := f.cl.file(f.remote); got != "newer from another device" {
++		t.Errorf("%s = %q, want the netdisk copy untouched", f.remote, got)
++	}
++	if d := f.st.Decisions[f.local]; d.RemoteMD5 != md5Hex([]byte("newer from another device")) || d.RemoteMTime != later.Unix() {
++		t.Errorf("decision = %+v, want it updated to the new conflict", d)
++	}
++}
++
++// TestOwnChangeIsNoConflict checks that a file this app uploaded, changed since
++// by the user, is uploaded without a question: the netdisk copy is the app's
++// own, so replacing it loses nothing.
++func TestOwnChangeIsNoConflict(t *testing.T) {
++	dir := t.TempDir()
++	local := write(t, dir, "a.txt", "hello")
++	remote := "/备份/照片/a.txt"
++	cl := newFake()
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	cfg := Config{
++		Dest:             "/备份",
++		Folders:          []Folder{{Local: dir, Remote: "照片"}},
++		ResolveConflicts: asked.resolve,
++	}
++	st := NewState()
++	if _, err := Run(context.Background(), cl, cfg, st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	if got, ok := cl.file(remote); !ok || got != "hello" {
++		t.Fatalf("%s = %q, %v; the first run should have uploaded it", remote, got, ok)
++	}
++
++	rewrite(t, local, "HELLO", time.Now().Add(time.Hour))
++	cl.reset()
++	res, err := Run(context.Background(), cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	asked.none(t)
++	if res.Conflicts != 0 || res.ConflictSkipped != 0 {
++		t.Errorf("result = %+v, want no conflict for the app's own upload", res)
++	}
++	if res.Uploaded != 1 {
++		t.Errorf("result = %+v, want the changed file uploaded", res)
++	}
++	if got, _ := cl.file(remote); got != "HELLO" {
++		t.Errorf("%s = %q, want HELLO", remote, got)
++	}
++}
++
++// TestEncryptedConflict checks the conflict rules of an encrypted run: a .gpg
++// copy the state does not explain is somebody else's and is asked about, while
++// one that is this app's own upload (same netdisk name, not newer than the
++// recorded upload) is replaced without a question.
++func TestEncryptedConflict(t *testing.T) {
++	remote := "/备份/照片/a.txt.gpg"
++
++	// (a) A .gpg copy from another device, and no state entry at all.
++	dir := t.TempDir()
++	local := write(t, dir, "a.txt", "hello")
++	created := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
++	modified := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
++	cl := newFake()
++	cl.putFileAt(remote, "ENCRYPTED:pw:theirs", created, modified)
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	base := Config{
++		Dest:             "/备份",
++		Folders:          []Folder{{Local: dir, Remote: "照片"}},
++		Encrypt:          true,
++		EncryptStream:    markerEncrypt,
++		ResolveConflicts: asked.resolve,
++	}
++	st := NewState()
++	res, err := Run(context.Background(), cl, base, st, "pw", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	conflicts := asked.asked(t)
++	if len(conflicts) != 1 {
++		t.Fatalf("%d conflicts, want 1", len(conflicts))
++	}
++	c := conflicts[0]
++	if !c.Encrypted || c.Remote != remote || c.Rel != "a.txt" {
++		t.Errorf("conflict = %+v, want the .gpg copy", c)
++	}
++	if c.RemoteMD5 != md5Hex([]byte("ENCRYPTED:pw:theirs")) || c.RemoteSize != int64(len("ENCRYPTED:pw:theirs")) {
++		t.Errorf("remote side = MD5 %q size %d, want the ciphertext's", c.RemoteMD5, c.RemoteSize)
++	}
++	if !c.RemoteModTime.Equal(modified) || !c.RemoteCreated.Equal(created) {
++		t.Errorf("remote times = %v, %v; want %v and %v", c.RemoteCreated, c.RemoteModTime, created, modified)
++	}
++	if c.LocalMD5 != md5Hex([]byte("hello")) || c.LocalSize != int64(len("hello")) {
++		t.Errorf("local side = MD5 %q size %d, want the plaintext's", c.LocalMD5, c.LocalSize)
++	}
++	if res.Uploaded != 0 || res.Conflicts != 1 || res.ConflictSkipped != 1 {
++		t.Errorf("result = %+v, want the conflict skipped", res)
++	}
++	if _, ok := cl.file(remote); !ok {
++		t.Error("the skipped netdisk copy was removed")
++	}
++
++	// (b) The state says this app uploaded it, and the copy is not newer: it is
++	// the app's own upload, so the changed local file replaces it.
++	info, err := os.Stat(local)
++	if err != nil {
++		t.Fatal(err)
++	}
++	st = NewState()
++	st.Entries[local] = Entry{
++		Size: info.Size(), ModNano: info.ModTime().UnixNano(),
++		MD5: md5Hex([]byte("hello")), Remote: remote, At: time.Now(),
++	}
++	rewrite(t, local, "HELLO", time.Now().Add(time.Hour))
++	cl = newFake()
++	cl.putFileAt(remote, "ENCRYPTED:pw:hello", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
++	own := &askLog{answer: func(Conflict) Action { return Skip }}
++	base.ResolveConflicts = own.resolve
++	res, err = Run(context.Background(), cl, base, st, "pw", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	own.none(t)
++	if res.Conflicts != 0 || res.Uploaded != 1 {
++		t.Errorf("result = %+v, want the app's own .gpg replaced without a conflict", res)
++	}
++	if got, _ := cl.file(remote); got != "ENCRYPTED:pw:HELLO" {
++		t.Errorf("%s = %q, want the new plaintext", remote, got)
++	}
++
++	// (c) The copy is newer than the recorded upload: another device wrote it,
++	// so it is a conflict.
++	st = NewState()
++	st.Entries[local] = Entry{
++		Size: info.Size(), ModNano: info.ModTime().UnixNano(),
++		MD5: md5Hex([]byte("hello")), Remote: remote, At: time.Now().Add(-time.Hour),
++	}
++	rewrite(t, local, "HELLO2", time.Now().Add(2*time.Hour))
++	cl = newFake()
++	cl.putFileAt(remote, "ENCRYPTED:pw:theirs", time.Now(), time.Now())
++	theirs := &askLog{answer: func(Conflict) Action { return Skip }}
++	base.ResolveConflicts = theirs.resolve
++	res, err = Run(context.Background(), cl, base, st, "pw", nil)
++	if err != nil {
++		t.Fatalf("third Run: %v", err)
++	}
++	conflicts = theirs.asked(t)
++	if len(conflicts) != 1 || !conflicts[0].Encrypted {
++		t.Fatalf("conflicts = %+v, want 1 encrypted conflict for the newer copy", conflicts)
++	}
++	if res.Conflicts != 1 || res.ConflictSkipped != 1 || res.Uploaded != 0 {
++		t.Errorf("result = %+v, want the newer copy left alone", res)
++	}
++}
++
++// TestNilResolverSkipsWithoutRemembering checks that a run with no resolver
++// leaves every conflict alone without writing a decision, so that a caller who
++// wires one later is asked about them.
++func TestNilResolverSkipsWithoutRemembering(t *testing.T) {
++	f := newConflictFixture(t)
++	res, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	if res.Uploaded != 0 || res.Skipped != 1 || res.Conflicts != 1 || res.ConflictSkipped != 1 {
++		t.Errorf("result = %+v, want the conflict skipped and counted", res)
++	}
++	if got, ok := f.cl.file(f.remote); !ok || got != "from another device" {
++		t.Errorf("%s = %q, %v; a run with no resolver must not overwrite", f.remote, got, ok)
++	}
++	if len(f.st.Decisions) != 0 {
++		t.Fatalf("decisions = %v, want none without a resolver", f.st.Decisions)
++	}
++
++	// The conflict comes back once a resolver is there.
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	f.cfg.ResolveConflicts = asked.resolve
++	if _, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil); err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	asked.asked(t)
++	if len(f.st.Decisions) != 1 {
++		t.Errorf("decisions = %v, want the skip remembered once a resolver answered", f.st.Decisions)
++	}
++}
++
++// TestConflictResolverErrors checks that a resolver error and a wrong number of
++// decisions fail the run, without uploading anything or writing a decision.
++func TestConflictResolverErrors(t *testing.T) {
++	boom := errors.New("the user closed the dialog")
++	cases := []struct {
++		name   string
++		answer *askLog
++		check  func(t *testing.T, err error)
++	}{
++		{
++			name:   "error",
++			answer: &askLog{err: boom},
++			check: func(t *testing.T, err error) {
++				if !errors.Is(err, boom) {
++					t.Errorf("err = %v, want it to wrap %v", err, boom)
++				}
++			},
++		},
++		{
++			name:   "too few decisions",
++			answer: &askLog{actions: []Action{}},
++			check: func(t *testing.T, err error) {
++				if err == nil || !strings.Contains(err.Error(), "0 decisions for 1 conflicts") {
++					t.Errorf("err = %v, want a length mismatch", err)
++				}
++			},
++		},
++		{
++			name:   "unknown action",
++			answer: &askLog{actions: []Action{Action(42)}},
++			check: func(t *testing.T, err error) {
++				if err == nil || !strings.Contains(err.Error(), "action 42") {
++					t.Errorf("err = %v, want the unknown action named", err)
++				}
++			},
++		},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			f := newConflictFixture(t)
++			f.cfg.ResolveConflicts = tc.answer.resolve
++			res, err := Run(context.Background(), f.cl, f.cfg, f.st, "", nil)
++			tc.check(t, err)
++			if ups := f.cl.uploadedRemotes(); len(ups) != 0 {
++				t.Errorf("uploaded %v, want nothing after a failed resolution", ups)
++			}
++			if _, mkdirs, _ := f.cl.calls(); len(mkdirs) != 0 {
++				t.Errorf("made netdisk folders %v, want none after a failed resolution", mkdirs)
++			}
++			if len(f.st.Decisions) != 0 {
++				t.Errorf("decisions = %v, want none", f.st.Decisions)
++			}
++			if got, _ := f.cl.file(f.remote); got != "from another device" {
++				t.Errorf("%s = %q, want the netdisk copy untouched", f.remote, got)
++			}
++			if res.Uploaded != 0 {
++				t.Errorf("result = %+v, want nothing uploaded", res)
++			}
++		})
++	}
++}
++
++// TestConflictResolverCanceled checks that a run whose caller never answers
++// gives up when its context is canceled, instead of waiting forever, and leaves
++// the netdisk alone.
++func TestConflictResolverCanceled(t *testing.T) {
++	f := newConflictFixture(t)
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	started := make(chan struct{})
++	release := make(chan struct{})
++	defer close(release) // let the resolver goroutine finish after the run gave up
++	f.cfg.ResolveConflicts = func(ctx context.Context, conflicts []Conflict) ([]Action, error) {
++		close(started)
++		<-release // a dialog the user never finishes
++		return nil, ctx.Err()
++	}
++	done := make(chan error, 1)
++	go func() {
++		_, err := Run(ctx, f.cl, f.cfg, f.st, "", nil)
++		done <- err
++	}()
++	<-started
++	cancel()
++	select {
++	case err := <-done:
++		if !errors.Is(err, context.Canceled) {
++			t.Fatalf("err = %v, want context.Canceled", err)
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("the run kept waiting for the resolver after the context was canceled")
++	}
++	if ups := f.cl.uploadedRemotes(); len(ups) != 0 {
++		t.Errorf("uploaded %v, want nothing", ups)
++	}
++	if len(f.st.Decisions) != 0 {
++		t.Errorf("decisions = %v, want none", f.st.Decisions)
++	}
++}
++
++// TestListFailureReportsNoConflict checks that a netdisk directory whose
++// listing failed is never judged for conflicts on what the cache remembers: the
++// file keeps the old incremental behaviour and is uploaded.
++func TestListFailureReportsNoConflict(t *testing.T) {
++	dir := t.TempDir()
++	write(t, dir, "a.txt", "hello")
++	remote := "/备份/照片/a.txt"
++
++	cl := newFake()
++	cl.putFileAt(remote, "from another device", time.Now(), time.Now())
++	cl.failList["/备份/照片"] = errors.New("netdisk refused")
++	st := NewState()
++	// The cache remembers a copy that is not the local file's, which a conflict
++	// judgement would take for somebody else's file.
++	st.RemoteMD5[remote] = md5Hex([]byte("from another device"))
++
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	cfg := Config{
++		Dest:             "/备份",
++		Folders:          []Folder{{Local: dir, Remote: "照片"}},
++		ResolveConflicts: asked.resolve,
++	}
++	res, err := Run(context.Background(), cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	asked.none(t)
++	if res.Conflicts != 0 || res.ConflictSkipped != 0 {
++		t.Errorf("result = %+v, want no conflict on a failed listing", res)
++	}
++	if res.Uploaded != 1 || res.Skipped != 0 {
++		t.Errorf("result = %+v, want the file uploaded as before", res)
++	}
++	if got, _ := cl.file(remote); got != "hello" {
++		t.Errorf("%s = %q, want the local content", remote, got)
++	}
++}
++
++// TestStateDecisionsRoundTrip checks that the remembered skips survive the
++// state file, and that a state written before they existed loads and is usable.
++func TestStateDecisionsRoundTrip(t *testing.T) {
++	dir := t.TempDir()
++	when := time.Now().Round(0)
++	st := NewState()
++	if st.Decisions == nil {
++		t.Fatal("a new state has no decisions map")
++	}
++	st.Decisions["/home/me/照片/a.jpg"] = Decision{
++		Remote:      "/备份/照片/a.jpg.gpg",
++		LocalMD5:    "aa11",
++		RemoteMD5:   "bb22",
++		RemoteSize:  4096,
++		RemoteMTime: 1700000000,
++		Encrypted:   true,
++		At:          when,
++	}
++	p := filepath.Join(dir, "backup-state.json")
++	if err := st.Save(p); err != nil {
++		t.Fatalf("Save: %v", err)
++	}
++	loaded := LoadState(p)
++	d, ok := loaded.Decisions["/home/me/照片/a.jpg"]
++	if !ok {
++		t.Fatalf("decisions = %v, want the one saved", loaded.Decisions)
++	}
++	if d.Remote != "/备份/照片/a.jpg.gpg" || d.LocalMD5 != "aa11" || d.RemoteMD5 != "bb22" ||
++		d.RemoteSize != 4096 || d.RemoteMTime != 1700000000 || !d.Encrypted || !d.At.Equal(when) {
++		t.Errorf("decision = %+v, %v; want it as it was saved", d, ok)
++	}
++
++	// A state of the same version written before decisions existed still
++	// loads, with an empty map a run can write to.
++	old := filepath.Join(dir, "old.json")
++	if err := os.WriteFile(old, []byte(`{"version":1,"entries":{"/a":{"size":1}}}`), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	got := LoadState(old)
++	if len(got.Entries) != 1 {
++		t.Errorf("entries = %v, want the old file's", got.Entries)
++	}
++	if got.Decisions == nil || len(got.Decisions) != 0 {
++		t.Errorf("decisions = %v, want an empty, usable map", got.Decisions)
++	}
++	got.Decisions["/a"] = Decision{Remote: "/r/a"}
++	if err := got.Save(filepath.Join(dir, "again.json")); err != nil {
++		t.Fatalf("Save: %v", err)
++	}
++	if d, ok := LoadState(filepath.Join(dir, "again.json")).Decisions["/a"]; !ok || d.Remote != "/r/a" {
++		t.Errorf("decision = %+v, %v; want it to survive another save", d, ok)
++	}
++}
++
++// TestLocalCreationTime checks that the local creation time the engine reports
++// is a real time for the file, or zero where the platform cannot tell.
++func TestLocalCreationTime(t *testing.T) {
++	dir := t.TempDir()
++	p := write(t, dir, "a.txt", "hello")
++	info, err := os.Stat(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	created := fileCreated(p, info)
++	if created.IsZero() {
++		// The documented answer when the platform or file system has none.
++		t.Logf("%s: no creation time for %s; zero is the documented answer", runtime.GOOS, p)
++		return
++	}
++	now := time.Now()
++	if created.After(now.Add(time.Minute)) {
++		t.Errorf("creation time %v is in the future", created)
++	}
++	if created.Before(now.Add(-time.Hour)) {
++		t.Errorf("creation time %v is long before the file was written", created)
++	}
++	if created.After(info.ModTime().Add(time.Second)) {
++		t.Errorf("creation time %v is after the modification time %v", created, info.ModTime())
++	}
++}
++
++// cloneState returns a state that shares no maps with st, so that a test can run
++// several variants of the same situation from one recorded state.
++func cloneState(st *State) *State {
++	out := NewState()
++	out.Version = st.Version
++	for k, v := range st.Entries {
++		out.Entries[k] = v
++	}
++	for k, v := range st.RemoteMD5 {
++		out.RemoteMD5[k] = v
++	}
++	for k, v := range st.Decisions {
++		out.Decisions[k] = v
++	}
++	return out
++}
++
++// TestEncryptedNewerCloudCopyAsked checks that an encrypted run notices a .gpg
++// copy another device wrote after this app's upload even when the local file has
++// not changed: the ciphertext cannot be compared with the plaintext, so the
++// netdisk's modification time is the signal that the copy is not ours, and the
++// caller is asked instead of the copy being replaced or skipped silently.
++func TestEncryptedNewerCloudCopyAsked(t *testing.T) {
++	dir := t.TempDir()
++	local := write(t, dir, "a.txt", "hello")
++	remote := "/备份/照片/a.txt.gpg"
++	ciphertext := "ENCRYPTED:pw:hello"
++	cfg := Config{
++		Dest:          "/备份",
++		Folders:       []Folder{{Local: dir, Remote: "照片"}},
++		Encrypt:       true,
++		EncryptStream: markerEncrypt,
++	}
++
++	cl := newFake()
++	first := NewState()
++	if _, err := Run(context.Background(), cl, cfg, first, "pw", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	entry, ok := first.Entries[local]
++	if !ok {
++		t.Fatalf("no state entry after the first run: %v", first.Entries)
++	}
++	if got, ok := cl.file(remote); !ok || got != ciphertext {
++		t.Fatalf("%s = %q, %v; the first run should have uploaded it", remote, got, ok)
++	}
++
++	// The cloud copy the run left, at a time the netdisk does not report: an
++	// unchanged run still skips silently.
++	askedNone := &askLog{}
++	cfg.ResolveConflicts = askedNone.resolve
++	cl.reset()
++	res, err := Run(context.Background(), cl, cfg, cloneState(first), "pw", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	askedNone.none(t)
++	if res.Skipped != 1 || res.Uploaded != 0 || res.Conflicts != 0 {
++		t.Errorf("result = %+v, want the unchanged file skipped silently", res)
++	}
++
++	// The same copy with a time older than the upload: still ours, still a
++	// silent skip, and no upload.
++	older := time.Unix(entry.At.Unix()-int64(time.Hour/time.Second), 0)
++	cl.putFileAt(remote, ciphertext, older, older)
++	unchanged := &askLog{}
++	cfg.ResolveConflicts = unchanged.resolve
++	cl.reset()
++	res, err = Run(context.Background(), cl, cfg, cloneState(first), "pw", nil)
++	if err != nil {
++		t.Fatalf("third Run: %v", err)
++	}
++	unchanged.none(t)
++	if res.Skipped != 1 || res.Uploaded != 0 || res.Conflicts != 0 {
++		t.Errorf("result = %+v, want the older copy skipped silently", res)
++	}
++	if ups := cl.uploadedRemotes(); len(ups) != 0 {
++		t.Errorf("uploaded %v, want nothing for an unchanged file", ups)
++	}
++
++	// Another device replaces the .gpg copy at a time the netdisk says is later
++	// than this app's upload; the local file is untouched, so only the cloud
++	// time reveals that the copy is not ours.
++	newer := time.Unix(entry.At.Unix()+encryptedOwnWindow+1, 0)
++	cl.putFileAt(remote, "ENCRYPTED:pw:theirs", older, newer)
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	cfg.ResolveConflicts = asked.resolve
++	cl.reset()
++	res, err = Run(context.Background(), cl, cfg, cloneState(first), "pw", nil)
++	if err != nil {
++		t.Fatalf("fourth Run: %v", err)
++	}
++	conflicts := asked.asked(t)
++	if len(conflicts) != 1 {
++		t.Fatalf("%d conflicts, want 1: %+v", len(conflicts), conflicts)
++	}
++	c := conflicts[0]
++	if !c.Encrypted || c.Remote != remote || c.Local != local || c.Rel != "a.txt" {
++		t.Errorf("conflict = %+v, want the replaced .gpg copy", c)
++	}
++	if c.RemoteMD5 != md5Hex([]byte("ENCRYPTED:pw:theirs")) || !c.RemoteModTime.Equal(newer) {
++		t.Errorf("remote side = MD5 %q, time %v; want the copy another device wrote", c.RemoteMD5, c.RemoteModTime)
++	}
++	if res.Conflicts != 1 || res.ConflictSkipped != 1 || res.Skipped != 1 || res.Uploaded != 0 {
++		t.Errorf("result = %+v, want the conflict skipped", res)
++	}
++	if got, _ := cl.file(remote); got != "ENCRYPTED:pw:theirs" {
++		t.Errorf("%s = %q, want the skipped copy kept", remote, got)
++	}
++
++	// Overwriting it puts the local plaintext back.
++	over := &askLog{answer: func(Conflict) Action { return Overwrite }}
++	cfg.ResolveConflicts = over.resolve
++	cl.reset()
++	res, err = Run(context.Background(), cl, cfg, cloneState(first), "pw", nil)
++	if err != nil {
++		t.Fatalf("fifth Run: %v", err)
++	}
++	over.asked(t)
++	if res.Conflicts != 1 || res.ConflictSkipped != 0 || res.Uploaded != 1 {
++		t.Errorf("result = %+v, want the conflict overwritten", res)
++	}
++	if got, _ := cl.file(remote); got != ciphertext {
++		t.Errorf("%s = %q, want the local plaintext uploaded again", remote, got)
++	}
++}
+diff --git a/internal/backup/birthtime_darwin.go b/internal/backup/birthtime_darwin.go
+new file mode 100644
+index 0000000..fe1a564
+--- /dev/null
++++ b/internal/backup/birthtime_darwin.go
+@@ -0,0 +1,20 @@
++//go:build darwin
++
++package backup
++
++import (
++	"io/fs"
++	"syscall"
++	"time"
++)
++
++// fileCreated returns the creation (birth) time of the file at path, and the
++// zero time when it is not known. Darwin records it in its own stat struct,
++// which the FileInfo already carries, so no second system call is needed.
++func fileCreated(_ string, info fs.FileInfo) time.Time {
++	st, ok := info.Sys().(*syscall.Stat_t)
++	if !ok {
++		return time.Time{}
++	}
++	return time.Unix(st.Birthtimespec.Sec, st.Birthtimespec.Nsec)
++}
+diff --git a/internal/backup/birthtime_linux.go b/internal/backup/birthtime_linux.go
+new file mode 100644
+index 0000000..4e8b733
+--- /dev/null
++++ b/internal/backup/birthtime_linux.go
+@@ -0,0 +1,30 @@
++//go:build linux
++
++package backup
++
++import (
++	"io/fs"
++	"time"
++
++	"golang.org/x/sys/unix"
++)
++
++// fileCreated returns the creation (birth) time of the file at path, and the
++// zero time when the kernel or the file system does not record one. Linux
++// keeps it out of stat(2), so this asks statx(2) for it, which is why a path is
++// needed beside the FileInfo; the engine calls it only for a conflict, so the
++// extra system call costs an ordinary run nothing.
++func fileCreated(path string, _ fs.FileInfo) time.Time {
++	var stx unix.Statx_t
++	// AT_STATX_SYNC_AS_STAT: do not force the server to sync, the times this
++	// file has now are what the caller is told.
++	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_STATX_SYNC_AS_STAT, unix.STATX_BTIME, &stx); err != nil {
++		return time.Time{}
++	}
++	if stx.Mask&unix.STATX_BTIME == 0 {
++		// The file system has no birth time (an ext4 without it, an older
++		// kernel, tmpfs on some versions): better unknown than a made-up one.
++		return time.Time{}
++	}
++	return time.Unix(stx.Btime.Sec, int64(stx.Btime.Nsec))
++}
+diff --git a/internal/backup/birthtime_other.go b/internal/backup/birthtime_other.go
+new file mode 100644
+index 0000000..de9228f
+--- /dev/null
++++ b/internal/backup/birthtime_other.go
+@@ -0,0 +1,15 @@
++//go:build !linux && !darwin && !windows
++
++package backup
++
++import (
++	"io/fs"
++	"time"
++)
++
++// fileCreated returns the creation time of the file at path. The platforms
++// this file is built for do not record one in a way the engine can read
++// portably, so it is always unknown, which a Conflict says with the zero time.
++func fileCreated(string, fs.FileInfo) time.Time {
++	return time.Time{}
++}
+diff --git a/internal/backup/birthtime_windows.go b/internal/backup/birthtime_windows.go
+new file mode 100644
+index 0000000..154fc24
+--- /dev/null
++++ b/internal/backup/birthtime_windows.go
+@@ -0,0 +1,21 @@
++//go:build windows
++
++package backup
++
++import (
++	"io/fs"
++	"syscall"
++	"time"
++)
++
++// fileCreated returns the creation time of the file at path, and the zero time
++// when it is not known. Windows records it in the file attributes the FileInfo
++// already carries, so no second system call is needed.
++func fileCreated(_ string, info fs.FileInfo) time.Time {
++	a, ok := info.Sys().(*syscall.Win32FileAttributeData)
++	if !ok || a.CreationTime == (syscall.Filetime{}) {
++		return time.Time{}
++	}
++	// A 0 is Windows' "the file system does not record it".
++	return time.Unix(0, a.CreationTime.Nanoseconds())
++}
+diff --git a/internal/backup/state.go b/internal/backup/state.go
+index 5839862..74eae3a 100644
+--- a/internal/backup/state.go
++++ b/internal/backup/state.go
+@@ -26,6 +26,22 @@ type Entry struct {
+ 	MD5 string `json:"md5,omitempty"`
+ }
+ 
++// Decision is one conflict the caller chose to skip. It is remembered so that
++// the same conflict is not put to the caller again, and it holds both sides as
++// they were at that moment: as soon as either side changes, the conflict is a
++// new one and the caller is asked again.
++type Decision struct {
++	Remote    string `json:"remote"`     // netdisk path the decision was made for
++	LocalMD5  string `json:"local_md5"`  // the local plaintext MD5 then
++	RemoteMD5 string `json:"remote_md5"` // the netdisk's MD5 then (.gpg ciphertext when encrypted)
++	// RemoteSize and RemoteMTime are the netdisk's size and modification time
++	// then, the time in Unix seconds as the netdisk reports it.
++	RemoteSize  int64     `json:"remote_size"`
++	RemoteMTime int64     `json:"remote_mtime"`
++	Encrypted   bool      `json:"encrypted"` // whether the run encrypted then
++	At          time.Time `json:"at"`        // when the decision was made
++}
++
+ // State is the record of a run, keyed by absolute local path. It is a cache,
+ // not a source of truth: losing it only makes the next run upload everything
+ // again, and never deletes anything.
+@@ -36,11 +52,20 @@ type State struct {
+ 	// directories, keyed by its full netdisk path. A run refreshes it from a
+ 	// fresh listing, so a change made from another device is noticed.
+ 	RemoteMD5 map[string]string `json:"remote_md5,omitempty"`
++	// Decisions holds the conflicts the caller chose to skip, keyed by absolute
++	// local path. A run that finds the same conflict again (same remote file,
++	// same local content) leaves the file alone without asking.
++	Decisions map[string]Decision `json:"decisions,omitempty"`
+ }
+ 
+ // NewState returns an empty state.
+ func NewState() *State {
+-	return &State{Version: StateVersion, Entries: map[string]Entry{}, RemoteMD5: map[string]string{}}
++	return &State{
++		Version:   StateVersion,
++		Entries:   map[string]Entry{},
++		RemoteMD5: map[string]string{},
++		Decisions: map[string]Decision{},
++	}
+ }
+ 
+ // LoadState reads a state file. A missing, unreadable, corrupt or
+@@ -66,6 +91,9 @@ func LoadState(path string) *State {
+ 	if loaded.RemoteMD5 != nil {
+ 		s.RemoteMD5 = loaded.RemoteMD5
+ 	}
++	if loaded.Decisions != nil {
++		s.Decisions = loaded.Decisions
++	}
+ 	return s
+ }
+ 
+@@ -86,6 +114,9 @@ func (s *State) Save(path string) error {
+ 	if s.RemoteMD5 == nil {
+ 		s.RemoteMD5 = map[string]string{}
+ 	}
++	if s.Decisions == nil {
++		s.Decisions = map[string]Decision{}
++	}
+ 	data, err := json.MarshalIndent(s, "", "  ")
+ 	if err != nil {
+ 		return err

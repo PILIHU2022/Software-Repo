@@ -26,10 +26,10 @@ index 0956612..70b2d8c 100644
  ## [0.8.3] - 2026-11-09
  
 diff --git a/app/files.go b/app/files.go
-index 7f4464f..b8b4c07 100644
+index 72e600b..dfc8c06 100644
 --- a/app/files.go
 +++ b/app/files.go
-@@ -57,6 +57,11 @@ const listingCacheSize = 40
+@@ -53,6 +53,11 @@ const listingCacheSize = 40
  // quietly, after it, and as soon as the window comes to the front.
  const staleAfter = 2 * time.Minute
  
@@ -41,7 +41,7 @@ index 7f4464f..b8b4c07 100644
  // filesRoute returns the router path showing dir.
  func filesRoute(dir string) string {
  	dir = path.Clean("/" + dir)
-@@ -98,7 +103,9 @@ func (a *App) listingFor(dir string) *listing {
+@@ -92,7 +97,9 @@ func (a *App) listingFor(dir string) *listing {
  		a.trimListings()
  	}
  	l.used = a.listingTick
@@ -89,10 +89,10 @@ index 7f4464f..b8b4c07 100644
  func sortFiles(files []baidu.File, o baidu.Order) {
  	slices.SortStableFunc(files, func(x, y baidu.File) int {
 diff --git a/app/session.go b/app/session.go
-index c618137..a1770e6 100644
+index 85dc80a..26e90f1 100644
 --- a/app/session.go
 +++ b/app/session.go
-@@ -264,6 +264,7 @@ func (a *App) onSignedOut() {
+@@ -266,6 +266,7 @@ func (a *App) onSignedOut() {
  		a.stream = nil
  	}
  	a.stopTransfers()
@@ -101,7 +101,7 @@ index c618137..a1770e6 100644
  	a.listings = nil
  }
 diff --git a/app/transfers.go b/app/transfers.go
-index 474b945..dfb0936 100644
+index efb563b..b50fafc 100644
 --- a/app/transfers.go
 +++ b/app/transfers.go
 @@ -24,6 +24,49 @@ type transfersState struct {

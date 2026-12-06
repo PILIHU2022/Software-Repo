@@ -11,7 +11,7 @@ Subject: [PATCH] Add a local installer that puts a rebuilt app in the launcher
  create mode 100755 tools/install-patched-local.sh
 
 diff --git a/README.md b/README.md
-index 6143681..188b552 100644
+index 2a972a7..c7ab260 100644
 --- a/README.md
 +++ b/README.md
 @@ -100,6 +100,17 @@ echo '{"id":1,"method":"windows"}' | socat - UNIX-CONNECT:/tmp/baidunetgo.sock
@@ -31,7 +31,7 @@ index 6143681..188b552 100644
 +
  ### 发布
  
- 每次推送到 `main` 都会自动发版（`.github/workflows/release.yml`）：跑测试 → 版本号自动加一 → 把更新说明写进 [CHANGELOG.md](CHANGELOG.md) 并提交、打 tag → 在 GitHub 上打包 Linux（amd64 / arm64 的 .deb 与 tar.gz）、Windows（amd64 / arm64 安装包与免安装 zip）、macOS（通用版 .dmg）→ 发布 Release。
+ 推送代码变更到 `main` 会触发自动发版（`.github/workflows/release.yml`）：跑测试 → 版本号自动加一 → 把更新说明写进 [CHANGELOG.md](CHANGELOG.md) 并提交、打 tag → 在 GitHub 上打包 Linux（amd64 / arm64 的 .deb 与 tar.gz）、Windows（amd64 / arm64 安装包与免安装 zip）、macOS（通用版 .dmg）→ 发布 Release。
 @@ -128,6 +139,7 @@ echo '{"id":1,"method":"windows"}' | socat - UNIX-CONNECT:/tmp/baidunetgo.sock
  | `internal/fakepan` | 测试与演示用的假网盘服务 |
  | `internal/selftest` | 真实账号自检 |

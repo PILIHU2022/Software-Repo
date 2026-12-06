@@ -1,13 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 15:02:24 +0800
-Subject: [PATCH 45/47] =?UTF-8?q?Add=20=E6=96=87=E4=BB=B6=20and=20?=
- =?UTF-8?q?=E6=9F=A5=E9=87=8D=20tabs=20to=20the=20Android=20client=20?=
- =?UTF-8?q?=E2=80=94=20a=20read-only=20netdisk=20browser=20and=20a=20dupli?=
- =?UTF-8?q?cate=20finder=20mirroring=20the=20desktop=20page=20(both=20view?=
- =?UTF-8?q?s=20foldable,=20rechecked=20deletes)=20=E2=80=94=20and=20docume?=
- =?UTF-8?q?nt=20the=20desktop=20group=20fold=20plus=20the=20new=20Android?=
- =?UTF-8?q?=20screens.=20#minor?=
+Subject: [PATCH] =?UTF-8?q?Add=20=E6=96=87=E4=BB=B6=20and=20=E6=9F=A5?=
+ =?UTF-8?q?=E9=87=8D=20tabs=20to=20the=20Android=20client=20=E2=80=94=20a?=
+ =?UTF-8?q?=20read-only=20netdisk=20browser=20and=20a=20duplicate=20finder?=
+ =?UTF-8?q?=20mirroring=20the=20desktop=20page=20(both=20views=20foldable,?=
+ =?UTF-8?q?=20rechecked=20deletes)=20=E2=80=94=20and=20document=20the=20de?=
+ =?UTF-8?q?sktop=20group=20fold=20plus=20the=20new=20Android=20screens.=20?=
+ =?UTF-8?q?#minor?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -56,10 +56,10 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 android/screenshots/files-light.png
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 14584a7..df6637c 100644
+index be6fcf2..7dfa259 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -74,7 +74,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -75,7 +75,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Sign-in sources.** The saved session (`internal/auth`) comes first. If there is none, or it has expired, the app migrates the login of another client on this computer (`internal/migrate`): Baidu's own Linux client first (its Electron cookie store, read with a small pure-Go SQLite reader), then BaiduPCS-Go's active account (`internal/pcsimport`, reading `pcs_config.json`). It skips this when the user signed out on purpose (`settings.SkipImport`). The login screen also offers it as a link. Every sign-in is saved at once, and saved again when `Client.Credentials` changes (the uid found, cookies the netdisk rotated; `Client.OnChange`) and on quit.
  
@@ -68,7 +68,7 @@ index 14584a7..df6637c 100644
  
  **One keyring key for every build.** `mygo.Secrets` names its service after the build (`<identifier>.dev` under `mygo dev`, the app name under `go run`, the identifier when packaged), so `OpenStore` pins the key to `com.pengstem.baidunetgo`. `auth.Store.Older` lists the old services: `Load` tries their keys and saves the session again under the pinned one.
  
-@@ -82,7 +82,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -83,7 +83,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. Before deleting, it reads the parents' listings again and checks each file still has the scanned fs_id, size and MD5, and that every group keeps a copy; a stale result deletes nothing. The web `filemetas` endpoint is not used to fill in missing hashes.
  
@@ -92,10 +92,10 @@ index f87b14d..49e8c40 100644
  
  - Android 端设置页的账号卡片新增头像与会员等级：头像从登录信息 / uinfo 接口取（`http` 的头像地址转成 `https`，Android 9+ 不允许明文加载），圆形显示、没有时用占位图标；会员等级按开放平台的 0/1/2 方案解析（登录接口自有方案如 22=年费 SVIP 作为兜底），名字旁边用金色「SVIP」/色调「VIP」徽章显示。「关于」新增「构建基础」一行，说明基于 pengstem/baidunetgo 的哪个版本、Kotlin + Compose Material 3 Expressive、加密与桌面端同为 OpenPGP。修复 Coil 3 缺少网络模块（`coil-network-okhttp`）导致远程图片（头像、相册封面）静默加载不出的依赖问题。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 5822e84..25250c8 100644
+index eb640e8..9c61c50 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -74,7 +74,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -75,7 +75,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Sign-in sources.** The saved session (`internal/auth`) comes first. If there is none, or it has expired, the app migrates the login of another client on this computer (`internal/migrate`): Baidu's own Linux client first (its Electron cookie store, read with a small pure-Go SQLite reader), then BaiduPCS-Go's active account (`internal/pcsimport`, reading `pcs_config.json`). It skips this when the user signed out on purpose (`settings.SkipImport`). The login screen also offers it as a link. Every sign-in is saved at once, and saved again when `Client.Credentials` changes (the uid found, cookies the netdisk rotated; `Client.OnChange`) and on quit.
  
@@ -104,7 +104,7 @@ index 5822e84..25250c8 100644
  
  **One keyring key for every build.** `mygo.Secrets` names its service after the build (`<identifier>.dev` under `mygo dev`, the app name under `go run`, the identifier when packaged), so `OpenStore` pins the key to `com.pengstem.baidunetgo`. `auth.Store.Older` lists the old services: `Load` tries their keys and saves the session again under the pinned one.
  
-@@ -82,7 +82,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -83,7 +83,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. Before deleting, it reads the parents' listings again and checks each file still has the scanned fs_id, size and MD5, and that every group keeps a copy; a stale result deletes nothing. The web `filemetas` endpoint is not used to fill in missing hashes.
  
@@ -114,7 +114,7 @@ index 5822e84..25250c8 100644
  Its results are kept between runs in `dedup.json` under the user data dir (`mygo.PathUserData`; tests point `dedupStoreDir` at a temp folder, and the fake netdisk writes nothing), 0600, written atomically (tmp+rename) on a goroutine. The file holds a layout `version`, the account's `uid`, the netdisk `gen` the results describe, the root, `scanned_at`, the statistics and the duplicate groups only — never every scanned file — and reading it back rebuilds the groups (`dedup.Without` regroups them after a delete, so a group of one copy is no group and the order stays by reclaim). `enterDedup` reads and parses it on a goroutine (a few thousand groups), then either fills `dedupState` (`started`, `loaded`, no scan; the header says 上次扫描于 … · 文件未变动，直接显示上次结果) or scans the cached root, else "/". It is valid only while `version` and `uid` match, `gen` equals `App.netdiskGen`, and it is under `dedupCacheAge` (7 days: changes made from another device are not counted here). A scan records the `gen` it started at and writes the cache only if the netdisk did not change meanwhile; else the header says 扫描期间有文件变动，建议重新扫描 and nothing is cached.
  
 diff --git a/README.md b/README.md
-index 860e146..3e0f964 100644
+index 89e5ea3..5405050 100644
 --- a/README.md
 +++ b/README.md
 @@ -2,7 +2,7 @@

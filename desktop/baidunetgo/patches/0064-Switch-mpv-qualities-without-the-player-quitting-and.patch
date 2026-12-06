@@ -1,0 +1,847 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 21 Nov 2026 16:21:05 +0800
+Subject: [PATCH] =?UTF-8?q?Switch=20mpv=20qualities=20without=20the=20play?=
+ =?UTF-8?q?er=20quitting=20and=20without=20a=20netdisk=20round=20trip=20ea?=
+ =?UTF-8?q?ch=20time:=20warm=20and=20cache=20every=20quality's=20m3u8=20(o?=
+ =?UTF-8?q?ne=20shared=20fetch,=20transient=2031341/5xx=20retried),=20open?=
+ =?UTF-8?q?=20the=20new=20stream=20at=20the=20watched=20position=20through?=
+ =?UTF-8?q?=20loadfile's=20start=20option,=20and=20put=20the=20previous=20?=
+ =?UTF-8?q?quality=20(or=20=E5=8E=9F=E7=94=BB=20when=20the=20first=20strea?=
+ =?UTF-8?q?m=20fails)=20back=20when=20a=20load=20fails,=20since=20loadfile?=
+ =?UTF-8?q?=20replace=20with=20an=20empty=20playlist=20is=20what=20ended?=
+ =?UTF-8?q?=20mpv=20on=20a=20360P=20switch?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ AGENTS.md                     |   2 +-
+ CHANGELOG.md                  |   1 +
+ CLAUDE.md                     |   2 +-
+ README.md                     |   2 +-
+ docs/PERFORMANCE.md           |  49 +++++++++
+ internal/player/quality.lua   | 163 ++++++++++++++++++++++++-----
+ internal/player/video.go      |   5 +
+ internal/player/video_test.go |  12 ++-
+ internal/stream/hls.go        | 189 ++++++++++++++++++++++++++++++----
+ internal/stream/hls_test.go   | 127 +++++++++++++++++++++++
+ internal/stream/stream.go     |   6 +-
+ 11 files changed, 509 insertions(+), 49 deletions(-)
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 5bb9b44..b9489de 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -92,7 +92,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+ 
+ **No-disk previews and external players.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms with a pinch, Cmd with the wheel and Cmd +/-/0 keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures.
+ 
+-Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu and keeps the position/ pause/ speed when it switches. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: the m3u8 is fetched afresh per load, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; the transcoder's occasional 502 to a segment is retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
++Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu, keeps the position/ pause/ speed when it switches, and puts the previous quality back (at the same position) when a switch fails; mpv runs with `--idle=yes` so such a failure does not end the player, and the script quits when the film ends. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: each quality's m3u8 is fetched once, warmed in the background when the video is registered, cached briefly (`hlsPlaylistTTL`) and shared by concurrent requests, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; a transient 31341/5xx for the playlist and the transcoder's occasional 502 to a segment are retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
+ 
+ **Mounts (`internal/cloudfs`, `app/mount.go`).** Linux only, read-only, pure-Go go-fuse v2 (no cgo; `mount_other.go` stubs other platforms with `ErrUnsupported`, and the page says 仅 Linux 支持挂载). A mount serves a netdisk folder through a small `Source` (`List`/`Open`) adapted from `*baidu.Client` and `internal/remote`'s seekable reader; listings cache for 3 seconds (256 folders), inode numbers stay stable per netdisk path, files are 0444 and folders 0555, and `-o ro` makes the kernel refuse writes. Mount checks the point is an existing empty directory, unmounts a stale mount with `fusermount`, and reports a missing `/dev/fuse` or helper in Chinese. `app/mount.go` preflights the remote listing, mounts on a goroutine and writes back through `a.update`, watches `Done` for mounts ended from outside, tears every mount down on sign-out and `Shutdown`, and remounts the specs marked Auto at sign-in. The page is `/mounts` (nav after 传输); specs live in `settings.Mounts`.
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 639ed2a..7ed2b3c 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -48,6 +48,7 @@
+ 
+ ### 修复
+ 
++- 修复 mpv 切换画质慢、以及切到某个画质（例如 360P）时 mpv 直接退出的问题。mpv 现在以 `--idle=yes` 启动，切换前记住正在播放的画质与进度：新画质加载失败时（网盘转码还没准备好、返回 31341 或 5xx 等）自动回到原来的画质并提示「画质 省流 360P 加载失败，已回到 流畅 480P」（还没开始播的第一路画质失败时则改用「原画」），不再因为 `loadfile replace` 后播放列表为空而整个退出；转码画质的 m3u8 在开始播放时就在后台预取并缓存 2 分钟，同一画质的并发请求合并成一次，切换时不再向网盘重复要播放列表，转码未就绪的临时错误也会退避重试；mpv 0.38 及以上用 `loadfile … start=<进度>` 直接在观看位置打开新流，省掉先打开第一段再 seek 的一轮。实测同一网络、同一 947 秒 1080P 视频在 600 秒处切换：每次切换的网盘播放列表请求从 2 次降到 0 次，按下快捷键到新流加载完成从 0.9–1.9 秒降到 0.5–1.5 秒（多数 0.5–0.8 秒）；失败时一两秒后回到原画质，播放器不再退出。`internal/stream` 新增缓存 / 合并 / 预热 / 重试测试，`internal/player` 的画质菜单脚本与参数测试同步更新。
+ - 修复上传的临时行排序进文件夹顶部时行滑动动画每帧重新启动、界面因此持续重绘的问题（改为记录滑动的目标位置来判断要不要继续，而不是用上一帧被自己改过的位置比）；
+ - 修复选择框（弹力框）拖出列表 / 网格边缘就停止、选择冻结的问题：框选进行时指针位置改从覆盖整个窗口的根元素读取，每帧先把指针钳制到列表可视区（列表 / 网格的底边与右边取视口和最后一行 / 列的并集）再算矩形，越界后框停在列表边界、选择是边界处最后框到的项目，继续越界不再变化，回到列表内又继续跟随；松开鼠标无论落在列表内、标题栏、侧栏还是窗口外都能正常结束（窗口外由列表 / 网格自己的按下状态兜底），不再留下卡住的框。
+ - 修复纯竖直或纯水平拖动框选不中任何行 / 瓦片的问题：用于选择判定的矩形在两个方向上都补到至少 1 DIP（绘制本来就把线补成 1px），从行边缘外侧竖直拖也能选中经过的行。
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 2d23fd3..70d36af 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -92,7 +92,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+ 
+ **No-disk previews and external players.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms with a pinch, Cmd with the wheel and Cmd +/-/0 keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures.
+ 
+-Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu and keeps the position/ pause/ speed when it switches. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: the m3u8 is fetched afresh per load, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; the transcoder's occasional 502 to a segment is retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
++Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu, keeps the position/ pause/ speed when it switches, and puts the previous quality back (at the same position) when a switch fails; mpv runs with `--idle=yes` so such a failure does not end the player, and the script quits when the film ends. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: each quality's m3u8 is fetched once, warmed in the background when the video is registered, cached briefly (`hlsPlaylistTTL`) and shared by concurrent requests, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; a transient 31341/5xx for the playlist and the transcoder's occasional 502 to a segment are retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
+ 
+ **Mounts (`internal/cloudfs`, `app/mount.go`).** Linux only, read-only, pure-Go go-fuse v2 (no cgo; `mount_other.go` stubs other platforms with `ErrUnsupported`, and the page says 仅 Linux 支持挂载). A mount serves a netdisk folder through a small `Source` (`List`/`Open`) adapted from `*baidu.Client` and `internal/remote`'s seekable reader; listings cache for 3 seconds (256 folders), inode numbers stay stable per netdisk path, files are 0444 and folders 0555, and `-o ro` makes the kernel refuse writes. Mount checks the point is an existing empty directory, unmounts a stale mount with `fusermount`, and reports a missing `/dev/fuse` or helper in Chinese. `app/mount.go` preflights the remote listing, mounts on a goroutine and writes back through `a.update`, watches `Done` for mounts ended from outside, tears every mount down on sign-out and `Shutdown`, and remounts the specs marked Auto at sign-in. The page is `/mounts` (nav after 传输); specs live in `settings.Mounts`.
+ 
+diff --git a/README.md b/README.md
+index 4f371d4..3ea09d5 100644
+--- a/README.md
++++ b/README.md
+@@ -20,7 +20,7 @@
+   - 文本与代码（语法高亮，UTF-8 / GB18030 自动识别）、Markdown 渲染，可一键复制全文
+   - PDF：PDFium 编译成 WebAssembly 在 wazero 中运行，逐页渲染，高倍缩放时重绘视口内的页面区域以保持清晰，全平台无外部运行时依赖
+   - 音频：MP3 / OGG / WAV 边下边播
+-  - 视频：交给 **mpv**，经本地回环服务按块读取。视频默认在原画播放，同时提供网盘转码的 1080P / 720P / 480P / 360P（按片源高度与会员等级出现），在 mpv 里按 `Ctrl+1…9` 或 `Ctrl+Q` 打开画质菜单即可切换，会保持当前播放进度
++  - 视频：交给 **mpv**，经本地回环服务按块读取。视频默认在原画播放，同时提供网盘转码的 1080P / 720P / 480P / 360P（按片源高度与会员等级出现），在 mpv 里按 `Ctrl+1…9` 或 `Ctrl+Q` 打开画质菜单即可切换，会保持当前播放进度；某个画质暂时不可用（转码还没准备好等）时会自动回到原来的画质并提示，播放器不会退出
+   - **打开方式**：没有找到 imv / mpv 时，或右键文件选「打开方式…」，可以从检测到的播放器里挑一个，或用系统文件选择器指定应用；选择按图片 / 视频分别记住，也可以在设置里改
+ - **文件操作**：新建文件夹、重命名、移动 / 复制（文件夹选择器）、删除（无需确认，提示条里可撤销）、回收站；新建文件夹与上传在路径栏的工具栏里，网格最后一格整块「新建」磁贴也能新建文件夹，文件拖到窗口上会自动上传到当前文件夹
+ - **查重**：按网盘列表里的 MD5 与文件大小，在整个网盘或选定的文件夹里递归找出重复文件；可按重复组或按文件夹查看，两种视图下组标题与文件夹行都可点击折叠，默认每组保留修改时间最早的一份，可全选 / 全不选后批量移入回收站；删除前会再次核对文件是否仍是扫描时的那一份
+diff --git a/docs/PERFORMANCE.md b/docs/PERFORMANCE.md
+index 00fd2da..f637eac 100644
+--- a/docs/PERFORMANCE.md
++++ b/docs/PERFORMANCE.md
+@@ -184,6 +184,55 @@ fix (`the view still asks for frames after the rows glided: 26 glides left`) and
+ `BenchmarkFilesListGathering` fails there too (`a settled frame builds 20 views,
+ want 1`).
+ 
++## Video quality switches (mpv)
++
++A quality switch is mpv's `loadfile <stream> replace` on the loopback address
++of another transcoded stream, and the position is restored on the new stream.
++Measured against a real account with mpv 0.42: a 947 s 1080P video, switched at
++600 s, timing from the keypress to mpv's `file-loaded` event, and counting the
++`/api/streaming` requests the stream server made meanwhile through the fetch
++closure it is given. The two sides ran one after the other over the same home
++connection, so the network is the same for both.
++
++| | before | after |
++|---|--:|--:|
++| netdisk playlist requests per switch | 2 | 0 |
++| keypress → new stream loaded | 0.9–1.9 s | 0.5–1.5 s, most switches 0.5–0.8 s (1080P, whose first segment is the largest, was the 1.5 s case) |
++| a quality whose stream fails | mpv exits (status 3) | previous quality playing again a couple of seconds later, player alive |
++
++The two requests were the cost of not caching the playlist: ffmpeg asks for it
++when it opens the new stream, and mpv asks for it again when it seeks to the
++watched position afterwards. Both went to the netdisk, and between them the
++player had fetched and thrown away the stream's first segment as well.
++
++What changed:
++
++- **`internal/stream/hls.go` — the playlist is cached and fetched once.**
++  `hlsPlaylistTTL` (2 minutes) reuses a rewritten playlist across the loads and
++  seeks of one stream; concurrent requests for the same quality wait for the
++  first fetch instead of asking again (`hlsFetch`); an expired signed address
++  is still handled where it was, by the segment proxy refreshing the playlist
++  on a 403. `AddHLS` warms every quality's playlist in the background on a
++  listening server, so the menu's streams are ready before the first switch.
++  A failed fetch is asked for again (`hlsPlaylistAttempts`, 500 ms and 1 s
++  apart): the transcoder answers 31341 while it is still preparing a stream,
++  which is exactly what a 360P switch used to hit.
++- **`internal/player/quality.lua` — open at the position, and never let a
++  failed switch end the player.** mpv 0.38 and later takes per-file options in
++  `loadfile`, so the new stream opens at the watched position (`start=`) rather
++  than at the beginning and then seeking; older builds keep the seek. The
++  script remembers the quality playing and, on `end-file` with reason `error`
++  (or an immediate `eof`), plays the previous quality again at the saved
++  position instead of leaving mpv with an empty playlist. `--idle=yes` (in
++  `ArgsVideo`) keeps mpv alive through that failure; the script itself quits on
++  a normal `eof`, so the window still closes when the film ends.
++
++The failure case is the one that mattered most: `loadfile replace` stops the
++playing file first, and an mpv that then fails to open the new one exits with
++its playlist empty (status 3), which is what "切到 360P 就退出" was. The
++fallback turns that into the previous quality continuing after the failed
++stream's own timeout, with an OSD line saying what happened.
++
+ ## Reproducing
+ 
+ ```sh
+diff --git a/internal/player/quality.lua b/internal/player/quality.lua
+index f43a98d..730e881 100644
+--- a/internal/player/quality.lua
++++ b/internal/player/quality.lua
+@@ -9,6 +9,14 @@
+ -- Ctrl+1…9 switch quality at the current position, Ctrl+Q opens a menu. On
+ -- mpv old enough to lack the mp.input module (before 0.38), the menu becomes
+ -- an on-screen list and the plain digits choose from it.
++--
++-- A switch opens the new stream at the position being watched, and the
++-- stream that was playing is remembered until the new one has loaded: a
++-- quality whose stream fails (the transcoder has not prepared it, say) puts
++-- the previous one back at the same position instead of ending the player,
++-- which is what a failed loadfile does to an mpv whose playlist is then
++-- empty. The app passes --idle=yes for that reason, and this script ends
++-- the player itself when the film ends or the very first stream fails.
+ 
+ local mp = require 'mp'
+ local utils = require 'mp.utils'
+@@ -93,19 +101,59 @@ local function label(i)
+ end
+ 
+ -- pending is the state one switch must restore once the new stream has
+--- loaded: the position, pause and speed of the stream being left. It is kept
+--- for that switch only, never across plays, and a switch already pending
+--- makes a second request a no-op, as its position belongs to neither file.
++-- loaded: the position, pause and speed of the stream being left, and the
++-- quality to put back if the new one fails. It is kept for that switch only,
++-- never across plays, and a switch already pending makes a second request a
++-- no-op for a while, as its position belongs to neither file.
++--
++-- switch_grace is how long a pending switch blocks another: a stream that
++-- takes longer than this to load is probably never going to, and the user
++-- must still be able to try another quality.
++local switch_grace = 20
+ local pending
+ 
++-- mpv 0.38 added an insertion index before loadfile's per-file options, so
++-- a position can be handed to the load itself: the stream then opens at the
++-- watched spot instead of starting at the beginning and seeking afterwards,
++-- which fetched the first segment and the target one. Older builds take no
++-- options there, and the position is restored with a seek as before.
++local load_at_position = (function()
++    local v = mp.get_property_native("mpv-version")
++    if type(v) ~= "string" then
++        return false
++    end
++    local minor = v:match("%.%d+") and tonumber(v:match("%.(%d+)"))
++    return (minor or 0) >= 38
++end)()
++
++-- load_at starts quality i, at pos when the position can be given to the
++-- load. It returns whether that happened, as a seek is only needed when it
++-- did not.
++local function load_at(i, pos)
++    local url = qualities[i].url
++    if load_at_position and pos and pos > 1 then
++        local _, err = mp.command_native({ "loadfile", url, "replace", -1, "start=" .. pos })
++        if not err then
++            return true
++        end
++    end
++    mp.commandv("loadfile", url, "replace")
++    return false
++end
++
+ local function restore()
+     local p = pending
+     if not p then
+         return
+     end
+     pending = nil
+-    if p.pos then
+-        mp.commandv("seek", tostring(p.pos), "absolute")
++    -- The load usually opened the stream at the position already; seek only
++    -- when it did not (an old mpv, or one that capped the start).
++    if p.pos and p.pos > 1 then
++        local at = mp.get_property_number("time-pos")
++        if at == nil or at < p.pos - 2 then
++            mp.commandv("seek", tostring(p.pos), "absolute")
++        end
+     end
+     if p.speed then
+         mp.set_property_number("speed", p.speed)
+@@ -113,30 +161,43 @@ local function restore()
+     if p.pause ~= nil then
+         mp.set_property_native("pause", p.pause)
+     end
+-    mp.osd_message("画质：" .. p.label, 2)
++    if not p.fallback then
++        mp.osd_message("画质：" .. p.label, 2)
++    end
+ end
+ 
+-local function switch_to(i)
+-    local q = qualities[i]
+-    if not q or not q.url or pending then
+-        return
+-    end
++-- reload makes i play from pos, with the pause and speed to restore when it
++-- has loaded. prev is the quality to fall back to if loading fails, and
++-- tries counts how often this switch has fallen back already.
++local function reload(i, pos, pause, speed, prev, tries)
+     pending = {
+-        pos = mp.get_property_number("time-pos"),
+-        pause = mp.get_property_native("pause"),
+-        speed = mp.get_property_number("speed"),
++        pos = pos,
++        pause = pause,
++        speed = speed,
+         label = label(i),
++        prev = prev,
++        tries = tries,
++        at = os.time(),
+     }
+     current = i
+-    -- A stream that never loads would leave the saved position waiting for
+-    -- whatever plays next; forget it after a while instead.
+-    local mine = pending
+-    mp.add_timeout(15, function()
+-        if pending == mine then
+-            pending = nil
+-        end
+-    end)
+-    mp.commandv("loadfile", q.url, "replace")
++    mp.osd_message("正在切换到 " .. label(i) .. "…", 2)
++    load_at(i, pos)
++end
++
++local function switch_to(i)
++    local q = qualities[i]
++    if not q or not q.url then
++        return
++    end
++    if i == current then
++        return
++    end
++    if pending and os.time() - pending.at < switch_grace then
++        return
++    end
++    pending = nil
++    reload(i, mp.get_property_number("time-pos"), mp.get_property_native("pause"),
++        mp.get_property_number("speed"), current, 0)
+ end
+ 
+ -- menu_open keeps a second Ctrl+Q from opening a second console while the
+@@ -193,6 +254,62 @@ mp.register_event("file-loaded", function()
+     end
+ end)
+ 
++-- A load that failed leaves the old stream gone: with --idle=yes the player
++-- is still running, so put the previous quality back rather than letting the
++-- switch end the whole playback. A film that ends is closed, as an mpv
++-- without idle would have been.
++mp.register_event("end-file", function(e)
++    if e.reason == "eof" and not pending then
++        mp.commandv("quit")
++        return
++    end
++    -- An empty or broken stream can also end at once rather than fail, so a
++    -- pending switch treats eof as a failed load too.
++    if e.reason ~= "error" and not (e.reason == "eof" and pending) then
++        return
++    end
++    local p = pending
++    if not p then
++        -- The very first stream never loaded. 原画 is always in the list (the
++        -- app puts it first) and is not a transcode, so try that before
++        -- giving up: a default quality the transcoder cannot produce would
++        -- otherwise close the player before the film starts.
++        for i, q in ipairs(qualities) do
++            if q.type == "original" and q.url and i ~= current then
++                local failed = label(current)
++                reload(i, 0, mp.get_property_native("pause"), mp.get_property_number("speed"), nil, 1)
++                mp.osd_message("画质 " .. failed .. " 加载失败，改用 原画", 5)
++                if pending then
++                    pending.fallback = true
++                end
++                return
++            end
++        end
++        -- There is nothing left to try, and an idle window over an error
++        -- helps nobody.
++        mp.osd_message("播放失败，请稍后重试", 4)
++        mp.add_timeout(3, function()
++            mp.commandv("quit")
++        end)
++        return
++    end
++    pending = nil
++    if p.prev and p.prev ~= current and p.tries < 2 then
++        reload(p.prev, p.pos, p.pause, p.speed, p.prev, p.tries + 1)
++        -- reload's "正在切换" is replaced by what happened, and restore
++        -- below must leave this message alone.
++        mp.osd_message("画质 " .. p.label .. " 加载失败，已回到 " .. label(p.prev), 5)
++        if pending then
++            pending.fallback = true
++        end
++        return
++    end
++    mp.osd_message("画质 " .. p.label .. " 加载失败", 4)
++    mp.add_timeout(2, function()
++        mp.commandv("quit")
++    end)
++end)
++
+ if #qualities > 1 then
+     -- Forced bindings so the app's keys work even where a user's input.conf
+     -- binds them; digits alone are added only when there is no console menu
+diff --git a/internal/player/video.go b/internal/player/video.go
+index 003de40..8d49c16 100644
+--- a/internal/player/video.go
++++ b/internal/player/video.go
+@@ -125,6 +125,11 @@ func ArgsVideo(title, script, config, url string) []string {
+ 	args := []string{
+ 		"--force-window=immediate",
+ 		"--keep-open=no",
++		// A quality switch replaces the playing file with loadfile, and mpv
++		// quits when that file fails to open and the playlist is then empty.
++		// idling keeps the player (and the previous quality the script puts
++		// back) alive; quality.lua ends it when the film itself ends.
++		"--idle=yes",
+ 		"--force-media-title=" + title,
+ 		"--title=" + title + " — BaiduNetGo",
+ 		"--script=" + script,
+diff --git a/internal/player/video_test.go b/internal/player/video_test.go
+index 0a642d2..09fadb8 100644
+--- a/internal/player/video_test.go
++++ b/internal/player/video_test.go
+@@ -65,9 +65,12 @@ func readCommandConfig(t *testing.T, cmd *exec.Cmd) (videoConfig, string, string
+ func TestArgsVideo(t *testing.T) {
+ 	url := "http://127.0.0.1:4321/hls/tok/M3U8_AUTO_720.m3u8"
+ 	args := ArgsVideo("电影.mkv", "/tmp/q.lua", "/tmp/c.json", url)
++	// --idle=yes keeps a failed quality switch from ending the player: the
++	// script puts the previous quality back.
+ 	want := map[string]bool{
+ 		"--force-window=immediate":                    true,
+ 		"--keep-open=no":                              true,
++		"--idle=yes":                                  true,
+ 		"--force-media-title=电影.mkv":                  true,
+ 		"--title=电影.mkv — BaiduNetGo":                 true,
+ 		"--script=/tmp/q.lua":                         true,
+@@ -277,7 +280,14 @@ func TestQualityLuaContent(t *testing.T) {
+ 		`prompt = "画质"`,
+ 		`default_item = current`,
+ 		`items = items`,
+-		`mp.commandv("loadfile", q.url, "replace")`,
++		`mp.command_native({ "loadfile", url, "replace", -1, "start=" .. pos })`,
++		`mp.commandv("loadfile", url, "replace")`,
++		`mp.register_event("end-file"`,
++		`"eof"`,
++		`"error"`,
++		`已回到`,
++		`改用 原画`,
++		`正在切换到`,
+ 		`"time-pos"`,
+ 		`"pause"`,
+ 		`"speed"`,
+diff --git a/internal/stream/hls.go b/internal/stream/hls.go
+index 361994e..bd266bc 100644
+--- a/internal/stream/hls.go
++++ b/internal/stream/hls.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"crypto/rand"
+ 	"encoding/hex"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"log"
+@@ -35,6 +36,37 @@ type HLSFetch func(ctx context.Context, quality string) ([]byte, error)
+ // can still be reading the previous one when a switch fetches another.
+ const hlsPlaylistCap = 4
+ 
++// hlsPlaylistTTL is how long a fetched playlist is reused. Reusing it is
++// what makes a quality switch fast: ffmpeg asks for the playlist when it
++// opens the new stream and again when it seeks to the position, and the
++// position is where the stream really starts, so a switch used to cost two
++// netdisk round trips before the first segment. A signed address that
++// expires while a playlist is cached is still handled by the segment
++// handler, which refreshes the playlist when the transcoder answers 403.
++//
++// It is a variable so tests can shorten it.
++var hlsPlaylistTTL = 2 * time.Minute
++
++// hlsPlaylistTimeout bounds one fetch. The player's own request context is
++// not used: a request abandoned while another waits for the same playlist
++// must not cancel the fetch.
++const hlsPlaylistTimeout = 30 * time.Second
++
++// The transcoder answers errno 31341 (or a 5xx) while it is still preparing
++// a video's stream, and the same request works again a moment later: that is
++// what a quality switch looked like when 360P "could not be played". Asking
++// again a couple of times turns that transient answer into a playlist.
++//
++// They are variables so tests can shorten the wait.
++var (
++	hlsPlaylistAttempts   = 3
++	hlsPlaylistRetryDelay = 500 * time.Millisecond
++)
++
++// errNoPlaylist is what a quality answers when the netdisk sends something
++// that is not a manifest (an error envelope, say).
++var errNoPlaylist = errors.New("该画质暂时不可用")
++
+ // hlsVideo is one playing video's playlists.
+ type hlsVideo struct {
+ 	name      string
+@@ -51,6 +83,27 @@ type hlsVideo struct {
+ 	// so a player that keeps asking for the old playlist's segments does
+ 	// not refetch the playlist for every one of them.
+ 	replaced map[string]map[uint64]uint64
++	// playlists are the rewritten playlists already fetched, by quality,
++	// and fetching is the one fetch per quality in flight, shared by
++	// every request that asks for that quality meanwhile.
++	playlists map[string]*hlsPlaylist
++	fetching  map[string]*hlsFetch
++	// types are the qualities in the order they were registered, so
++	// warming them asks the netdisk in menu order.
++	types []string
++}
++
++// hlsPlaylist is a rewritten playlist and when it was fetched.
++type hlsPlaylist struct {
++	body []byte
++	at   time.Time
++}
++
++// hlsFetch is one playlist fetch that concurrent requests wait for.
++type hlsFetch struct {
++	done chan struct{}
++	body []byte
++	err  error
+ }
+ 
+ // hlsGen is one fetched playlist after its addresses were pointed at this
+@@ -101,7 +154,15 @@ func (s *Server) AddHLS(name string, qualities []HLSQuality, fetch HLSFetch) map
+ 	b := make([]byte, 16)
+ 	rand.Read(b)
+ 	tok := hex.EncodeToString(b)
+-	v := &hlsVideo{name: name, qualities: map[string]HLSQuality{}, fetch: fetch, gens: map[string][]*hlsGen{}, replaced: map[string]map[uint64]uint64{}}
++	v := &hlsVideo{
++		name:      name,
++		qualities: map[string]HLSQuality{},
++		fetch:     fetch,
++		gens:      map[string][]*hlsGen{},
++		replaced:  map[string]map[uint64]uint64{},
++		playlists: map[string]*hlsPlaylist{},
++		fetching:  map[string]*hlsFetch{},
++	}
+ 	urls := map[string]string{}
+ 	base := s.loopback() + "/hls/" + tok + "/"
+ 	for _, q := range qualities {
+@@ -109,19 +170,38 @@ func (s *Server) AddHLS(name string, qualities []HLSQuality, fetch HLSFetch) map
+ 			continue
+ 		}
+ 		v.qualities[q.Type] = q
++		v.types = append(v.types, q.Type)
+ 		urls[q.Type] = base + url.PathEscape(q.Type) + ".m3u8"
+ 	}
+ 	s.mu.Lock()
+ 	s.hls[tok] = v
+ 	s.mu.Unlock()
++	// Fetch every quality's playlist once in the background, in menu order.
++	// The first switch then finds its playlist ready instead of waiting for
++	// the netdisk while mpv sits on the old stream's last frame; a server
++	// without a listener (tests build those) has nothing to warm.
++	if s.warm && len(v.types) > 1 {
++		go v.warm(s, tok)
++	}
+ 	return urls
+ }
+ 
++// warm fetches the playlists of a video's qualities ahead of the player.
++func (v *hlsVideo) warm(s *Server, tok string) {
++	for _, typ := range v.types {
++		if _, err := v.playlist(s, tok, typ); err != nil {
++			// A quality the netdisk will not play yet is not the end of
++			// the warm-up: the others may still be fine.
++			continue
++		}
++	}
++}
++
+ // serveHLS answers the player's requests: a quality's playlist, a segment
+-// or a key. The playlist is fetched again per load, so expired addresses
+-// never reach the player, and every segment is fetched by this process
+-// rather than by the player: some of the netdisk's transcoder hosts answer
+-// libcurl with replies ffmpeg cannot read, while Go's client reads them.
++// or a key. A playlist is fetched once and reused for a while (see
++// hlsPlaylistTTL), and every segment is fetched by this process rather than
++// by the player: some of the netdisk's transcoder hosts answer libcurl with
++// replies ffmpeg cannot read, while Go's client reads them.
+ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request) {
+ 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+ 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+@@ -177,20 +257,15 @@ func (s *Server) serveHLSPlaylist(w http.ResponseWriter, r *http.Request, v *hls
+ 		http.NotFound(w, r)
+ 		return
+ 	}
+-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+-	defer cancel()
+-	raw, err := v.fetch(ctx, typ)
+-	if err != nil {
+-		http.Error(w, err.Error(), http.StatusBadGateway)
++	if err := r.Context().Err(); err != nil {
++		http.Error(w, "请求已取消", http.StatusBadGateway)
+ 		return
+ 	}
+-	if !bytes.HasPrefix(bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))), []byte("#EXTM3U")) {
+-		// An error envelope rather than a playlist: the player shows the
+-		// reason instead of trying to decode JSON as HLS.
+-		http.Error(w, "该画质暂时不可用", http.StatusBadGateway)
++	body, err := v.playlist(s, tok, typ)
++	if err != nil {
++		http.Error(w, err.Error(), http.StatusBadGateway)
+ 		return
+ 	}
+-	body := v.rewrite(s, tok, typ, raw)
+ 	h := w.Header()
+ 	h.Set("Content-Type", "application/vnd.apple.mpegurl")
+ 	h.Set("Cache-Control", "no-store")
+@@ -201,6 +276,75 @@ func (s *Server) serveHLSPlaylist(w http.ResponseWriter, r *http.Request, v *hls
+ 	w.Write(body)
+ }
+ 
++// playlist returns a quality's playlist pointed at this server, from the
++// cache when it was fetched recently enough. Concurrent requests for the
++// same quality share one fetch: a player that seeks asks for the playlist
++// again while the switch that loaded it may still be preparing another.
++func (v *hlsVideo) playlist(s *Server, tok, typ string) ([]byte, error) {
++	v.mu.Lock()
++	if c := v.playlists[typ]; c != nil && time.Since(c.at) < hlsPlaylistTTL {
++		body := c.body
++		v.mu.Unlock()
++		return body, nil
++	}
++	if f := v.fetching[typ]; f != nil {
++		v.mu.Unlock()
++		<-f.done
++		return f.body, f.err
++	}
++	f := &hlsFetch{done: make(chan struct{})}
++	v.fetching[typ] = f
++	v.mu.Unlock()
++
++	body, err := v.fetchPlaylist(s, tok, typ)
++
++	v.mu.Lock()
++	delete(v.fetching, typ)
++	if err == nil {
++		v.playlists[typ] = &hlsPlaylist{body: body, at: time.Now()}
++	}
++	f.body, f.err = body, err
++	v.mu.Unlock()
++	close(f.done)
++	return body, err
++}
++
++// fetchPlaylist asks the netdisk for a quality's playlist, refuses anything
++// that is not a manifest, and points its addresses at this server. An answer
++// the transcoder gives while it is still preparing the stream is asked for
++// again a couple of times before the quality is called unavailable.
++func (v *hlsVideo) fetchPlaylist(s *Server, tok, typ string) ([]byte, error) {
++	var last error
++	for attempt := 0; attempt < hlsPlaylistAttempts; attempt++ {
++		if attempt > 0 {
++			time.Sleep(time.Duration(attempt) * hlsPlaylistRetryDelay)
++		}
++		body, err := v.fetchPlaylistOnce(s, tok, typ)
++		if err == nil {
++			return body, nil
++		}
++		last = err
++	}
++	return nil, last
++}
++
++// fetchPlaylistOnce is one ask of one quality's playlist.
++func (v *hlsVideo) fetchPlaylistOnce(s *Server, tok, typ string) ([]byte, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), hlsPlaylistTimeout)
++	defer cancel()
++	raw, err := v.fetch(ctx, typ)
++	if err != nil {
++		return nil, err
++	}
++	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
++	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("#EXTM3U")) {
++		// An error envelope rather than a playlist: the player shows the
++		// reason instead of trying to decode JSON as HLS.
++		return nil, errNoPlaylist
++	}
++	return v.rewrite(s, tok, typ, raw), nil
++}
++
+ // rewrite makes a fetched playlist's addresses point at this server. Tags
+ // such as EXT-X-KEY and EXT-X-MAP keep their URI attribute, pointed at the
+ // raw proxy; media lines become segments. Relative addresses are left as
+@@ -355,17 +499,20 @@ func (s *Server) serveHLSSegment(w http.ResponseWriter, r *http.Request, v *hlsV
+ 
+ // refresh fetches a quality's playlist again after genID's addresses
+ // expired, rewrites it and returns the newest generation. A playlist whose
+-// addresses are not a manifest is refused, as on the first load.
++// addresses are not a manifest is refused, as on the first load. The new
++// playlist replaces the cached one, so a later load starts from addresses
++// the transcoder has just signed rather than the expired ones.
+ func (v *hlsVideo) refresh(s *Server, tok, typ string) *hlsGen {
+-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+-	defer cancel()
+-	raw, err := v.fetch(ctx, typ)
+-	if err != nil || !bytes.HasPrefix(bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))), []byte("#EXTM3U")) {
++	body, err := v.fetchPlaylist(s, tok, typ)
++	if err != nil {
+ 		return nil
+ 	}
+-	v.rewrite(s, tok, typ, raw)
+ 	v.mu.Lock()
+ 	defer v.mu.Unlock()
++	if v.playlists == nil {
++		v.playlists = map[string]*hlsPlaylist{}
++	}
++	v.playlists[typ] = &hlsPlaylist{body: body, at: time.Now()}
+ 	gens := v.gens[typ]
+ 	if len(gens) == 0 {
+ 		return nil
+diff --git a/internal/stream/hls_test.go b/internal/stream/hls_test.go
+index 87cba26..7c4d9b1 100644
+--- a/internal/stream/hls_test.go
++++ b/internal/stream/hls_test.go
+@@ -9,6 +9,7 @@ import (
+ 	"strings"
+ 	"sync/atomic"
+ 	"testing"
++	"time"
+ )
+ 
+ // hlsTestServer makes a Server that only serves HLS, and lets the tests
+@@ -176,6 +177,7 @@ func TestHLSRejectsForeignAddresses(t *testing.T) {
+ }
+ 
+ func TestHLSNotAPlaylist(t *testing.T) {
++	fastRetries(t, 1)
+ 	s := hlsTestServer(t)
+ 	urls := s.AddHLS("v", []HLSQuality{{Type: "q"}}, func(ctx context.Context, q string) ([]byte, error) {
+ 		return []byte(`{"errno":133}`), nil
+@@ -187,6 +189,7 @@ func TestHLSNotAPlaylist(t *testing.T) {
+ }
+ 
+ func TestHLSFetchError(t *testing.T) {
++	fastRetries(t, 1)
+ 	s := hlsTestServer(t)
+ 	urls := s.AddHLS("v", []HLSQuality{{Type: "q"}}, func(ctx context.Context, q string) ([]byte, error) {
+ 		return nil, errors.New("网盘拒绝了请求")
+@@ -213,3 +216,127 @@ func TestHLSPathEscapesQuality(t *testing.T) {
+ 		t.Fatalf("url = %q", urls["M3U8_AUTO_720"])
+ 	}
+ }
++
++// TestHLSPlaylistIsReused: a player asks for the playlist again every time
++// it seeks, and a switch opens at the watched position, so the answer is
++// kept for a while instead of costing a netdisk call per request.
++func TestHLSPlaylistIsReused(t *testing.T) {
++	old := hlsPlaylistTTL
++	hlsPlaylistTTL = time.Minute
++	t.Cleanup(func() { hlsPlaylistTTL = old })
++
++	var fetches atomic.Int32
++	s := hlsTestServer(t)
++	urls := s.AddHLS("v", []HLSQuality{{Type: "q"}}, func(ctx context.Context, q string) ([]byte, error) {
++		fetches.Add(1)
++		return []byte("#EXTM3U\n#EXTINF:2,\nhttps://127.0.0.1/seg\n#EXT-X-ENDLIST\n"), nil
++	})
++	for i := 0; i < 3; i++ {
++		rec := call(s, "GET", urls["q"], nil)
++		if rec.Code != 200 {
++			t.Fatalf("load %d = %d %q", i, rec.Code, rec.Body.String())
++		}
++	}
++	if got := fetches.Load(); got != 1 {
++		t.Fatalf("fetches = %d, want 1 while the playlist is fresh", got)
++	}
++
++	// Once it is old, the next load asks the netdisk again.
++	hlsPlaylistTTL = 0
++	call(s, "GET", urls["q"], nil)
++	if got := fetches.Load(); got != 2 {
++		t.Fatalf("fetches after expiry = %d, want 2", got)
++	}
++}
++
++// TestHLSPlaylistFetchIsShared: two requests for one quality while it is
++// being fetched (a switch and the initial load, say) wait for that one
++// fetch rather than asking the netdisk twice.
++func TestHLSPlaylistFetchIsShared(t *testing.T) {
++	var fetches atomic.Int32
++	started := make(chan struct{}, 2)
++	release := make(chan struct{})
++	s := hlsTestServer(t)
++	urls := s.AddHLS("v", []HLSQuality{{Type: "q"}}, func(ctx context.Context, q string) ([]byte, error) {
++		fetches.Add(1)
++		started <- struct{}{}
++		<-release
++		return []byte("#EXTM3U\n"), nil
++	})
++
++	done := make(chan int, 2)
++	go func() { done <- call(s, "GET", urls["q"], nil).Code }()
++	<-started
++	go func() { done <- call(s, "GET", urls["q"], nil).Code }()
++	// Give the second request time to arrive and join the fetch in flight.
++	time.Sleep(50 * time.Millisecond)
++	close(release)
++	for i := 0; i < 2; i++ {
++		if code := <-done; code != 200 {
++			t.Fatalf("request %d = %d", i, code)
++		}
++	}
++	if got := fetches.Load(); got != 1 {
++		t.Fatalf("fetches = %d, want the two requests to share one", got)
++	}
++}
++
++// TestHLSWarmsQualities: registering a video fetches every quality's
++// playlist in the background, so the menu's streams do not each pay a
++// netdisk round trip when the user first picks one.
++func TestHLSWarmsQualities(t *testing.T) {
++	var fetches atomic.Int32
++	all := make(chan struct{})
++	fetch := func(ctx context.Context, q string) ([]byte, error) {
++		if fetches.Add(1) == 3 {
++			close(all)
++		}
++		return []byte("#EXTM3U\n"), nil
++	}
++	s := &Server{hls: map[string]*hlsVideo{}, warm: true}
++	urls := s.AddHLS("v", []HLSQuality{{Type: "a"}, {Type: "b"}, {Type: "c"}}, fetch)
++	select {
++	case <-all:
++	case <-time.After(5 * time.Second):
++		t.Fatalf("warmed only %d qualities", fetches.Load())
++	}
++	// The playlists warmed are the ones served: loading one costs nothing.
++	if rec := call(s, "GET", urls["b"], nil); rec.Code != 200 {
++		t.Fatalf("warmed playlist = %d %q", rec.Code, rec.Body.String())
++	}
++	if got := fetches.Load(); got != 3 {
++		t.Fatalf("fetches after loading a warmed playlist = %d, want 3", got)
++	}
++}
++
++// fastRetries shortens the transient-answer retries for a test, with the
++// number of retries it wants.
++func fastRetries(t *testing.T, attempts int) {
++	t.Helper()
++	oldAttempts, oldDelay := hlsPlaylistAttempts, hlsPlaylistRetryDelay
++	hlsPlaylistAttempts, hlsPlaylistRetryDelay = attempts, time.Millisecond
++	t.Cleanup(func() {
++		hlsPlaylistAttempts, hlsPlaylistRetryDelay = oldAttempts, oldDelay
++	})
++}
++
++// TestHLSPlaylistIsRetried: the transcoder answers errno 31341 while it is
++// preparing a stream; asking again is what makes the quality play.
++func TestHLSPlaylistIsRetried(t *testing.T) {
++	fastRetries(t, 3)
++	var calls atomic.Int32
++	s := hlsTestServer(t)
++	urls := s.AddHLS("v", []HLSQuality{{Type: "q"}}, func(ctx context.Context, q string) ([]byte, error) {
++		if calls.Add(1) == 1 {
++			return nil, errors.New("获取播放列表失败：未知错误 (31341)")
++		}
++		return []byte("#EXTM3U\n#EXTINF:2,\nhttps://127.0.0.1/seg\n#EXT-X-ENDLIST\n"), nil
++	})
++	rec := call(s, "GET", urls["q"], nil)
++	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "#EXTM3U") {
++		t.Fatalf("status = %d body %q", rec.Code, rec.Body.String())
++	}
++	if got := calls.Load(); got != 2 {
++		t.Fatalf("fetches = %d, want the transient answer asked again", got)
++	}
++}
+diff --git a/internal/stream/stream.go b/internal/stream/stream.go
+index e6d05a2..5276607 100644
+--- a/internal/stream/stream.go
++++ b/internal/stream/stream.go
+@@ -46,6 +46,10 @@ type Server struct {
+ 	hls   map[string]*hlsVideo
+ 	// Ahead is how many chunks are fetched at once ahead of the player.
+ 	Ahead int
++	// warm fetches a video's transcoded playlists when they are registered,
++	// so the first quality switch does not wait for the netdisk. Start turns
++	// it on; a server built by a test has nothing to warm.
++	warm bool
+ }
+ 
+ type file struct {
+@@ -63,7 +67,7 @@ func Start(src remote.Source, expired remote.Expired) (*Server, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	s := &Server{src: src, expired: expired, ln: ln, files: map[string]*file{}, hls: map[string]*hlsVideo{}, Ahead: 4}
++	s := &Server{src: src, expired: expired, ln: ln, files: map[string]*file{}, hls: map[string]*hlsVideo{}, Ahead: 4, warm: true}
+ 	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+ 	go s.srv.Serve(ln)
+ 	return s, nil

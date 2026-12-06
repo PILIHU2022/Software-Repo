@@ -1,4 +1,4 @@
-From 70f19c56aa022ce7de1fe3c19ab256aec00fc8af Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sat, 5 Dec 2026 17:56:55 +0800
 Subject: [PATCH] =?UTF-8?q?Add=20long-press-then-drag=20multi-selection=20?=
@@ -40,7 +40,7 @@ index 71e9905..3c736b4 100644
  - 安卓端加密备份新增「加密范围」：文件夹备份与相册备份的加密分组里各多一行，点开勾选要加密的文件夹 / 相册（默认全部、可全选 / 全不选；相册选择器里处于范围内的小锁图标会标出来），未勾选的项目照常备份、只是上传明文；只有确实有项目要加密时才要求口令 / 收件人 / 签名密钥，范围为空时按普通备份运行、不再拦着要密码。加密范围按项目保存在设置里（`encryptedFolders` / `encryptedAlbums`，缺省表示全部），关掉再打开「加密备份」不会丢掉逐项选择，新添加的文件夹默认进入加密范围。桌面端不受影响，仍按全局「加密备份」处理。
  - 安卓端设置页「备份」分组里重复的「加密密码」入口已删除：口令只在备份页「加密」分组里设置，和「加密范围」「加密方式」放在一起，不再有两个入口。
 diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
-index fb3e403..526c45f 100644
+index d1d0de3..dade723 100644
 --- a/docs/FLUTTER.md
 +++ b/docs/FLUTTER.md
 @@ -261,9 +261,16 @@ CMake 会把它装进 bundle 的 `lib/`。
@@ -930,6 +930,3 @@ index 3bf7f32..d414c84 100644
      expect(find.text('位置'), findsOneWidget);
      expect(find.text('/a.txt'), findsOneWidget);
      expect(find.text('大小'), findsOneWidget);
--- 
-2.56.1
-

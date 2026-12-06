@@ -1,0 +1,454 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 21 Nov 2026 17:16:55 +0800
+Subject: [PATCH] =?UTF-8?q?Keep=20a=20stalled=20or=20prematurely=20ended?=
+ =?UTF-8?q?=20mpv=20stream=20alive=20and=20recover=20from=20a=20stuck=20se?=
+ =?UTF-8?q?ek:=20watch=20every=20load=20and=20seek=20for=20progress,=20dro?=
+ =?UTF-8?q?p=20from=20the=20fMP4=201080P/720P=20qualities=20(which=20this?=
+ =?UTF-8?q?=20mpv=20stops=20on=20after=20the=20first=20segment)=20to=20the?=
+ =?UTF-8?q?=20MPEG-TS=20480P/360P=20or=20=E5=8E=9F=E7=94=BB,=20resume=20at?=
+ =?UTF-8?q?=20the=20last=20position=20instead=20of=20quitting=20on=20an=20?=
+ =?UTF-8?q?early=20EOF,=20and=20give=20segment=20URLs=20a=20.ts=20extensio?=
+ =?UTF-8?q?n=20FFmpeg=209's=20HLS=20whitelist=20accepts?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ AGENTS.md                     |   2 +-
+ CHANGELOG.md                  |   1 +
+ CLAUDE.md                     |   2 +-
+ internal/player/quality.lua   | 280 +++++++++++++++++++++++++++++-----
+ internal/player/video_test.go |  12 +-
+ internal/stream/hls.go        |   7 +-
+ 6 files changed, 256 insertions(+), 48 deletions(-)
+
+diff --git a/AGENTS.md b/AGENTS.md
+index b9489de..9a0c542 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -92,7 +92,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+ 
+ **No-disk previews and external players.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms with a pinch, Cmd with the wheel and Cmd +/-/0 keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures.
+ 
+-Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu, keeps the position/ pause/ speed when it switches, and puts the previous quality back (at the same position) when a switch fails; mpv runs with `--idle=yes` so such a failure does not end the player, and the script quits when the film ends. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: each quality's m3u8 is fetched once, warmed in the background when the video is registered, cached briefly (`hlsPlaylistTTL`) and shared by concurrent requests, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; a transient 31341/5xx for the playlist and the transcoder's occasional 502 to a segment are retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
++Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu, keeps the position/ pause/ speed when it switches, puts the previous quality back (at the same position) when a switch fails, and drops to 480P/360P/原画 when a stream loads but never starts moving (the netdisk's 1080P/720P are fMP4 segments this mpv stops on after the first one); mpv runs with `--idle=yes` so a failure does not end the player, a seek that does not resume reloads at the target, and the script quits only when the film itself ends. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: each quality's m3u8 is fetched once, warmed in the background when the video is registered, cached briefly (`hlsPlaylistTTL`) and shared by concurrent requests, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; a transient 31341/5xx for the playlist and the transcoder's occasional 502 to a segment are retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
+ 
+ **Mounts (`internal/cloudfs`, `app/mount.go`).** Linux only, read-only, pure-Go go-fuse v2 (no cgo; `mount_other.go` stubs other platforms with `ErrUnsupported`, and the page says 仅 Linux 支持挂载). A mount serves a netdisk folder through a small `Source` (`List`/`Open`) adapted from `*baidu.Client` and `internal/remote`'s seekable reader; listings cache for 3 seconds (256 folders), inode numbers stay stable per netdisk path, files are 0444 and folders 0555, and `-o ro` makes the kernel refuse writes. Mount checks the point is an existing empty directory, unmounts a stale mount with `fusermount`, and reports a missing `/dev/fuse` or helper in Chinese. `app/mount.go` preflights the remote listing, mounts on a goroutine and writes back through `a.update`, watches `Done` for mounts ended from outside, tears every mount down on sign-out and `Shutdown`, and remounts the specs marked Auto at sign-in. The page is `/mounts` (nav after 传输); specs live in `settings.Mounts`.
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7ed2b3c..259e2d9 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -48,6 +48,7 @@
+ 
+ ### 修复
+ 
++- 修复 mpv 拖动进度条时长时间没反应、最终退出的问题。实测网盘转码的 1080P / 720P 分片是**自带 moov 的 fMP4**，mpv 播完第一片就停住（480P / 360P 是 MPEG-TS，拖动和播放都正常）；旧脚本还会在「提前 EOF / 解复用错误」时把它当成播完而退出。现在画质脚本会：加载后 8 秒（原画 25 秒）检查是否真的在走，没走就自动降到 480P / 360P（再不行用原画）并提示「画质 超清 1080P 无法播放，已切到 流畅 480P」；拖动后 12 秒（原画 20 秒）没有恢复就按目标位置重新载入；提前结束只原位重试一次，不再关闭播放器，实在无法恢复时停在画质菜单提示而不是退出（单画质片源仍会在提示后关闭）。分片地址也补上了 `.ts` 扩展名，FFmpeg 9 的 HLS 白名单不再拒绝。
+ - 修复 mpv 切换画质慢、以及切到某个画质（例如 360P）时 mpv 直接退出的问题。mpv 现在以 `--idle=yes` 启动，切换前记住正在播放的画质与进度：新画质加载失败时（网盘转码还没准备好、返回 31341 或 5xx 等）自动回到原来的画质并提示「画质 省流 360P 加载失败，已回到 流畅 480P」（还没开始播的第一路画质失败时则改用「原画」），不再因为 `loadfile replace` 后播放列表为空而整个退出；转码画质的 m3u8 在开始播放时就在后台预取并缓存 2 分钟，同一画质的并发请求合并成一次，切换时不再向网盘重复要播放列表，转码未就绪的临时错误也会退避重试；mpv 0.38 及以上用 `loadfile … start=<进度>` 直接在观看位置打开新流，省掉先打开第一段再 seek 的一轮。实测同一网络、同一 947 秒 1080P 视频在 600 秒处切换：每次切换的网盘播放列表请求从 2 次降到 0 次，按下快捷键到新流加载完成从 0.9–1.9 秒降到 0.5–1.5 秒（多数 0.5–0.8 秒）；失败时一两秒后回到原画质，播放器不再退出。`internal/stream` 新增缓存 / 合并 / 预热 / 重试测试，`internal/player` 的画质菜单脚本与参数测试同步更新。
+ - 修复上传的临时行排序进文件夹顶部时行滑动动画每帧重新启动、界面因此持续重绘的问题（改为记录滑动的目标位置来判断要不要继续，而不是用上一帧被自己改过的位置比）；
+ - 修复选择框（弹力框）拖出列表 / 网格边缘就停止、选择冻结的问题：框选进行时指针位置改从覆盖整个窗口的根元素读取，每帧先把指针钳制到列表可视区（列表 / 网格的底边与右边取视口和最后一行 / 列的并集）再算矩形，越界后框停在列表边界、选择是边界处最后框到的项目，继续越界不再变化，回到列表内又继续跟随；松开鼠标无论落在列表内、标题栏、侧栏还是窗口外都能正常结束（窗口外由列表 / 网格自己的按下状态兜底），不再留下卡住的框。
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 70d36af..ff72185 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -92,7 +92,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+ 
+ **No-disk previews and external players.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms with a pinch, Cmd with the wheel and Cmd +/-/0 keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures.
+ 
+-Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu, keeps the position/ pause/ speed when it switches, and puts the previous quality back (at the same position) when a switch fails; mpv runs with `--idle=yes` so such a failure does not end the player, and the script quits when the film ends. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: each quality's m3u8 is fetched once, warmed in the background when the video is registered, cached briefly (`hlsPlaylistTTL`) and shared by concurrent requests, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; a transient 31341/5xx for the playlist and the transcoder's occasional 502 to a segment are retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
++Pictures do not enter the app: `app/media.go`'s `openImage` finds imv with `player.FindImage`, downloads the file into a 0600 temporary copy and hands it to `player.OpenImage`, which deletes it when imv exits. Video and audio formats MyGo's `audio` package cannot decode go to mpv (`player.Play`); a video goes through `player.PlayVideo`, whose embedded `quality.lua` offers the netdisk's transcoded streams with Ctrl+1…9 and a Ctrl+Q menu, keeps the position/ pause/ speed when it switches, puts the previous quality back (at the same position) when a switch fails, and drops to 480P/360P/原画 when a stream loads but never starts moving (the netdisk's 1080P/720P are fMP4 segments this mpv stops on after the first one); mpv runs with `--idle=yes` so a failure does not end the player, a seek that does not resume reloads at the target, and the script quits only when the film itself ends. The streams come from `internal/baidu`'s `VideoQualities` (source height and membership decide 1080/720/480/360) and `VideoPlaylist`; `internal/stream`'s HLS endpoints serve them to mpv: each quality's m3u8 is fetched once, warmed in the background when the video is registered, cached briefly (`hlsPlaylistTTL`) and shared by concurrent requests, its addresses are pointed at the loopback server, and every segment is proxied there (an expired address is refreshed; a transient 31341/5xx for the playlist and the transcoder's occasional 502 to a segment are retried). mpv never sees a netdisk link or the session cookie. A missing imv/mpv opens the 打开方式 chooser (`app/openwith.go`), which saves the chosen program as `settings.ImageApp`/`VideoApp`.
+ 
+ **Mounts (`internal/cloudfs`, `app/mount.go`).** Linux only, read-only, pure-Go go-fuse v2 (no cgo; `mount_other.go` stubs other platforms with `ErrUnsupported`, and the page says 仅 Linux 支持挂载). A mount serves a netdisk folder through a small `Source` (`List`/`Open`) adapted from `*baidu.Client` and `internal/remote`'s seekable reader; listings cache for 3 seconds (256 folders), inode numbers stay stable per netdisk path, files are 0444 and folders 0555, and `-o ro` makes the kernel refuse writes. Mount checks the point is an existing empty directory, unmounts a stale mount with `fusermount`, and reports a missing `/dev/fuse` or helper in Chinese. `app/mount.go` preflights the remote listing, mounts on a goroutine and writes back through `a.update`, watches `Done` for mounts ended from outside, tears every mount down on sign-out and `Shutdown`, and remounts the specs marked Auto at sign-in. The page is `/mounts` (nav after 传输); specs live in `settings.Mounts`.
+ 
+diff --git a/internal/player/quality.lua b/internal/player/quality.lua
+index 730e881..08e4d6e 100644
+--- a/internal/player/quality.lua
++++ b/internal/player/quality.lua
+@@ -100,6 +100,20 @@ local function label(i)
+     return q.label or q.type or ("画质 " .. i)
+ end
+ 
++-- last_pos and duration say where playback got to, so a stream that ends
++-- early or stalls can be resumed there instead of ending the player.
++local last_pos, duration = 0, 0
++mp.observe_property("time-pos", "number", function(_, v)
++    if v then
++        last_pos = v
++    end
++end)
++mp.observe_property("duration", "number", function(_, v)
++    if v then
++        duration = v
++    end
++end)
++
+ -- pending is the state one switch must restore once the new stream has
+ -- loaded: the position, pause and speed of the stream being left, and the
+ -- quality to put back if the new one fails. It is kept for that switch only,
+@@ -112,6 +126,75 @@ end
+ local switch_grace = 20
+ local pending
+ 
++-- last_good is the quality playing before the current load, the first one a
++-- failed load or a stalled stream returns to. fallback_depth counts the
++-- fallbacks of one playback so a broken source cannot bounce forever.
++local last_good
++local fallback_depth = 0
++local resume_tries = 0
++
++-- load_gen tells timers of an older load that a newer one has started.
++local load_gen = 0
++local load_watch, seek_watch
++
++local function stop_timer(t)
++    if t then
++        pcall(function()
++            t:kill()
++        end)
++    end
++end
++
++local function type_index(t)
++    for i, q in ipairs(qualities) do
++        if q.type == t then
++            return i
++        end
++    end
++end
++
++local function original_quality()
++    return type_index("original")
++end
++
++-- lower_quality is the quality to try when failed cannot play. The netdisk
++-- delivers 1080P and 720P as fMP4 segments that this mpv stops on after the
++-- first one (each segment is a whole MP4), while 480P and 360P are MPEG-TS
++-- and play and seek normally, so a stall drops below the fMP4 ones.
++local function lower_quality(failed)
++    local t = qualities[failed] and qualities[failed].type or ""
++    local order
++    if t == "M3U8_AUTO_1080" or t == "M3U8_AUTO_720" then
++        order = { "M3U8_AUTO_480", "M3U8_AUTO_360", "original" }
++    elseif t == "M3U8_AUTO_480" then
++        order = { "M3U8_AUTO_360", "original" }
++    elseif t == "M3U8_AUTO_360" then
++        order = { "original" }
++    else
++        order = { "M3U8_AUTO_480", "M3U8_AUTO_360" }
++    end
++    for _, want in ipairs(order) do
++        local i = type_index(want)
++        if i and i ~= failed and qualities[i].url then
++            return i
++        end
++    end
++end
++
++local function current_pos()
++    local p = mp.get_property_number("time-pos")
++    if p == nil then
++        return last_pos
++    end
++    return p
++end
++
++-- near_end tells the end of the film from a stream that died early. An
++-- unknown duration is taken as the end, as it cannot be told apart.
++local function near_end()
++    return duration > 0 and last_pos >= duration - 5
++end
++
+ -- mpv 0.38 added an insertion index before loadfile's per-file options, so
+ -- a position can be handed to the load itself: the stream then opens at the
+ -- watched spot instead of starting at the beginning and seeking afterwards,
+@@ -170,6 +253,7 @@ end
+ -- has loaded. prev is the quality to fall back to if loading fails, and
+ -- tries counts how often this switch has fallen back already.
+ local function reload(i, pos, pause, speed, prev, tries)
++    load_gen = load_gen + 1
+     pending = {
+         pos = pos,
+         pause = pause,
+@@ -184,6 +268,84 @@ local function reload(i, pos, pause, speed, prev, tries)
+     load_at(i, pos)
+ end
+ 
++-- stalled runs once when a stream loaded but never started moving, or died
++-- before the end of the film: it goes back to the quality that worked, else
++-- drops below the fMP4 qualities, else keeps the player open so the user can
++-- choose another quality instead of the window closing.
++local stalled
++
++local function arm_load_watch(gen, q, base)
++    stop_timer(load_watch)
++    -- 原画 is a progressive file that may legitimately take a while to start
++    -- on a slow link; the transcoded streams start at once or not at all.
++    local wait = 8
++    if qualities[q] and qualities[q].type == "original" then
++        wait = 25
++    end
++    load_watch = mp.add_timeout(wait, function()
++        load_watch = nil
++        if gen ~= load_gen or current ~= q then
++            return
++        end
++        if mp.get_property_native("pause") then
++            return
++        end
++        -- A stream that is playing has moved well past where it loaded;
++        -- the fMP4 qualities stop after the first segment's ~2 seconds.
++        if current_pos() > base + 5 then
++            fallback_depth = 0
++            return
++        end
++        if near_end() then
++            return
++        end
++        stalled(q)
++    end)
++end
++
++stalled = function(failed)
++    stop_timer(load_watch)
++    stop_timer(seek_watch)
++    if failed == nil or qualities[failed] == nil then
++        failed = current
++    end
++    if #qualities < 2 then
++        -- One stream and it cannot play: there is nothing to choose, so
++        -- leave as a failed load did before rather than an idle window.
++        mp.osd_message("播放失败，请稍后重试", 3)
++        mp.add_timeout(2, function()
++            mp.commandv("quit")
++        end)
++        return
++    end
++    if fallback_depth >= 3 then
++        pending = nil
++        mp.osd_message("播放中断，按 Ctrl+1…" .. n .. " 选择其它画质", 6)
++        return
++    end
++    local target
++    if last_good and last_good ~= failed and qualities[last_good] and fallback_depth == 0 then
++        target = last_good
++    else
++        target = lower_quality(failed)
++    end
++    if not target then
++        target = original_quality()
++    end
++    if not target or target == failed then
++        pending = nil
++        mp.osd_message("播放中断，按 Ctrl+1…" .. n .. " 选择其它画质", 6)
++        return
++    end
++    fallback_depth = fallback_depth + 1
++    reload(target, math.max(last_pos, 0), mp.get_property_native("pause"),
++        mp.get_property_number("speed"), failed, fallback_depth)
++    if pending then
++        pending.fallback = true
++    end
++    mp.osd_message("画质 " .. label(failed) .. " 无法播放，已切到 " .. label(target), 5)
++end
++
+ local function switch_to(i)
+     local q = qualities[i]
+     if not q or not q.url then
+@@ -196,7 +358,10 @@ local function switch_to(i)
+         return
+     end
+     pending = nil
+-    reload(i, mp.get_property_number("time-pos"), mp.get_property_native("pause"),
++    last_good = current
++    fallback_depth = 0
++    resume_tries = 0
++    reload(i, current_pos(), mp.get_property_native("pause"),
+         mp.get_property_number("speed"), current, 0)
+ end
+ 
+@@ -252,62 +417,95 @@ mp.register_event("file-loaded", function()
+     if pending then
+         restore()
+     end
++    -- Watch this load: a stream that never starts moving (the fMP4
++    -- qualities do that with this player) falls back instead of sitting on
++    -- the first frame forever.
++    arm_load_watch(load_gen, current, current_pos())
+ end)
+ 
+--- A load that failed leaves the old stream gone: with --idle=yes the player
+--- is still running, so put the previous quality back rather than letting the
+--- switch end the whole playback. A film that ends is closed, as an mpv
+--- without idle would have been.
+-mp.register_event("end-file", function(e)
+-    if e.reason == "eof" and not pending then
+-        mp.commandv("quit")
++-- A seek that does not move the stream is what dragging the progress bar
++-- looked like: reload the same quality at the position once; if that load
++-- stalls too, the load timer drops a quality.
++mp.register_event("seek", function()
++    if pending then
+         return
+     end
+-    -- An empty or broken stream can also end at once rather than fail, so a
+-    -- pending switch treats eof as a failed load too.
+-    if e.reason ~= "error" and not (e.reason == "eof" and pending) then
++    stop_timer(seek_watch)
++    local base = last_pos
++    local gen = load_gen
++    local wait = 12
++    if qualities[current] and qualities[current].type == "original" then
++        wait = 20
++    end
++    seek_watch = mp.add_timeout(wait, function()
++        seek_watch = nil
++        if gen ~= load_gen or pending then
++            return
++        end
++        if mp.get_property_native("pause") then
++            return
++        end
++        if near_end() then
++            return
++        end
++        if last_pos > base + 2 then
++            return
++        end
++        if fallback_depth >= 3 then
++            return
++        end
++        fallback_depth = fallback_depth + 1
++        reload(current, base, mp.get_property_native("pause"),
++            mp.get_property_number("speed"), last_good, fallback_depth)
++        if pending then
++            pending.fallback = true
++        end
++        mp.osd_message("跳转没有响应，正在重新载入…", 4)
++    end)
++end)
++
++-- A stream that ends or errors is not the end of the film. Only an end at
++-- the film's end closes the player; anything else is resumed, retried or
++-- recovered from, and the window stays open for another quality.
++mp.register_event("end-file", function(e)
++    if e.reason == "stop" or e.reason == "quit" then
+         return
+     end
+     local p = pending
+-    if not p then
+-        -- The very first stream never loaded. 原画 is always in the list (the
+-        -- app puts it first) and is not a transcode, so try that before
+-        -- giving up: a default quality the transcoder cannot produce would
+-        -- otherwise close the player before the film starts.
+-        for i, q in ipairs(qualities) do
+-            if q.type == "original" and q.url and i ~= current then
+-                local failed = label(current)
+-                reload(i, 0, mp.get_property_native("pause"), mp.get_property_number("speed"), nil, 1)
+-                mp.osd_message("画质 " .. failed .. " 加载失败，改用 原画", 5)
+-                if pending then
+-                    pending.fallback = true
+-                end
+-                return
++    if e.reason == "eof" and not p and (duration == 0 or near_end()) then
++        stop_timer(load_watch)
++        stop_timer(seek_watch)
++        mp.commandv("quit")
++        return
++    end
++    if p then
++        local prev = p.prev
++        pending = nil
++        if prev and prev ~= current and p.tries < 2 then
++            reload(prev, p.pos, p.pause, p.speed, prev, p.tries + 1)
++            if pending then
++                pending.fallback = true
+             end
++            mp.osd_message("画质 " .. p.label .. " 加载失败，已回到 " .. label(prev), 5)
++            return
+         end
+-        -- There is nothing left to try, and an idle window over an error
+-        -- helps nobody.
+-        mp.osd_message("播放失败，请稍后重试", 4)
+-        mp.add_timeout(3, function()
+-            mp.commandv("quit")
+-        end)
++        stalled(current)
+         return
+     end
+-    pending = nil
+-    if p.prev and p.prev ~= current and p.tries < 2 then
+-        reload(p.prev, p.pos, p.pause, p.speed, p.prev, p.tries + 1)
+-        -- reload's "正在切换" is replaced by what happened, and restore
+-        -- below must leave this message alone.
+-        mp.osd_message("画质 " .. p.label .. " 加载失败，已回到 " .. label(p.prev), 5)
++    -- Playback had started and then ended early or errored (a failed seek,
++    -- say): resume it where it was, once; the load timer takes over if the
++    -- reload stalls too.
++    if resume_tries < 1 and last_pos > 2 then
++        resume_tries = resume_tries + 1
++        reload(current, last_pos, mp.get_property_native("pause"),
++            mp.get_property_number("speed"), last_good, fallback_depth)
+         if pending then
+             pending.fallback = true
+         end
++        mp.osd_message("播放中断，正在从 " .. string.format("%d", last_pos) .. " 秒继续…", 4)
+         return
+     end
+-    mp.osd_message("画质 " .. p.label .. " 加载失败", 4)
+-    mp.add_timeout(2, function()
+-        mp.commandv("quit")
+-    end)
++    stalled(current)
+ end)
+ 
+ if #qualities > 1 then
+diff --git a/internal/player/video_test.go b/internal/player/video_test.go
+index 09fadb8..e3d707d 100644
+--- a/internal/player/video_test.go
++++ b/internal/player/video_test.go
+@@ -283,10 +283,16 @@ func TestQualityLuaContent(t *testing.T) {
+ 		`mp.command_native({ "loadfile", url, "replace", -1, "start=" .. pos })`,
+ 		`mp.commandv("loadfile", url, "replace")`,
+ 		`mp.register_event("end-file"`,
++		`mp.register_event("seek"`,
++		`mp.observe_property("time-pos"`,
++		`mp.add_timeout`,
+ 		`"eof"`,
+-		`"error"`,
+-		`已回到`,
+-		`改用 原画`,
++		`stalled`,
++		`lower_quality`,
++		`已切到`,
++		`无法播放`,
++		`跳转没有响应`,
++		`播放中断`,
+ 		`正在切换到`,
+ 		`"time-pos"`,
+ 		`"pause"`,
+diff --git a/internal/stream/hls.go b/internal/stream/hls.go
+index bd266bc..f787924 100644
+--- a/internal/stream/hls.go
++++ b/internal/stream/hls.go
+@@ -234,7 +234,10 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request) {
+ 		typ := unescape(parts[0])
+ 		action := parts[1]
+ 		gen, err1 := strconv.ParseUint(parts[2], 10, 64)
+-		idx, err2 := strconv.ParseUint(parts[3], 10, 32)
++		// Segments carry .ts: FFmpeg's HLS demuxer refuses a segment URL
++		// whose extension is not in its allowed list, and the extension is
++		// all it looks at.
++		idx, err2 := strconv.ParseUint(strings.TrimSuffix(parts[3], ".ts"), 10, 32)
+ 		if (action == "seg" || action == "raw") && err1 == nil && err2 == nil {
+ 			s.serveHLSSegment(w, r, v, tok, typ, action, gen, int(idx))
+ 			return
+@@ -389,7 +392,7 @@ func (v *hlsVideo) rewrite(s *Server, tok, typ string, raw []byte) []byte {
+ 		}
+ 		gen.uris = append(gen.uris, line)
+ 		gen.segs = append(gen.segs, len(gen.uris)-1)
+-		out.WriteString(base + "seg/" + strconv.FormatUint(genID, 10) + "/" + strconv.Itoa(len(gen.uris)-1))
++		out.WriteString(base + "seg/" + strconv.FormatUint(genID, 10) + "/" + strconv.Itoa(len(gen.uris)-1) + ".ts")
+ 		out.WriteByte('\n')
+ 	}
+ 

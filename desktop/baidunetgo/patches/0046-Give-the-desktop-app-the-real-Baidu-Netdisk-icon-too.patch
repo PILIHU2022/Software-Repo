@@ -1,46 +1,48 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 15:14:33 +0800
-Subject: [PATCH 46/47] =?UTF-8?q?Give=20the=20desktop=20app=20the=20real?=
- =?UTF-8?q?=20Baidu=20Netdisk=20icon=20=E2=80=94=20tools/appicon=20now=20c?=
- =?UTF-8?q?omposes=20it=20from=20the=20official=20cloud=20logo=20on=20a=20?=
- =?UTF-8?q?white=20squircle=20instead=20of=20drawing=20its=20own=20cloud,?=
- =?UTF-8?q?=20since=20the=20patched=20build=20sits=20next=20to=20the=20off?=
- =?UTF-8?q?icial=20client=20and=20should=20look=20the=20part.?=
+Subject: [PATCH] =?UTF-8?q?Give=20the=20desktop=20app=20the=20real=20Baidu?=
+ =?UTF-8?q?=20Netdisk=20icon=20=E2=80=94=20tools/appicon=20now=20composes?=
+ =?UTF-8?q?=20it=20from=20the=20official=20cloud=20logo=20on=20a=20white?=
+ =?UTF-8?q?=20squircle=20instead=20of=20drawing=20its=20own=20cloud,=20sin?=
+ =?UTF-8?q?ce=20the=20patched=20build=20sits=20next=20to=20the=20official?=
+ =?UTF-8?q?=20client=20and=20should=20look=20the=20part.?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 ---
- AGENTS.md                             |   2 +-
- CLAUDE.md                             |   2 +-
+ AGENTS.md                             |   3 +-
+ CLAUDE.md                             |   3 +-
  resources/icon.png                    | Bin 88066 -> 178640 bytes
  tools/appicon/assets/netdisk_logo.png | Bin 0 -> 52365 bytes
  tools/appicon/main.go                 | 336 ++++++++++++++++++++------
- 5 files changed, 259 insertions(+), 81 deletions(-)
+ 5 files changed, 259 insertions(+), 83 deletions(-)
  create mode 100644 tools/appicon/assets/netdisk_logo.png
 
 diff --git a/AGENTS.md b/AGENTS.md
-index df6637c..c747c9d 100644
+index 7dfa259..d09dae5 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -20,7 +20,7 @@ go vet ./... && gofmt -l .
- go tool mygo build                    # package for this platform into build/
- go tool mygo build -sign "BaiduNetGo Dev"   # same, signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
+@@ -20,8 +20,7 @@ go vet ./... && gofmt -l .
+ GOFLAGS=-tags=mygo_nowebview go tool mygo build   # native UI package; no WebView2 on Windows
+ GOFLAGS=-tags=mygo_nowebview go tool mygo build -sign "BaiduNetGo Dev"   # signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
  CGO_ENABLED=0 GOOS=windows go build -o /dev/null .   # cross-compile check
+-BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # drive the fake-netdisk window
 -go run ./tools/appicon                # redraw the app icon, resources/icon.png, which mygo build packages
 +go run ./tools/appicon                # compose the Baidu Netdisk icon, resources/icon.png, which mygo build packages
  cd android && ./gradlew :app:assembleDebug   # the Android client's APK (needs JDK 21 + SDK 37; not part of go build)
  go run ./cmd/fakepand                 # the fake netdisk as a standalone process (prints url=…), for the Android tests
  ```
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 25250c8..43b9faf 100644
+index 9c61c50..e8bd4bc 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -20,7 +20,7 @@ go vet ./... && gofmt -l .
- go tool mygo build                    # package for this platform into build/
- go tool mygo build -sign "BaiduNetGo Dev"   # same, signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
+@@ -20,8 +20,7 @@ go vet ./... && gofmt -l .
+ GOFLAGS=-tags=mygo_nowebview go tool mygo build   # native UI package; no WebView2 on Windows
+ GOFLAGS=-tags=mygo_nowebview go tool mygo build -sign "BaiduNetGo Dev"   # signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
  CGO_ENABLED=0 GOOS=windows go build -o /dev/null .   # cross-compile check
+-BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # drive the fake-netdisk window
 -go run ./tools/appicon                # redraw the app icon, resources/icon.png, which mygo build packages
 +go run ./tools/appicon                # compose the Baidu Netdisk icon, resources/icon.png, which mygo build packages
  cd android && ./gradlew :app:assembleDebug   # the Android client's APK (needs JDK 21 + SDK 37; not part of go build)

@@ -23,10 +23,10 @@ Subject: [PATCH] Add an in-app file clipboard with cut, copy, paste,
  create mode 100644 app/shortcuts_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index f8cbaea..2f8ec46 100644
+index 90a4a06..ec358fd 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -43,6 +43,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -44,6 +44,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
@@ -48,10 +48,10 @@ index 43b9f86..0044437 100644
  ### 修复
  
 diff --git a/CLAUDE.md b/CLAUDE.md
-index a70784d..fcc4fa8 100644
+index 094f5e8..753a7ca 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -43,6 +43,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -44,6 +44,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
@@ -61,7 +61,7 @@ index a70784d..fcc4fa8 100644
  - **Library calls** for `LocateDownload` (download links, which need the uid, fetched once from Tieba) and upload (`internal/pcsport`, ported from BaiduPCS-Go's `internal/` under Apache-2.0).
  - **The pan.baidu.com web API**, called directly through `getJSON`/`postForm` against `c.base`, for everything else: list (with `web=1` for thumbnails), file manager ops, recycle bin, shares, `cloud_dl`. Writes carry a `bdstoken`, fetched from `/api/loginStatus`.
 diff --git a/README.md b/README.md
-index 79667f9..37f37a7 100644
+index d7257d6..24d565d 100644
 --- a/README.md
 +++ b/README.md
 @@ -30,6 +30,39 @@
@@ -105,7 +105,7 @@ index 79667f9..37f37a7 100644
  
  ```bash
 diff --git a/app/app.go b/app/app.go
-index 2076f9d..d31e863 100644
+index 5836bcd..af3e08b 100644
 --- a/app/app.go
 +++ b/app/app.go
 @@ -38,6 +38,8 @@ type App struct {
@@ -118,14 +118,14 @@ index 2076f9d..d31e863 100644
  	searchInput ui.Handle         // focuses and selects the previous search query
  	askingQuit  bool              // the question whether to quit is showing
 diff --git a/app/browser.go b/app/browser.go
-index f19f330..d5d91c3 100644
+index 100daae..8e59b7e 100644
 --- a/app/browser.go
 +++ b/app/browser.go
-@@ -203,7 +203,15 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
+@@ -196,7 +196,15 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
  			} else if a.renamingIn(l, f) {
  				a.nameField(c, t, l, f, false)
  			} else {
--				a.clickName(l, f, wholeOnHover(c, ui.Text(c, f.Name).Grow(1).Shrink(1).SingleLine(), f.Name, 0))
+-				a.clickName(l, f, wholeOnHover(ui.Text(c, f.Name).Grow(1).Shrink(1).SingleLine(), f.Name))
 +				name := ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center)
 +				name.Children(func() {
 +					a.clickName(l, f, wholeOnHover(c, ui.Text(c, f.Name).Grow(1).Shrink(1).SingleLine(), f.Name, 0))
@@ -138,7 +138,7 @@ index f19f330..d5d91c3 100644
  			}
  			size := "—"
  			if !f.IsDir {
-@@ -294,6 +302,15 @@ func (a *App) statusBar(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
+@@ -286,6 +294,15 @@ func (a *App) statusBar(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
  		}
  		figure(c, label)
  		ui.Spacer(c)
@@ -154,7 +154,7 @@ index f19f330..d5d91c3 100644
  		if n, speed := a.transferPulse(); n > 0 {
  			statusDot(c, t.Accent, itoa(n)+" 个传输")
  			statusDot(c, t.Success, humanSpeed(speed))
-@@ -553,8 +570,17 @@ func (a *App) fileMenu(e ui.Element, l *listing, i int) {
+@@ -545,8 +562,17 @@ func (a *App) fileMenu(e ui.Element, l *listing, i int) {
  		if m.Item("复制到…").Chosen() {
  			a.ask(dlgCopy, l.dir, files)
  		}
@@ -378,7 +378,7 @@ index 0a6008d..1f83397 100644
  	// it, a folder too.
  	if len(files) == 1 && !files[0].IsDir && c.Shortcut(0, ui.KeySpace) {
 diff --git a/app/picker.go b/app/picker.go
-index 164b500..eb1ed68 100644
+index 21a096c..283f2b0 100644
 --- a/app/picker.go
 +++ b/app/picker.go
 @@ -88,6 +88,13 @@ func (a *App) pickerDialog(c *ui.Context, t *ui.Theme, p *palette) {
@@ -405,10 +405,10 @@ index 164b500..eb1ed68 100644
  }
  
 diff --git a/app/session.go b/app/session.go
-index cb433c3..6f906ed 100644
+index f153d71..577b8dc 100644
 --- a/app/session.go
 +++ b/app/session.go
-@@ -272,5 +272,8 @@ func (a *App) onSignedOut() {
+@@ -274,5 +274,8 @@ func (a *App) onSignedOut() {
  	}
  	a.dedup = dedupState{}
  	a.shares, a.offline, a.recycle = sharesState{}, offlineState{}, recycleState{}

@@ -11,19 +11,19 @@ Subject: [PATCH] Make a drag on a file row or tile move the files and a
  CLAUDE.md            |   2 +-
  README.md            |   2 +-
  app/app_test.go      |  27 ++-
- app/browser.go       | 510 ++++++++++++++++++++++++++++++++++---------
+ app/browser.go       | 511 ++++++++++++++++++++++++++++++++++---------
  app/dragmove_test.go | 268 +++++++++++++++++++++++
  app/files.go         |  60 +++--
  app/grid.go          |   4 -
  app/marquee_test.go  | 101 +++++----
- 10 files changed, 791 insertions(+), 187 deletions(-)
+ 10 files changed, 791 insertions(+), 188 deletions(-)
  create mode 100644 app/dragmove_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 6dd4e2e..944c51f 100644
+index ac153d0..e785692 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -95,4 +95,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -98,4 +98,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
  - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
  - Sidebar icons are drawn in code (`app/navicons.go`) so their parts can move; `navGlyph` takes the time into the gesture. A page's icon plays once when the page opens (`a.navRun`).
@@ -48,17 +48,17 @@ index 9f12605..3f105fb 100644
  - 上传大量小文件时，合并同一目录的完成刷新（约 500 毫秒内一次）与后台完成通知（2 秒内合成一条），并停止空闲时每秒重绘图表和失焦窗口的定时目录刷新，减少界面无响应。
  
 diff --git a/CLAUDE.md b/CLAUDE.md
-index caebef3..991c09b 100644
+index 4983cbe..f4816f1 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -96,4 +96,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -97,4 +97,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
  - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
  - Sidebar icons are drawn in code (`app/navicons.go`) so their parts can move; `navGlyph` takes the time into the gesture. A page's icon plays once when the page opens (`a.navRun`).
 -- The browser's rubber-band selection (`marquee` in `app/browser.go`): pressing the primary button in the list or grid and dragging paints a rounded rectangle from the press point to the pointer with `page.DrawOver` — a faint `t.Accent.Alpha(0.12)` fill and a 1px `t.Accent` stroke — clipped to the list's or grid's viewport (`l.dragArea`). The press comes from the page's `ObserveInput`, so a drag begun in a row's blank space counts too and the box ends on the release; the list's rows are still chosen by MyGo's `ListState.DragSelecting` (`DragSelect`), which the rectangle only mirrors, while the grid chooses the tiles whose `gridSpot.rect` the rectangle intersects. It is hidden while the preview, a dialog, an in-place rename or the folder maker has the pointer, and while files from another app are dragged in (`l.over`).
 +- The browser's pointer gestures (`marquee` and the move drag in `app/browser.go`): the page's `ObserveInput` (the capture phase) sees every pointer press, move and release in it, in window coordinates (`page.PointerPosition` plus the page's box). A press on a row or a grid tile — `l.rowRects`, filled each frame with each list row's `Bounds`, and `gridSpot.rect` — begins a move drag once the pointer goes `marqueeSlop` DIPs: it drags the whole choice when the pressed item is one of it, else it chooses just that item and drags it (a plain click still chooses by MyGo's `ListState`). While dragging, `page.DrawOver` paints a translucent card that follows the pointer (icon + name, or "N 项") and lights the folder under it (`l.moveTarget`/`l.moveTargetRect`: a folder row, a folder tile, or a breadcrumb from `l.crumbRects`); the release moves the files with `moveOrCopyAfter`, refusing the same folder, the folder itself and its own subfolders, and asking `place` about clashing names, while a release on blank space or off the window cancels. A press on the list's or grid's blank space instead paints the rubber band — a faint `t.Accent.Alpha(0.12)` fill and a 1px `t.Accent` stroke, rounded, clipped to `l.dragArea` — and chooses the rows (`l.rowRects`) or tiles (`gridSpot.rect`) it intersects, replacing the choice or, with Cmd held at the press, adding to it (`l.dragBase`); MyGo's `ListState.DragSelect` is off. A release over the title bar is not under the page, so `filesToolbar`'s own `ObserveInput` ends a drag dropped on a breadcrumb or let go over the tools, and a canceled or fresh press clears any leftover state. Both gestures are hidden while the preview, a dialog, an in-place rename or the folder maker has the pointer, and while files from another app are dragged in (`l.over`).
 diff --git a/README.md b/README.md
-index a1d65bf..09e4617 100644
+index f0a7dff..7e0841b 100644
 --- a/README.md
 +++ b/README.md
 @@ -12,7 +12,7 @@
@@ -71,7 +71,7 @@ index a1d65bf..09e4617 100644
    - 图片：支持 SVG 矢量和 GIF 动画，从缩略图"长"出来的共享元素动画，滚轮缩放、拖拽平移、←/→ 切换；可复制图片（按 EXIF 方向摆正，SVG 转 PNG，GIF 取首帧）
    - 文本与代码（语法高亮，UTF-8 / GB18030 自动识别）、Markdown 渲染，可一键复制全文
 diff --git a/app/app_test.go b/app/app_test.go
-index 7b66ad3..656deaf 100644
+index e6460ac..bdb47eb 100644
 --- a/app/app_test.go
 +++ b/app/app_test.go
 @@ -127,23 +127,32 @@ func TestSortByHeader(t *testing.T) {
@@ -117,7 +117,7 @@ index 7b66ad3..656deaf 100644
  	rightClickRow(t, tt, l.files[4].Name)
  	tt.Frame()
 diff --git a/app/browser.go b/app/browser.go
-index 98a84e6..bb6fac0 100644
+index f28fb30..6968ff5 100644
 --- a/app/browser.go
 +++ b/app/browser.go
 @@ -47,24 +47,26 @@ func (a *App) filesPage(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -161,11 +161,11 @@ index 98a84e6..bb6fac0 100644
  	l.sole = 0
  	if files := l.chosen(); len(files) == 1 {
  		l.sole = files[0].FsID
-@@ -154,8 +156,10 @@ func (a *App) bindListState(l *listing) {
+@@ -154,8 +156,9 @@ func (a *App) bindListState(l *listing) {
  	l.list.Header = func(i int) bool { return i == len(files) }
  	l.list.Selected = &l.selected
  	l.list.Selection = &l.sel
- 	l.list.MoveAnimation = &motionPanel
+-	l.list.MoveAnimation = &motionPanel
 -	l.list.DragSelect = true // a drag over the rows chooses them, as in Finder
 +	// MyGo's DragSelect is off: a drag over a row means moving the files,
 +	// and the rubber band chooses rows itself, by the rectangle (marquee).
@@ -173,12 +173,15 @@ index 98a84e6..bb6fac0 100644
  }
  
  func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols listCols) {
-@@ -163,3 +163,4 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
- 	a.bindListState(l)
+@@ -163,6 +166,7 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  	now := c.Now()
+ 	tops := a.rowTops(l, now)
+ 	l.rowsBuilt = map[int64]float32{}
 +	l.rowRects = map[int64]ui.Rect{}
- 	a.listHeader(c, t, p, cols)
-@@ -265,6 +270,9 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+ 	if l.glides == nil {
+ 		l.glides = map[int64]rowGlide{}
+ 	}
+@@ -263,6 +267,9 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  				figure(c, when).Width(colTime).TextAlign(ui.End).TextColor(muted)
  			}
  		})
@@ -188,7 +191,7 @@ index 98a84e6..bb6fac0 100644
  		if !passing && !draft {
  			a.fileMenu(r, l, row.Index)
  		}
-@@ -281,62 +289,82 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -279,62 +286,82 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  }
  
  // The rubber band: from the press point to the pointer, in the accent
@@ -307,7 +310,7 @@ index 98a84e6..bb6fac0 100644
  		rr := l.dragRect
  		if rr.W <= 0 && rr.H <= 0 {
  			return
-@@ -348,37 +376,270 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, l *listing, page ui.Element) {
+@@ -346,37 +373,270 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, l *listing, page ui.Element) {
  		if rr.H < 1 {
  			rr.H = 1
  		}
@@ -593,7 +596,7 @@ index 98a84e6..bb6fac0 100644
  	for id, spot := range l.grid.spots {
  		if id >= 0 && spot.rect.W > 0 && rectIntersects(rect, spot.rect) {
  			l.sel.Add(id)
-@@ -387,6 +648,21 @@ func (a *App) gridMarquee(l *listing, rect ui.Rect) {
+@@ -385,6 +645,21 @@ func (a *App) gridMarquee(l *listing, rect ui.Rect) {
  	l.selected = -1
  }
  
@@ -615,7 +618,7 @@ index 98a84e6..bb6fac0 100644
  // rectIntersects reports whether a and b share some area.
  func rectIntersects(a, b ui.Rect) bool {
  	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
-@@ -795,6 +1071,7 @@ func (a *App) breadcrumbs(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -793,6 +1068,7 @@ func (a *App) breadcrumbs(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	a.compact = a.foldTools(crumbsWidth(widths), room)
  	from, root := fitCrumbs(c, widths, room)
  	target := func(i int) string { return "/" + path.Join(parts[1:i+1]...) }
@@ -623,7 +626,7 @@ index 98a84e6..bb6fac0 100644
  	row.Children(func() {
  		chevron := func() { ui.Icon(c, icon("chevron-right")).FontSize(12).TextColor(p.Faint) }
  		for i := range parts {
-@@ -823,11 +1100,17 @@ func (a *App) breadcrumbs(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -821,11 +1097,17 @@ func (a *App) breadcrumbs(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  				}
  			}
  			crumb.Children(func() { ui.Text(c, label).SingleLine() })
@@ -641,7 +644,7 @@ index 98a84e6..bb6fac0 100644
  }
  
  // foldTools tells whether the folder's tools fold, from last frame's room
-@@ -938,56 +1221,77 @@ func fitCrumbs(c *ui.Context, widths []float32, room float32) (from int, root bo
+@@ -936,56 +1218,77 @@ func fitCrumbs(c *ui.Context, widths []float32, room float32) (from int, root bo
  // the path and the search first, then the folder's tools, which are the
  // actions a folder wants at hand rather than at the foot of its files.
  func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -1039,13 +1042,13 @@ index 0000000..e528695
 +	}
 +}
 diff --git a/app/files.go b/app/files.go
-index 3f9b7fa..ab0948d 100644
+index 6fd83eb..2479866 100644
 --- a/app/files.go
 +++ b/app/files.go
 @@ -38,27 +38,45 @@ type listing struct {
- 	sole     int64   // the file chosen alone in the last frame, else 0
- 	refocus  bool    // the files take the focus back, from a name edited
- 	over     bool    // files dragged over the window, which light the maker
+ 	sole     int64 // the file chosen alone in the last frame, else 0
+ 	refocus  bool  // the files take the focus back, from a name edited
+ 	over     bool  // files dragged over the window, which light the maker
 -	// The rubber band: pressing the primary button in the list or the grid
 -	// and dragging shows a rectangle from the press point to the pointer.
 -	// The press comes from ObserveInput (so a drag from the rows' blank
@@ -1106,9 +1109,9 @@ index 3f9b7fa..ab0948d 100644
 +	// are where the breadcrumbs showed, by the folder each opens.
 +	rowRects   map[int64]ui.Rect
 +	crumbRects []crumbTarget
- 	makerAt  ui.Rect // where the maker showed, in the window
- 	draftAt  ui.Rect // where the folder being named showed
- 	landing  string  // the path of the folder made, chosen once it lands
+ 	// rowsShown are where the list's rows of the last frame showed, by
+ 	// file, and rowsBuilt those of this frame (glideRow).
+ 	rowsShown, rowsBuilt map[int64]float32
 diff --git a/app/grid.go b/app/grid.go
 index 701f41b..2b467fe 100644
 --- a/app/grid.go

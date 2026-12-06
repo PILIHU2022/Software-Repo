@@ -1,0 +1,569 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sun, 22 Nov 2026 10:04:33 +0800
+Subject: [PATCH] =?UTF-8?q?Give=20the=20Android=20album=20backup=20an=20op?=
+ =?UTF-8?q?t-in=20=E9=80=89=E6=8B=A9=E7=9B=B8=E5=86=8C=20picker=20?=
+ =?UTF-8?q?=E2=80=94=20the=20album=20page=20keeps=20only=20a=20=E5=B7=B2?=
+ =?UTF-8?q?=E9=80=89=20X/Y=20summary=20and=20a=20button=20that=20opens=20a?=
+ =?UTF-8?q?=20status-bar-bounded=20bottom=20sheet=20with=20=E5=88=97?=
+ =?UTF-8?q?=E8=A1=A8=20/=20=E9=A2=84=E8=A7=88=EF=BC=88=E5=B8=A6=E5=9B=BE?=
+ =?UTF-8?q?=E7=89=87=EF=BC=89=20views=20and=20=E5=85=A8=E9=80=89=20/=20?=
+ =?UTF-8?q?=E5=85=A8=E4=B8=8D=E9=80=89,=20and=20albums=20are=20now=20selec?=
+ =?UTF-8?q?ted-in=20(none=20by=20default)=20so=20a=20fresh=20user=20backs?=
+ =?UTF-8?q?=20up=20nothing=20until=20they=20choose=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                                  |   1 +
+ .../pengstem/baidunetgo/data/AppSettings.kt   |  13 +-
+ .../pengstem/baidunetgo/data/BackupRunner.kt  |   2 +-
+ .../com/pengstem/baidunetgo/ui/AppUiState.kt  |   2 +-
+ .../pengstem/baidunetgo/ui/AppViewModel.kt    |  17 +-
+ .../ui/screens/GalleryBackupScreen.kt         | 269 +++++++++++++++---
+ android/app/src/main/res/values/strings.xml   |   9 +-
+ .../baidunetgo/data/SecureJsonTest.kt         |   2 +-
+ 8 files changed, 262 insertions(+), 53 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 259e2d9..d84db39 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ ### 新增
+ 
++- 安卓端相册备份的相册选择改为**默认不选**：相册页不再平铺全部相册，只留「已选 X / Y 个相册」概览和「选择相册」按钮；点开从下升起的浮层勾选要备份的相册（浮层最高处不高于通知栏，含「列表」与「预览（带图片）」两种视图、全选 / 全不选），加密相册备份沿用同一处勾选；自动备份在未勾选任何相册时不再运行。
+ - 桌面端「备份到」的选择弹窗支持新建文件夹：在当前网盘目录下输入名字即可建好并直接进入，目标目录还不存在时会先补建父目录；建好的文件夹可以立即选为备份目标。
+ - 桌面端加密方式的配置不再依赖「加密备份」开关：开关未打开时也能先选好「仅密码 / 收件人密钥 / 密码+密钥」，打开开关时沿用这个选择并只询问该模式缺少的口令或收件人；在「收件人密钥」模式下不再询问加密口令，也不会把模式改回「仅密码」。
+ - 安卓端 0.8.4：文件页不再用缩略图预览。图片会把原图下载到应用缓存，再通过 FileProvider 交给系统看图应用（`用其他应用打开` 选择器；没有可用看图应用时给出中文提示）；视频改为应用内 Media3 ExoPlayer 播放，画质菜单按账号与片源提供 1080 / 720 / 480 / 360（不提供「原画」），播放中切换画质会保持进度与暂停状态，失败时可重试。该版本不改动任何已保存数据的格式，覆盖安装保留登录、设置、备份、查重缓存与传输记录；`:core` 新增视频画质/播放列表与有界 Range 下载接口，`versionCode` 804。
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt
+index ba4368b..3db3529 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt
+@@ -70,8 +70,8 @@ data class AppSettings(
+     val wifiOnly: Boolean = true,
+     val concurrency: Int = 2,
+     val theme: ThemeMode = ThemeMode.System,
+-    /** Albums the user unchecked; new albums default to selected. */
+-    val deselectedAlbums: Set<Long> = emptySet(),
++    /** Albums the user chose to back up. Empty by default: album backup starts with nothing selected. */
++    val selectedAlbums: Set<Long> = emptySet(),
+     val notificationAsked: Boolean = false,
+     /** Which key material encrypts `.gpg` files (see [EncryptMode]). */
+     val encryptMode: EncryptMode = EncryptMode.Passphrase,
+@@ -125,8 +125,8 @@ internal object SecureJson {
+                 }
+             }
+         }
+-        putJsonArray("deselectedAlbums") {
+-            settings.deselectedAlbums.sorted().forEach { add(it) }
++        putJsonArray("selectedAlbums") {
++            settings.selectedAlbums.sorted().forEach { add(it) }
+         }
+     }.toString()
+ 
+@@ -139,7 +139,8 @@ internal object SecureJson {
+                 val uri = item["uri"]?.jsonPrimitive?.contentOrNullSafe() ?: return@mapNotNull null
+                 FolderEntry(uri = uri, name = item["name"]?.jsonPrimitive?.contentOrNullSafe() ?: "文件夹")
+             }.orEmpty()
+-            val deselected = obj["deselectedAlbums"]?.jsonArray
++            // The legacy opt-out album key is ignored by ignoreUnknownKeys.
++            val selected = obj["selectedAlbums"]?.jsonArray
+                 ?.mapNotNull { it.jsonPrimitive.contentOrNullSafe()?.toLongOrNull() }
+                 ?.toSet().orEmpty()
+             AppSettings(
+@@ -154,7 +155,7 @@ internal object SecureJson {
+                 concurrency = (obj["concurrency"]?.jsonPrimitive?.contentOrNullSafe()?.toIntOrNull() ?: 2).coerceIn(1, 4),
+                 theme = obj["theme"]?.jsonPrimitive?.contentOrNullSafe()
+                     ?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } } ?: ThemeMode.System,
+-                deselectedAlbums = deselected,
++                selectedAlbums = selected,
+                 notificationAsked = obj["notificationAsked"]?.jsonPrimitive?.contentOrNullSafe()?.toBooleanStrictOrNull() ?: false,
+                 encryptMode = obj["encryptMode"]?.jsonPrimitive?.contentOrNullSafe()
+                     ?.let { name -> EncryptMode.entries.firstOrNull { it.name == name } } ?: EncryptMode.Passphrase,
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt
+index f10a534..e57377a 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt
+@@ -154,7 +154,7 @@ class BackupRunner(
+         withContext(Dispatchers.IO) {
+         if (!MediaPermissions.granted(context)) throw IOException(context.getString(R.string.error_no_media_permission))
+         val albums = container.mediaScanner.scanBlocking()
+-            .filter { it.bucketId !in settings.deselectedAlbums && it.itemCount > 0 }
++            .filter { it.bucketId in settings.selectedAlbums && it.itemCount > 0 }
+         if (albums.isEmpty()) throw IOException(context.getString(R.string.error_no_albums))
+ 
+         val api = requireApi()
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppUiState.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppUiState.kt
+index 9741ab1..2f27b29 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppUiState.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppUiState.kt
+@@ -236,7 +236,7 @@ object AppUiSamples {
+             sign = true,
+         ),
+         folders = listOf(FolderUi(folder, BackupStatus(lastBackupAt = 0))),
+-        albums = listOf(AlbumUi(album, selected = true, status = null)),
++        albums = listOf(AlbumUi(album, selected = false, status = null)),
+         albumPermission = true,
+         passphraseSet = true,
+         recipients = listOf(
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt
+index b4b7be6..22f9b67 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt
+@@ -395,6 +395,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+     /** The album half of the launch run: auto backup on, permission, keys ready. */
+     private fun albumRunWanted(settings: AppSettings, state: AppUiState): Boolean =
+         settings.autoAlbum &&
++            state.selectedAlbumCount > 0 &&
+             MediaPermissions.granted(context) &&
+             encryptionConfigured(settings.albumEncrypt, settings, state)
+ 
+@@ -648,7 +649,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+                     albums = albums.map { album ->
+                         AlbumUi(
+                             album = album,
+-                            selected = album.bucketId !in state.settings.deselectedAlbums,
++                            selected = album.bucketId in state.settings.selectedAlbums,
+                             status = albumStatuses[album.bucketId],
+                         )
+                     },
+@@ -665,24 +666,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     fun toggleAlbum(bucketId: Long) {
+         updateSettings { settings ->
+-            val deselected = settings.deselectedAlbums.toMutableSet()
+-            if (bucketId in deselected) deselected.remove(bucketId) else deselected.add(bucketId)
+-            settings.copy(deselectedAlbums = deselected)
++            val selected = settings.selectedAlbums.toMutableSet()
++            if (bucketId in selected) selected.remove(bucketId) else selected.add(bucketId)
++            settings.copy(selectedAlbums = selected)
+         }
+         val settings = _ui.value.settings
+         _ui.update { state ->
+-            state.copy(albums = state.albums.map { it.copy(selected = it.album.bucketId !in settings.deselectedAlbums) })
++            state.copy(albums = state.albums.map { it.copy(selected = it.album.bucketId in settings.selectedAlbums) })
+         }
+     }
+ 
+     fun selectAllAlbums() {
+-        updateSettings { it.copy(deselectedAlbums = emptySet()) }
++        val all = _ui.value.albums.map { it.album.bucketId }.toSet()
++        updateSettings { it.copy(selectedAlbums = all) }
+         _ui.update { state -> state.copy(albums = state.albums.map { it.copy(selected = true) }) }
+     }
+ 
+     fun selectNoAlbums() {
+-        val all = _ui.value.albums.map { it.album.bucketId }.toSet()
+-        updateSettings { it.copy(deselectedAlbums = all) }
++        updateSettings { it.copy(selectedAlbums = emptySet()) }
+         _ui.update { state -> state.copy(albums = state.albums.map { it.copy(selected = false) }) }
+     }
+ 
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt
+index 3f1fe98..88f743e 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt
+@@ -12,35 +12,44 @@ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.statusBars
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.grid.GridCells
+ import androidx.compose.foundation.lazy.grid.GridItemSpan
+ import androidx.compose.foundation.lazy.grid.LazyGridItemScope
+ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+ import androidx.compose.foundation.lazy.grid.items
+ import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.CloudUpload
+ import androidx.compose.material.icons.filled.Lock
+ import androidx.compose.material.icons.filled.Schedule
+ import androidx.compose.material.icons.filled.PhotoLibrary
+ import androidx.compose.material.icons.filled.Wifi
++import androidx.compose.material3.BottomSheetDefaults
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.Checkbox
+ import androidx.compose.material3.CheckboxDefaults
+ import androidx.compose.material3.ExperimentalMaterial3Api
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.ModalBottomSheet
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
++import androidx.compose.material3.rememberModalBottomSheetState
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+@@ -48,11 +57,14 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import coil3.compose.AsyncImage
++import kotlinx.coroutines.launch
+ import com.pengstem.baidunetgo.R
+ import com.pengstem.baidunetgo.data.EncryptMode
+ import com.pengstem.baidunetgo.data.MediaPermissions
+@@ -100,6 +112,7 @@ fun GalleryBackupScreen(
+     val lastAlbumResult = state.lastAlbumResult
+     var showPassphraseDialog by rememberSaveable { mutableStateOf(false) }
+     var showIntervalDialog by rememberSaveable { mutableStateOf(false) }
++    var showAlbumPicker by rememberSaveable { mutableStateOf(false) }
+     val permissionLauncher = rememberLauncherForActivityResult(
+         ActivityResultContracts.RequestMultiplePermissions(),
+     ) { grants -> vm.onMediaPermissionResult(grants.values.any { it }) }
+@@ -189,20 +202,11 @@ fun GalleryBackupScreen(
+             }
+ 
+             if (state.albumPermission) {
+-                item(key = "selection", span = { GridItemSpan(maxLineSpan) }) {
+-                    val allSelected = state.albums.isNotEmpty() && state.albums.all { it.selected }
+-                    val noneSelected = state.albums.isNotEmpty() && state.albums.none { it.selected }
+-                    val selectionIndex = when {
+-                        allSelected -> 0
+-                        noneSelected -> 1
+-                        else -> -1
+-                    }
++                item(key = "summary", span = { GridItemSpan(maxLineSpan) }) {
+                     TonalCard {
+-                        Row(
+-                            modifier = Modifier
+-                                .fillMaxWidth()
+-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+-                            verticalAlignment = Alignment.CenterVertically,
++                        Column(
++                            modifier = Modifier.padding(16.dp),
++                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                         ) {
+                             Text(
+                                 text = stringResource(
+@@ -210,21 +214,24 @@ fun GalleryBackupScreen(
+                                     state.selectedAlbumCount,
+                                     state.albums.size,
+                                 ),
+-                                style = MaterialTheme.typography.labelLarge,
+-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                                modifier = Modifier.weight(1f),
+-                            )
+-                            ExpressiveSegmentedRow(
+-                                options = listOf(
+-                                    stringResource(R.string.album_select_all),
+-                                    stringResource(R.string.album_select_none),
+-                                ),
+-                                selectedIndex = selectionIndex,
+-                                onSelect = { index ->
+-                                    if (index == 0) vm.selectAllAlbums() else vm.selectNoAlbums()
+-                                },
+-                                modifier = Modifier.width(196.dp),
++                                style = MaterialTheme.typography.titleMedium,
+                             )
++                            if (state.selectedAlbumCount == 0) {
++                                Text(
++                                    text = stringResource(R.string.album_none_selected),
++                                    style = MaterialTheme.typography.bodySmall,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                )
++                            }
++                            Button(onClick = { showAlbumPicker = true }) {
++                                Icon(
++                                    imageVector = Icons.Filled.PhotoLibrary,
++                                    contentDescription = null,
++                                    modifier = Modifier.size(18.dp),
++                                )
++                                Spacer(Modifier.width(8.dp))
++                                Text(stringResource(R.string.album_choose))
++                            }
+                         }
+                     }
+                 }
+@@ -246,14 +253,6 @@ fun GalleryBackupScreen(
+                             hint = stringResource(R.string.album_empty_hint),
+                         )
+                     }
+-                } else {
+-                    items(items = state.albums, key = { it.album.bucketId }) { album ->
+-                        AlbumTile(
+-                            modifier = albumItemModifier(),
+-                            album = album,
+-                            onToggle = { vm.toggleAlbum(album.album.bucketId) },
+-                        )
+-                    }
+                 }
+ 
+                 item(key = "run", span = { GridItemSpan(maxLineSpan) }) {
+@@ -307,6 +306,137 @@ fun GalleryBackupScreen(
+         }
+     }
+ 
++    if (showAlbumPicker) {
++        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
++        val scope = rememberCoroutineScope()
++        val density = LocalDensity.current
++        val statusBarTopPx = WindowInsets.statusBars.getTop(density)
++        val screenH = LocalConfiguration.current.screenHeightDp.dp
++        val maxSheetHeight = minOf(
++            screenH * 0.78f,
++            screenH - with(density) { statusBarTopPx.toDp() } - 12.dp,
++        )
++        ModalBottomSheet(
++            onDismissRequest = { showAlbumPicker = false },
++            sheetState = sheetState,
++            dragHandle = { BottomSheetDefaults.DragHandle() },
++        ) {
++            var albumView by rememberSaveable { mutableStateOf(0) }
++            Column(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .heightIn(max = maxSheetHeight)
++                    .padding(horizontal = 16.dp),
++                verticalArrangement = Arrangement.spacedBy(12.dp),
++            ) {
++                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                    Text(
++                        text = stringResource(R.string.album_choose_title),
++                        style = MaterialTheme.typography.titleLarge,
++                    )
++                    Text(
++                        text = stringResource(R.string.album_choose_desc),
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    )
++                }
++
++                val allSelected = state.albums.isNotEmpty() && state.albums.all { it.selected }
++                val noneSelected = state.albums.isNotEmpty() && state.albums.none { it.selected }
++                val selectionIndex = when {
++                    allSelected -> 0
++                    noneSelected -> 1
++                    else -> -1
++                }
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(12.dp),
++                ) {
++                    Text(
++                        text = stringResource(
++                            R.string.album_selected_count,
++                            state.selectedAlbumCount,
++                            state.albums.size,
++                        ),
++                        style = MaterialTheme.typography.labelLarge,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        modifier = Modifier.weight(1f),
++                    )
++                    ExpressiveSegmentedRow(
++                        options = listOf(
++                            stringResource(R.string.album_select_all),
++                            stringResource(R.string.album_select_none),
++                        ),
++                        selectedIndex = selectionIndex,
++                        onSelect = { index ->
++                            if (index == 0) vm.selectAllAlbums() else vm.selectNoAlbums()
++                        },
++                        modifier = Modifier.width(180.dp),
++                    )
++                }
++
++                ExpressiveSegmentedRow(
++                    options = listOf(
++                        stringResource(R.string.album_view_list),
++                        stringResource(R.string.album_view_preview),
++                    ),
++                    selectedIndex = albumView,
++                    onSelect = { albumView = it },
++                    modifier = Modifier.fillMaxWidth(),
++                )
++
++                Box(modifier = Modifier.weight(1f, fill = false)) {
++                    if (albumView == 0) {
++                        LazyColumn(
++                            modifier = Modifier.fillMaxWidth(),
++                            verticalArrangement = Arrangement.spacedBy(4.dp),
++                        ) {
++                            state.albums.forEach { album ->
++                                item(key = album.album.bucketId) {
++                                    AlbumPickerRow(
++                                        album = album,
++                                        onToggle = { vm.toggleAlbum(album.album.bucketId) },
++                                    )
++                                }
++                            }
++                        }
++                    } else {
++                        LazyVerticalGrid(
++                            columns = GridCells.Adaptive(150.dp),
++                            modifier = Modifier.fillMaxWidth(),
++                            horizontalArrangement = Arrangement.spacedBy(12.dp),
++                            verticalArrangement = Arrangement.spacedBy(12.dp),
++                        ) {
++                            items(items = state.albums, key = { it.album.bucketId }) { album ->
++                                AlbumTile(
++                                    modifier = albumItemModifier(),
++                                    album = album,
++                                    onToggle = { vm.toggleAlbum(album.album.bucketId) },
++                                )
++                            }
++                        }
++                    }
++                }
++
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.End,
++                ) {
++                    Button(
++                        onClick = {
++                            scope.launch { sheetState.hide() }.invokeOnCompletion {
++                                if (!sheetState.isVisible) showAlbumPicker = false
++                            }
++                        },
++                    ) {
++                        Text(stringResource(R.string.album_sheet_done))
++                    }
++                }
++            }
++        }
++    }
++
+     if (showIntervalDialog) {
+         IntervalDialog(
+             selected = settings.intervalMinutes,
+@@ -369,6 +499,75 @@ private fun albumKindsText(media: com.pengstem.baidunetgo.data.MediaAlbum): Stri
+     if (media.videoCount > 0) add(stringResource(R.string.album_item_videos, media.videoCount))
+ }.joinToString(" · ")
+ 
++/** One album row in the picker's list view: cover, name, counts and a checkbox. */
++@Composable
++private fun AlbumPickerRow(
++    album: AlbumUi,
++    onToggle: () -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    val media = album.album
++    Row(
++        modifier = modifier
++            .fillMaxWidth()
++            .clip(MaterialTheme.shapes.medium)
++            .clickable(onClick = onToggle)
++            .padding(vertical = 8.dp),
++        verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.spacedBy(12.dp),
++    ) {
++        Box(
++            modifier = Modifier
++                .size(44.dp)
++                .clip(RoundedCornerShape(12.dp))
++                .background(MaterialTheme.colorScheme.surfaceVariant),
++            contentAlignment = Alignment.Center,
++        ) {
++            if (media.coverUri != null) {
++                AsyncImage(
++                    model = media.coverUri,
++                    contentDescription = media.displayName,
++                    contentScale = ContentScale.Crop,
++                    modifier = Modifier.fillMaxSize(),
++                )
++            } else {
++                Icon(
++                    imageVector = Icons.Filled.PhotoLibrary,
++                    contentDescription = null,
++                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
++                    modifier = Modifier.size(22.dp),
++                )
++            }
++        }
++        Column(modifier = Modifier.weight(1f)) {
++            Text(
++                text = media.displayName,
++                style = MaterialTheme.typography.titleSmall,
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis,
++            )
++            Text(
++                text = stringResource(
++                    R.string.album_items,
++                    media.itemCount,
++                    AppFormat.bytes(media.sizeBytes),
++                ),
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++            Text(
++                text = albumKindsText(media),
++                style = MaterialTheme.typography.labelSmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++        }
++        Checkbox(
++            checked = album.selected,
++            onCheckedChange = { onToggle() },
++        )
++    }
++}
++
+ /** One album tile in the grid: cover, checkbox, name, counts and last sync. */
+ @Composable
+ private fun AlbumTile(
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index cf9d28d..04f8d8a 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -309,6 +309,13 @@
+     <string name="album_permission_title">允许读取相册</string>
+     <string name="album_permission_desc">需要读取照片与视频，才能统计相册并上传。扫描只在本机进行，不会上传列表。</string>
+     <string name="album_permission_grant">授权读取相册</string>
++    <string name="album_choose">选择相册</string>
++    <string name="album_choose_title">选择备份相册</string>
++    <string name="album_choose_desc">挑要备份的相册；加密相册备份也使用这里的勾选。</string>
++    <string name="album_view_list">列表</string>
++    <string name="album_view_preview">预览（带图片）</string>
++    <string name="album_none_selected">尚未选择相册，点击「选择相册」挑要备份的相册。</string>
++    <string name="album_sheet_done">完成</string>
+     <string name="album_select_all">全选</string>
+     <string name="album_select_none">全不选</string>
+     <string name="album_selected_count">已选 %1$d / %2$d 个相册</string>
+@@ -329,7 +336,7 @@
+     <string name="album_need_permission">请先授予相册权限</string>
+     <string name="album_run_started">相册备份已开始，可离开应用</string>
+     <string name="album_done">相册备份完成：上传 %1$d · 跳过 %2$d · 失败 %3$d</string>
+-    <string name="album_select_hint">默认全选；取消勾选后该相册不会被自动上传。上传位置为 /备份/相册/相册名。</string>
++    <string name="album_select_hint">默认不选；在「选择相册」里勾选后才会备份，上传位置为 /备份/相册/相册名。</string>
+ 
+     <!-- 传输 screen -->
+     <string name="transfer_running">正在上传</string>
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/data/SecureJsonTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/data/SecureJsonTest.kt
+index bd94fe0..d336636 100644
+--- a/android/app/src/test/java/com/pengstem/baidunetgo/data/SecureJsonTest.kt
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/data/SecureJsonTest.kt
+@@ -31,7 +31,7 @@ class SecureJsonTest {
+             wifiOnly = false,
+             concurrency = 4,
+             theme = ThemeMode.Dark,
+-            deselectedAlbums = setOf(7L, 42L),
++            selectedAlbums = setOf(7L, 42L),
+             notificationAsked = true,
+             encryptMode = EncryptMode.Both,
+             sign = true,

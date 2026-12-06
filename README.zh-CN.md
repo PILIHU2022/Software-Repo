@@ -58,8 +58,8 @@ issue，而不是继续发布过期代码。
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)（`master`） | `0f4ef1d5` | 18 | `0.1.3-patchwork`（11209，arm64-v8a） |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `9111cae` | 5 | `3.30-patchwork`（25807204，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `87c7c32` | 9 | `2026.11.1-patchwork`（25710，arm64-v8a） |
-| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `b55b251` | 64 | `0.9.1.64` —— 上游 `0.9.1` + 64 个补丁（Flutter 界面 + Go 无头核心；linux/windows x86、Arch 包；Release + feed） |
-| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `b55b251` | 64 | `0.8.3-patchwork.<n>`（80364<n> —— 基础号 803 × 100 + 64 个补丁，再乘 1000 加构建序号，Flutter 界面，arm64-v8a） |
+| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `3a45260` | 80 | `0.10.0.80` —— 上游 `0.10.0` + 80 个补丁（Flutter 界面 + Go 无头核心；linux/windows x86、Arch 包；Release + feed） |
+| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `3a45260` | 80 | `0.8.4-patchwork.<n>`（80480<n> —— 基础号 804 × 100 + 80 个补丁，再乘 1000 加构建序号，Flutter 界面，arm64-v8a） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
 
 五个 Android 应用发布在 F-Droid。**BaiduNetGo 桌面版与 Bitwarden 不发布到
@@ -385,9 +385,9 @@ versionName = "<major>.<minor>-patchwork"
 `apps/<app>/` 目录可数提交）：
 
 ```
-基础号 = 803 × 100 + 补丁数              （64 个补丁 -> 80359）
-versionCode = 基础号 × 1000 + 构建序号    （-> 80358001、80358002、…）
-versionName = "<上游 versionName>-patchwork.<n>"  （0.8.3 -> "0.8.3-patchwork.2"）
+基础号 = 804 × 100 + 补丁数              （80 个补丁 -> 80480）
+versionCode = 基础号 × 1000 + 构建序号    （-> 80480001、80480002、…）
+versionName = "<上游 versionName>-patchwork.<n>"  （0.8.4 -> "0.8.4-patchwork.2"）
 ```
 
 基础号保留原来的公式，已发布 APK 的新旧顺序不变；低三位是构建序号
@@ -400,11 +400,11 @@ applicationId + 同一把签名钥匙，Android 就会把新 APK 覆盖安装到
 都记着 `signer_sha256`。
 
 `scripts/build-baidunetgo-flutter.sh` 在构建前把算好的版本写进 prepared 树的
-`flutter/pubspec.yaml`（`version: 0.8.3-patchwork.2+80358002`，Flutter 用 `+` 前的
+`flutter/pubspec.yaml`（`version: 0.8.4-patchwork.2+80480002`，Flutter 用 `+` 前的
 部分当 versionName、后面的数字当 versionCode），补丁数超过 99 或构建序号超过
 999 时直接报错；旧的 Compose 客户端仍可用 `scripts/build-baidunetgo-android.sh`
 构建（它还用老公式，产物 versionCode 比新 Flutter 包小）。桌面版自己的版本策略
-（`0.9.1` + `.<补丁数>` = `0.9.1.64`）不变。
+（`0.10.0` + `.<补丁数>` = `0.10.0.80`）不变。
 
 ## 仓库结构
 

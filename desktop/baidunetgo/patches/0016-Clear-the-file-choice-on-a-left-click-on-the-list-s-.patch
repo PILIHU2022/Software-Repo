@@ -17,10 +17,10 @@ Subject: [PATCH] Clear the file choice on a left click on the list's or grid's
  create mode 100644 app/blankclear_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 944c51f..c3a2e93 100644
+index e785692..8ceab90 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -95,4 +95,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -98,4 +98,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
  - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
  - Sidebar icons are drawn in code (`app/navicons.go`) so their parts can move; `navGlyph` takes the time into the gesture. A page's icon plays once when the page opens (`a.navRun`).
@@ -39,17 +39,17 @@ index 3f105fb..09c634d 100644
  - 文件夹页的路径栏新增一条工具栏，把新建文件夹、排序、视图切换、从剪贴板打开分享链接、刷新与上传放在路径与搜索之后；窗口变窄时除上传外都收成带提示的图标，路径不够时先折工具栏。列表底部不再重复新建文件夹与上传两个按钮，拖拽时整行提示投放位置、不拖拽时不占高度；网格最后一格改为整块「新建」磁贴，点击即新建文件夹；空文件夹保留「这里还空着」并只给一个专属的上传入口，避免与工具栏按钮同名；新建文件夹的飞入动画改从工具栏按钮出发。
  - 查重结果会缓存到用户数据目录（`dedup.json`，默认 7 天内有效）：网盘文件没有变动时，再次进入查重页立即显示上次结果，不再整盘重扫；删除、移动 / 复制、重命名、新建文件夹、还原或清空回收站、上传完成、离线下载完成等改动会记一次变更，使缓存失效并在进入页面时自动重扫；扫描期间有改动则不写缓存，并在页头提示重新扫描。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 991c09b..a3ac2fc 100644
+index f4816f1..3c5fbc6 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -96,4 +96,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -97,4 +97,4 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
  - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
  - Sidebar icons are drawn in code (`app/navicons.go`) so their parts can move; `navGlyph` takes the time into the gesture. A page's icon plays once when the page opens (`a.navRun`).
 -- The browser's pointer gestures (`marquee` and the move drag in `app/browser.go`): the page's `ObserveInput` (the capture phase) sees every pointer press, move and release in it, in window coordinates (`page.PointerPosition` plus the page's box). A press on a row or a grid tile — `l.rowRects`, filled each frame with each list row's `Bounds`, and `gridSpot.rect` — begins a move drag once the pointer goes `marqueeSlop` DIPs: it drags the whole choice when the pressed item is one of it, else it chooses just that item and drags it (a plain click still chooses by MyGo's `ListState`). While dragging, `page.DrawOver` paints a translucent card that follows the pointer (icon + name, or "N 项") and lights the folder under it (`l.moveTarget`/`l.moveTargetRect`: a folder row, a folder tile, or a breadcrumb from `l.crumbRects`); the release moves the files with `moveOrCopyAfter`, refusing the same folder, the folder itself and its own subfolders, and asking `place` about clashing names, while a release on blank space or off the window cancels. A press on the list's or grid's blank space instead paints the rubber band — a faint `t.Accent.Alpha(0.12)` fill and a 1px `t.Accent` stroke, rounded, clipped to `l.dragArea` — and chooses the rows (`l.rowRects`) or tiles (`gridSpot.rect`) it intersects, replacing the choice or, with Cmd held at the press, adding to it (`l.dragBase`); MyGo's `ListState.DragSelect` is off. A release over the title bar is not under the page, so `filesToolbar`'s own `ObserveInput` ends a drag dropped on a breadcrumb or let go over the tools, and a canceled or fresh press clears any leftover state. Both gestures are hidden while the preview, a dialog, an in-place rename or the folder maker has the pointer, and while files from another app are dragged in (`l.over`).
 +- The browser's pointer gestures (`marquee` and the move drag in `app/browser.go`): the page's `ObserveInput` (the capture phase) sees every pointer press, move and release in it, in window coordinates (`page.PointerPosition` plus the page's box). A press on a row or a grid tile — `l.rowRects`, filled each frame with each list row's `Bounds`, and `gridSpot.rect` — begins a move drag once the pointer goes `marqueeSlop` DIPs: it drags the whole choice when the pressed item is one of it, else it chooses just that item and drags it (a plain click still chooses by MyGo's `ListState`). While dragging, `page.DrawOver` paints a translucent card that follows the pointer (icon + name, or "N 项") and lights the folder under it (`l.moveTarget`/`l.moveTargetRect`: a folder row, a folder tile, or a breadcrumb from `l.crumbRects`); the release moves the files with `moveOrCopyAfter`, refusing the same folder, the folder itself and its own subfolders, and asking `place` about clashing names, while a release on blank space or off the window cancels. A press on the list's or grid's blank space instead paints the rubber band — a faint `t.Accent.Alpha(0.12)` fill and a 1px `t.Accent` stroke, rounded, clipped to `l.dragArea` — and chooses the rows (`l.rowRects`) or tiles (`gridSpot.rect`) it intersects, replacing the choice or, with Cmd held at the press, adding to it (`l.dragBase`); a blank-space press let go without dragging (both of the box's sides under `marqueeSlop`) is a click on empty space, which clears the choice (`l.sel.Clear()`, `l.selected = -1`) unless Cmd was held at the press, which adds and keeps it; MyGo's `ListState.DragSelect` is off. A release over the title bar is not under the page, so `filesToolbar`'s own `ObserveInput` ends a drag dropped on a breadcrumb or let go over the tools, and a canceled or fresh press clears any leftover state. Both gestures are hidden while the preview, a dialog, an in-place rename or the folder maker has the pointer, and while files from another app are dragged in (`l.over`).
 diff --git a/README.md b/README.md
-index 09e4617..3b5164a 100644
+index 7e0841b..d1c5e15 100644
 --- a/README.md
 +++ b/README.md
 @@ -12,7 +12,7 @@
@@ -253,7 +253,7 @@ index 0000000..ab26403
 +	}
 +}
 diff --git a/app/browser.go b/app/browser.go
-index bb6fac0..99d32c7 100644
+index 6968ff5..6fac2cf 100644
 --- a/app/browser.go
 +++ b/app/browser.go
 @@ -48,6 +48,7 @@ func (a *App) filesPage(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -277,14 +277,15 @@ index bb6fac0..99d32c7 100644
  				}
  				a.endDrag(l)
  			}
-@@ -274,5 +274,6 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -276,6 +283,7 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  	})
+ 	l.rowsShown = l.rowsBuilt
  	l.dragArea = list.Bounds() // the rubber band clips to the rows' viewport
 +	l.pressInView = list.PressedInside()
  	if l.refocus {
  		l.refocus = false
  		l.list.Focus(c)
-@@ -319,6 +327,24 @@ func (a *App) endDrag(l *listing) {
+@@ -316,6 +324,24 @@ func (a *App) endDrag(l *listing) {
  	l.dragOn, l.dragGrid = false, false
  	l.dragRect = ui.Rect{}
  	l.dragBase = nil
@@ -309,7 +310,7 @@ index bb6fac0..99d32c7 100644
  }
  
  // marquee follows the pointer: a press on a row or a tile begins a move
-@@ -414,6 +440,7 @@ func (a *App) pressBegin(l *listing, at ui.Point) {
+@@ -411,6 +437,7 @@ func (a *App) pressBegin(l *listing, at ui.Point) {
  	}
  	if l.dragArea.W > 0 && l.dragArea.Contains(at.X, at.Y) {
  		l.dragOn, l.dragFrom, l.dragGrid = true, at, a.gridView
@@ -317,7 +318,7 @@ index bb6fac0..99d32c7 100644
  		l.dragAdd = l.pressMods&ui.Cmd != 0
  		l.dragBase = nil
  		if l.dragAdd {
-@@ -851,6 +878,11 @@ func (a *App) fileGrid(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
+@@ -848,6 +875,11 @@ func (a *App) fileGrid(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
  			a.fileMenu(tile, l, i)
  		}
  	})
@@ -330,7 +331,7 @@ index bb6fac0..99d32c7 100644
  
  // tileNameWidth is how wide a grid tile's name may be: the narrowest
 diff --git a/app/files.go b/app/files.go
-index ab0948d..fcdfe24 100644
+index 2479866..452c582 100644
 --- a/app/files.go
 +++ b/app/files.go
 @@ -47,6 +47,13 @@ type listing struct {

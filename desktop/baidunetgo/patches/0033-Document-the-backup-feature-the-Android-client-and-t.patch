@@ -10,23 +10,23 @@ Subject: [PATCH] Document the backup feature, the Android client and the
  AGENTS.md    |  9 +++++++++
  CHANGELOG.md |  4 ++++
  CLAUDE.md    |  9 +++++++++
- README.md    | 21 +++++++++++++++++++--
- 4 files changed, 41 insertions(+), 2 deletions(-)
+ README.md    | 23 ++++++++++++++++++++---
+ 4 files changed, 42 insertions(+), 3 deletions(-)
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 7a062ad..160e5af 100644
+index cbe2049..1091631 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -21,6 +21,8 @@ go tool mygo build                    # package for this platform into build/
- go tool mygo build -sign "BaiduNetGo Dev"   # same, signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
+@@ -22,6 +22,8 @@ GOFLAGS=-tags=mygo_nowebview go tool mygo build -sign "BaiduNetGo Dev"   # signe
  CGO_ENABLED=0 GOOS=windows go build -o /dev/null .   # cross-compile check
+ BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # drive the fake-netdisk window
  go run ./tools/appicon                # redraw the app icon, resources/icon.png, which mygo build packages
 +cd android && ./gradlew :app:assembleDebug   # the Android client's APK (needs JDK 21 + SDK 37; not part of go build)
 +go run ./cmd/fakepand                 # the fake netdisk as a standalone process (prints url=…), for the Android tests
  ```
  
- **Releases.** Every push to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. So `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
-@@ -60,6 +62,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ **Releases.** A push with code changes to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. Markdown-only and docs-only pushes are ignored by the release workflow. Run `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
+@@ -61,6 +63,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Someone else's share links** (`OpenShare`/`SharedDir`/`SaveShared` in `internal/baidu/share.go`): `/share/verify` trades the password for a `randsk`, which every later call carries as `sekey` and in the `BDCLND` cookie. An old `BDCLND` for `.baidu.com`, imported with the cookies, is sent first and hides the new one, so `OpenShare` overwrites it. `/api/shorturlinfo` gives the share's dates, `/share/list` its entries (numbers as strings at the top, as numbers in folders), the share's page the sharer's name and photo, and `/share/transfer` saves chosen fs_ids. The app (`app/sharelink.go`) opens a share link from the clipboard only when the user asks for it, with the folder toolbar's link button, Cmd-Shift-V, or Cmd-V while no files are cut or copied; the view never reads the clipboard by itself, as its owner can make GTK's synchronous read wait and freeze the main thread. fakepan knows `fakepan.DemoShare` and the account's own shares.
  
@@ -34,8 +34,8 @@ index 7a062ad..160e5af 100644
 +
  `baidu.OpenAt(creds, base)` points the client at a fake server. `c.fake()` swaps in fake-friendly behavior in the few library-bound paths (download URL, upload). Errno -6/-4/111 maps to `ErrNotLoggedIn`, which signs the user out.
  
- **Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule.
-@@ -70,6 +74,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ **Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule. In `internal/player`, `--force-window=yes` waits for media before opening the mpv window to avoid Wayland color-surface conflicts. `--demuxer-seekable-cache=no` makes seeks re-read the media to preserve PGS subtitles on replay, with forward buffering still enabled.
+@@ -71,6 +75,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Sign-in sources.** The saved session (`internal/auth`) comes first. If there is none, or it has expired, the app migrates the login of another client on this computer (`internal/migrate`): Baidu's own Linux client first (its Electron cookie store, read with a small pure-Go SQLite reader), then BaiduPCS-Go's active account (`internal/pcsimport`, reading `pcs_config.json`). It skips this when the user signed out on purpose (`settings.SkipImport`). The login screen also offers it as a link. Every sign-in is saved at once, and saved again when `Client.Credentials` changes (the uid found, cookies the netdisk rotated; `Client.OnChange`) and on quit.
  
@@ -44,7 +44,7 @@ index 7a062ad..160e5af 100644
  **One keyring key for every build.** `mygo.Secrets` names its service after the build (`<identifier>.dev` under `mygo dev`, the app name under `go run`, the identifier when packaged), so `OpenStore` pins the key to `com.pengstem.baidunetgo`. `auth.Store.Older` lists the old services: `Load` tries their keys and saves the session again under the pinned one.
  
  **Fake netdisk (`internal/fakepan`).** An `httptest` server that emulates every web endpoint the client uses, over an in-memory tree with generated images, a PDF and a WAV. App UI tests (`app/*_test.go`, helper `signedIn` in `app/app_test.go`) drive real views with `ui.Tester` against it. When adding a new API call, add its endpoint to fakepan too.
-@@ -88,6 +94,8 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -89,6 +95,8 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  
  **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
  
@@ -53,7 +53,7 @@ index 7a062ad..160e5af 100644
  **Session storage (`internal/auth`).** Credentials are AES-GCM encrypted in `session.enc` under the user data dir. The key lives in `mygo.Secrets` (the system keyring), with a 0600 key-file fallback. macOS ties the keychain's "Always Allow" to the code signature, and an ad-hoc signature changes with every build, so each rebuild asks again unless it is signed with a fixed identity (`-sign`). A real identity turns on the hardened runtime, under which wazero's compiled code (PDFium) is killed: `entitlements.plist` grants `allow-unsigned-executable-memory` for it. Settings are plain JSON (`app/settings.go`).
  
  ## MyGo UI gotchas found here
-@@ -100,6 +108,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -103,6 +111,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  - The grid view is not `ui.GridView`: GridView builds each line as an element, so a tile that a resize moves to another line is built anew and jumps. `app/grid.go` positions tiles itself, all under one parent keyed by fsid (percent `Left`/`Width`, so the width never lags), and on a cell change `Jump`s the slot's offset to where it showed and `AnimateTo`s it back to 0. Element `Transition`s don't help here: MyGo skips layout transitions on frames where the window resized.
  - The folder's actions live in a toolbar on the path bar (`app/browser.go`'s `filesToolbar`): a new folder (`folder-plus`), the sort menu, the view switch, the clipboard-link button, refresh, and the upload pill at the end; the folder's own name and search sit before them, and the button's box is where a folder made from it flies from (`listing.makerAt`). The maker (`app/newfolder.go`) is no longer a place for buttons: the grid's last tile is a whole "新建" tile that makes a folder on a click (a plus, or an upload while files are dragged over the window, `listing.over`), and the list's maker row is only the drop hint, in the accent color saying where dropped files will go, built only while files are dragged so it takes no room at the foot of a full folder. An empty folder says "这里还空着" and offers one upload of its own, labelled apart from the toolbar's. A new folder is named in a draft row at the top (`draftID`, put back each frame by `placeDraft`); a click away with its name untouched gives up. Cmd-Shift-N starts it from the toolbar's button box.
  - Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame, its interface font coming from `internal/fontconfig` (see above). Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
@@ -91,19 +91,19 @@ index afcc2b3..d0db857 100644
  - 修复纯竖直或纯水平拖动框选不中任何行 / 瓦片的问题：用于选择判定的矩形在两个方向上都补到至少 1 DIP（绘制本来就把线补成 1px），从行边缘外侧竖直拖也能选中经过的行。
  - 修复修复版启动脚本把 XDG 配置目录（`XDG_CONFIG_HOME`）指到独立 profile，连带 fontconfig、GTK、dconf 都换了目录，用户的 `fonts.conf` 不再生效、界面字体回落到 Droid Sans 的问题——这正是“fontconfig 里的字体无法应用”的真正原因：新增 `BAIDUNETGO_PROFILE`，`main.go` 用它只改本应用的数据/缓存目录（`mygo.App.SetPath` 的 PathUserData / PathCache，在窗口打开前设置），不再动任何 XDG 变量；`tools/install-patched-local.sh` 的启动脚本改用它，并沿用原来 `~/.config/baidunetgo-patched-profile/BaiduNetGo` 里的登录与设置，已登录用户不会掉登录态。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 5f6a2a6..c17f7ec 100644
+index 96d32f2..9e1cd83 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -21,6 +21,8 @@ go tool mygo build                    # package for this platform into build/
- go tool mygo build -sign "BaiduNetGo Dev"   # same, signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
+@@ -22,6 +22,8 @@ GOFLAGS=-tags=mygo_nowebview go tool mygo build -sign "BaiduNetGo Dev"   # signe
  CGO_ENABLED=0 GOOS=windows go build -o /dev/null .   # cross-compile check
+ BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # drive the fake-netdisk window
  go run ./tools/appicon                # redraw the app icon, resources/icon.png, which mygo build packages
 +cd android && ./gradlew :app:assembleDebug   # the Android client's APK (needs JDK 21 + SDK 37; not part of go build)
 +go run ./cmd/fakepand                 # the fake netdisk as a standalone process (prints url=…), for the Android tests
  ```
  
- **Releases.** Every push to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. So `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
-@@ -60,6 +62,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ **Releases.** A push with code changes to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. Markdown-only and docs-only pushes are ignored by the release workflow. Run `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
+@@ -61,6 +63,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Someone else's share links** (`OpenShare`/`SharedDir`/`SaveShared` in `internal/baidu/share.go`): `/share/verify` trades the password for a `randsk`, which every later call carries as `sekey` and in the `BDCLND` cookie. An old `BDCLND` for `.baidu.com`, imported with the cookies, is sent first and hides the new one, so `OpenShare` overwrites it. `/api/shorturlinfo` gives the share's dates, `/share/list` its entries (numbers as strings at the top, as numbers in folders), the share's page the sharer's name and photo, and `/share/transfer` saves chosen fs_ids. The app (`app/sharelink.go`) opens a share link from the clipboard only when the user asks for it, with the folder toolbar's link button, Cmd-Shift-V, or Cmd-V while no files are cut or copied; the view never reads the clipboard by itself, as its owner can make GTK's synchronous read wait and freeze the main thread. fakepan knows `fakepan.DemoShare` and the account's own shares.
  
@@ -111,8 +111,8 @@ index 5f6a2a6..c17f7ec 100644
 +
  `baidu.OpenAt(creds, base)` points the client at a fake server. `c.fake()` swaps in fake-friendly behavior in the few library-bound paths (download URL, upload). Errno -6/-4/111 maps to `ErrNotLoggedIn`, which signs the user out.
  
- **Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule.
-@@ -70,6 +74,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ **Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule. In `internal/player`, `--force-window=yes` waits for media before opening the mpv window to avoid Wayland color-surface conflicts. `--demuxer-seekable-cache=no` makes seeks re-read the media to preserve PGS subtitles on replay, with forward buffering still enabled.
+@@ -71,6 +75,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Sign-in sources.** The saved session (`internal/auth`) comes first. If there is none, or it has expired, the app migrates the login of another client on this computer (`internal/migrate`): Baidu's own Linux client first (its Electron cookie store, read with a small pure-Go SQLite reader), then BaiduPCS-Go's active account (`internal/pcsimport`, reading `pcs_config.json`). It skips this when the user signed out on purpose (`settings.SkipImport`). The login screen also offers it as a link. Every sign-in is saved at once, and saved again when `Client.Credentials` changes (the uid found, cookies the netdisk rotated; `Client.OnChange`) and on quit.
  
@@ -121,7 +121,7 @@ index 5f6a2a6..c17f7ec 100644
  **One keyring key for every build.** `mygo.Secrets` names its service after the build (`<identifier>.dev` under `mygo dev`, the app name under `go run`, the identifier when packaged), so `OpenStore` pins the key to `com.pengstem.baidunetgo`. `auth.Store.Older` lists the old services: `Load` tries their keys and saves the session again under the pinned one.
  
  **Fake netdisk (`internal/fakepan`).** An `httptest` server that emulates every web endpoint the client uses, over an in-memory tree with generated images, a PDF and a WAV. App UI tests (`app/*_test.go`, helper `signedIn` in `app/app_test.go`) drive real views with `ui.Tester` against it. When adding a new API call, add its endpoint to fakepan too.
-@@ -88,6 +94,8 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -89,6 +95,8 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  
  **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
  
@@ -130,7 +130,7 @@ index 5f6a2a6..c17f7ec 100644
  **Session storage (`internal/auth`).** Credentials are AES-GCM encrypted in `session.enc` under the user data dir. The key lives in `mygo.Secrets` (the system keyring), with a 0600 key-file fallback. macOS ties the keychain's "Always Allow" to the code signature, and an ad-hoc signature changes with every build, so each rebuild asks again unless it is signed with a fixed identity (`-sign`). A real identity turns on the hardened runtime, under which wazero's compiled code (PDFium) is killed: `entitlements.plist` grants `allow-unsigned-executable-memory` for it. Settings are plain JSON (`app/settings.go`).
  
  ## MyGo UI gotchas found here
-@@ -101,6 +109,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -102,6 +110,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
  - Virtualized `List` rows get no enter/exit transitions. Staggered entrances use `Keyframes` inside the row (`entering` in `browser.go`).
  - The grid view is not `ui.GridView`: GridView builds each line as an element, so a tile that a resize moves to another line is built anew and jumps. `app/grid.go` positions tiles itself, all under one parent keyed by fsid (percent `Left`/`Width`, so the width never lags), and on a cell change `Jump`s the slot's offset to where it showed and `AnimateTo`s it back to 0. Element `Transition`s don't help here: MyGo skips layout transitions on frames where the window resized.
  - Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame, its interface font coming from `internal/fontconfig` (see above). Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `motionLand` (420 ms after a 180 ms wait, for things flying into a folder), `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
@@ -139,7 +139,7 @@ index 5f6a2a6..c17f7ec 100644
  - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
  - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
 diff --git a/README.md b/README.md
-index 039ea22..860e146 100644
+index 8e9454b..89e5ea3 100644
 --- a/README.md
 +++ b/README.md
 @@ -2,7 +2,7 @@
@@ -160,10 +160,11 @@ index 039ea22..860e146 100644
  - **自动调优**：按实测依次选出下载线路、每个文件的连接数、块大小、同时传输的文件数和上传连接数，每种会员等级每周测一次；连接数也可以手动指定
  - **跟系统配合**：只运行一个实例，Dock 图标显示传输数和进度，传输时不让电脑休眠，完成后发通知（点开定位到文件），断网或睡眠时传输排队，恢复后接着传；网盘请求和扫码登录跟随系统代理与 PAC
  - **分享**：创建带提取码与有效期的链接、管理我的分享；工具栏的链接按钮、Cmd+Shift+V（没有文件剪贴板时 Cmd+V 也可以）在你操作时读取剪贴板，粘贴整段分享文字一键转存
-@@ -90,6 +92,16 @@ go tool mygo build                   # 打包当前平台到 build/
+@@ -90,7 +92,17 @@ GOFLAGS=-tags=mygo_nowebview go tool mygo build   # 纯原生界面打包，Wind
  go tool mygo build -sign "BaiduNetGo Dev"   # macOS：用固定的自签名证书签名，钥匙串的“始终允许”不会每次重新询问
  ```
  
+-依赖：Go 1.27.3+、MyGo v0.10.0；Linux 需要 GTK 3；播放视频需要安装 mpv（或在设置中指定路径）。代码不使用 cgo，可以从任意平台交叉编译到 Windows / macOS / Linux。
 +Android 客户端是独立的 Gradle 工程（需要 JDK 21 与 Android SDK platform 37），不参与 `go build`：
 +
 +```bash
@@ -174,9 +175,10 @@ index 039ea22..860e146 100644
 +
 +详见 [android/README.md](android/README.md) 与 [docs/ANDROID.md](docs/ANDROID.md)。
 +
- 依赖：Go 1.27+；Linux 需要 GTK 3；播放视频需要安装 mpv（或在设置中指定路径）。代码不使用 cgo，可以从任意平台交叉编译到 Windows / macOS / Linux。
++依赖：Go 1.27+；Linux 需要 GTK 3；播放视频需要安装 mpv（或在设置中指定路径）。代码不使用 cgo，可以从任意平台交叉编译到 Windows / macOS / Linux。
  
  调试用的环境变量：
+ 
 @@ -152,6 +164,8 @@ tools/install-patched-local.sh
  | `internal/auth` | 加密保存登录状态，密钥放在系统钥匙串 |
  | `internal/migrate`、`internal/pcsimport` | 沿用百度网盘 Linux 客户端、BaiduPCS-Go 的登录 |

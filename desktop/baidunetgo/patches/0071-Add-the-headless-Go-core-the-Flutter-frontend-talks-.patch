@@ -1,17 +1,17 @@
-From 564548fc66d7e84d1102d2cf7ffe33e9af4d9d3e Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sat, 5 Dec 2026 09:16:38 +0800
-Subject: [PATCH 1/2] =?UTF-8?q?Add=20the=20headless=20Go=20core=20the=20Fl?=
- =?UTF-8?q?utter=20frontend=20talks=20to=20=E2=80=94=20internal/service=20?=
- =?UTF-8?q?keeps=20the=20session,=20settings,=20transfers,=20backup=20runs?=
- =?UTF-8?q?,=20dedup=20scans=20and=20update=20checks=20that=20package=20ap?=
- =?UTF-8?q?p=20kept,=20internal/webapi=20serves=20them=20as=20HTTP/JSON=20?=
- =?UTF-8?q?plus=20an=20SSE=20event=20stream=20on=20a=20random=20loopback?=
- =?UTF-8?q?=20port=20behind=20a=20per-process=20token,=20and=20cmd/bngcore?=
- =?UTF-8?q?lib=20exports=20BngStart/BngStop=20as=20a=20c-shared=20library?=
- =?UTF-8?q?=20(libbngcore.so)=20so=20Android=20and=20the=20desktop=20can?=
- =?UTF-8?q?=20run=20the=20core=20in-process=20while=20cmd/bngcore=20does?=
- =?UTF-8?q?=20the=20same=20as=20a=20daemon=20for=20debugging=20#minor?=
+Subject: [PATCH] =?UTF-8?q?Add=20the=20headless=20Go=20core=20the=20Flutte?=
+ =?UTF-8?q?r=20frontend=20talks=20to=20=E2=80=94=20internal/service=20keep?=
+ =?UTF-8?q?s=20the=20session,=20settings,=20transfers,=20backup=20runs,=20?=
+ =?UTF-8?q?dedup=20scans=20and=20update=20checks=20that=20package=20app=20?=
+ =?UTF-8?q?kept,=20internal/webapi=20serves=20them=20as=20HTTP/JSON=20plus?=
+ =?UTF-8?q?=20an=20SSE=20event=20stream=20on=20a=20random=20loopback=20por?=
+ =?UTF-8?q?t=20behind=20a=20per-process=20token,=20and=20cmd/bngcorelib=20?=
+ =?UTF-8?q?exports=20BngStart/BngStop=20as=20a=20c-shared=20library=20(lib?=
+ =?UTF-8?q?bngcore.so)=20so=20Android=20and=20the=20desktop=20can=20run=20?=
+ =?UTF-8?q?the=20core=20in-process=20while=20cmd/bngcore=20does=20the=20sa?=
+ =?UTF-8?q?me=20as=20a=20daemon=20for=20debugging=20#minor?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -530,7 +530,7 @@ index 0000000..95945f9
 +Android 前台服务/WorkManager 定时备份与通知、APK 内更新安装、Windows/macOS
 +打包。
 diff --git a/go.mod b/go.mod
-index 46f642f..f198a7b 100644
+index e632efc..b7fb191 100644
 --- a/go.mod
 +++ b/go.mod
 @@ -9,6 +9,7 @@ require (
@@ -541,7 +541,7 @@ index 46f642f..f198a7b 100644
  	golang.org/x/sys v0.48.0
  	golang.org/x/text v0.43.0
  )
-@@ -36,7 +37,6 @@ require (
+@@ -37,7 +38,6 @@ require (
  	github.com/olekukonko/tablewriter v0.0.4 // indirect
  	github.com/qjfoidnh/Baidu-Login v1.4.1 // indirect
  	github.com/rs/dnscache v0.0.0-20230804202142-fc85eb664529 // indirect
@@ -5761,6 +5761,3 @@ index 0000000..6cc4244
 +CGO_ENABLED=1 go build -buildmode=c-shared -trimpath -ldflags "-s -w" \
 +    -o "$OUT/libbngcore.so" ./cmd/bngcorelib
 +ls -lh "$OUT/libbngcore.so"
--- 
-2.56.1
-

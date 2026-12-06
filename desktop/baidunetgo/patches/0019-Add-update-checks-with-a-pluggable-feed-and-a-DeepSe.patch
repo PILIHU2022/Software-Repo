@@ -24,10 +24,10 @@ Subject: [PATCH] Add update checks with a pluggable feed and a DeepSeek+GLM
  create mode 100644 internal/updates/updates_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 445730e..c3ffc98 100644
+index e99da94..c88b6c9 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -63,6 +63,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -64,6 +64,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Membership and auto-tuning.** loginStatus's `vip_type` uses its own scheme (22 for an annual SVIP). The membership level comes from `/rest/2.0/xpan/nas?method=uinfo` (0/1/2), and the expiry from `/rest/2.0/membership/user`. `internal/tune` probes one setting after another, each with the best of those before it: the download host (`DownloadURLs` returns every host LocateDownload offers, `Client.SetHosts` ranks them for `DownloadURL`), connections per file, request (block) size, files at once (a second large file alongside), and upload connections (`ProbeUpload`: random parts to a precreated upload that is never joined, so nothing is kept). `Recommend` picks the fewest within 90% of the fastest (never-refused samples only), the block size nearest 4 MB within 5%, and derives how many connections players and previews read with (`Ahead`, enough for 8 MB/s). Defaults by level come from `ForVIP`. The app measures once per membership level per week (`app/tuning.go`, stored in `settings.Tune`; a result whose `Version` is older than `tune.Version` is measured again). `settings.Manual` overrides only the counts (threads, files, upload); host, block and read-ahead stay measured. `useSettings` pushes the result into the transfer manager (`Threads`, `Upload`, `Parallel`, `Block`; a resumed download keeps the block size in its `.bngdl.json`), the client's host ranking, `remote.Parallel` and the stream server. fakepan serves downloads on two hosts (a mirror port, listed by `/locatedownload`) and discards `/upload?probe`.
  
@@ -50,10 +50,10 @@ index d0adab9..74d342e 100644
  - 界面字体族与字号新增「跟随本机 fontconfig」：默认读取 `fc-match sans-serif` 解析出的字体（字号按 1pt ≈ 4/3 DIP 换算并限幅 11–17），可在设置页「外观」里关闭改用内置字体；`BAIDUNETGO_FONT` / `BAIDUNETGO_FONT_SIZE` 可临时覆盖，没有 fontconfig 时静默回落。
  - 查重结果行新增右键菜单：打开预览（同一重复组的图片可在预览里用左右键翻页）、在文件夹中显示、复制路径。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 97e5dcb..59daadd 100644
+index 2440f1c..8f79d49 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -63,6 +63,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -64,6 +64,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Membership and auto-tuning.** loginStatus's `vip_type` uses its own scheme (22 for an annual SVIP). The membership level comes from `/rest/2.0/xpan/nas?method=uinfo` (0/1/2), and the expiry from `/rest/2.0/membership/user`. `internal/tune` probes one setting after another, each with the best of those before it: the download host (`DownloadURLs` returns every host LocateDownload offers, `Client.SetHosts` ranks them for `DownloadURL`), connections per file, request (block) size, files at once (a second large file alongside), and upload connections (`ProbeUpload`: random parts to a precreated upload that is never joined, so nothing is kept). `Recommend` picks the fewest within 90% of the fastest (never-refused samples only), the block size nearest 4 MB within 5%, and derives how many connections players and previews read with (`Ahead`, enough for 8 MB/s). Defaults by level come from `ForVIP`. The app measures once per membership level per week (`app/tuning.go`, stored in `settings.Tune`; a result whose `Version` is older than `tune.Version` is measured again). `settings.Manual` overrides only the counts (threads, files, upload); host, block and read-ahead stay measured. `useSettings` pushes the result into the transfer manager (`Threads`, `Upload`, `Parallel`, `Block`; a resumed download keeps the block size in its `.bngdl.json`), the client's host ranking, `remote.Parallel` and the stream server. fakepan serves downloads on two hosts (a mirror port, listed by `/locatedownload`) and discards `/upload?probe`.
  
@@ -63,7 +63,7 @@ index 97e5dcb..59daadd 100644
  
  **One keyring key for every build.** `mygo.Secrets` names its service after the build (`<identifier>.dev` under `mygo dev`, the app name under `go run`, the identifier when packaged), so `OpenStore` pins the key to `com.pengstem.baidunetgo`. `auth.Store.Older` lists the old services: `Load` tries their keys and saves the session again under the pinned one.
 diff --git a/README.md b/README.md
-index ab81ed1..b2a4568 100644
+index 91e08e0..1304ec9 100644
 --- a/README.md
 +++ b/README.md
 @@ -2,6 +2,8 @@
@@ -76,10 +76,10 @@ index ab81ed1..b2a4568 100644
  
  | | |
 diff --git a/app/app.go b/app/app.go
-index 4322c3e..b4f03c8 100644
+index b9b91f9..32a93c6 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -68,6 +68,7 @@ type App struct {
+@@ -69,6 +69,7 @@ type App struct {
  	recycleDirty bool
  	found        searchState
  	xfer         *transfer.Manager
@@ -87,7 +87,7 @@ index 4322c3e..b4f03c8 100644
  	stream       *stream.Server
  	tuning       bool   // measuring download speeds
  	tuneErr      string // why the last measurement failed
-@@ -157,6 +158,9 @@ func (a *App) Attach(win *mygo.Window) {
+@@ -158,6 +159,9 @@ func (a *App) Attach(win *mygo.Window) {
  		}
  	})
  	a.boot()
@@ -149,7 +149,7 @@ index 7a8dd55..43cf18c 100644
  	VIP    int          `json:"vip"`
  	Result *tune.Result `json:"result"`
 diff --git a/app/settings_page.go b/app/settings_page.go
-index 4bce35d..0f9d25f 100644
+index 455a344..16e716b 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
 @@ -1,14 +1,44 @@
@@ -416,7 +416,7 @@ index 4bce35d..0f9d25f 100644
  func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  	s := &a.settings
  	ui.Scroll(c).Grow(1).Padding(12, 24, 40).Children(func() {
-@@ -93,15 +335,25 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -104,15 +346,25 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  					}
  				})
  			})

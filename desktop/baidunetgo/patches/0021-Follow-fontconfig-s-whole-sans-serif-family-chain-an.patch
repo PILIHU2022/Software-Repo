@@ -25,10 +25,10 @@ Subject: [PATCH] Follow fontconfig's whole sans-serif family chain and give
  create mode 100644 main_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 66253e2..44dedf7 100644
+index 256d4f9..a6da403 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -34,8 +34,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -35,8 +35,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  - `BAIDUNETGO_CAPTURE=out.png` (with `BAIDUNETGO_CAPTURE_AFTER=4s`): write a PNG of the window, then quit. This is how to look at the real window from a script.
  - `BAIDUNETGO_SELFTEST=report.json` (`selftest.go`, `internal/selftest`): headless run of every feature against the saved session, else BaiduPCS-Go's login, inside a `/BaiduNetGo自检-…` folder it deletes afterwards. `BAIDUNETGO_PROBE=1` adds the download speed probe.
  - `BAIDUNETGO_SNAPSHOTS=dir` with `go test ./app`: tests that call `save(t, tt, name)` write `ui.Tester.Image()` PNGs there, for visual checks without a window.
@@ -39,7 +39,7 @@ index 66253e2..44dedf7 100644
  
  ## Architecture
  
-@@ -43,7 +44,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -44,7 +45,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Phases and routing.** `App.phase` is booting → login → ready. Once ready, `shell.go` draws the sidebar and title bar around a `ui.Router` with these routes: `/files/{path...}` (netdisk path, segments `url.PathEscape`d by `filesRoute`/`dirOfRoute`), `/search?q=`, `/transfers`, `/shares`, `/offline`, `/dedup`, `/recycle`, `/settings`. The title bar's controls switch on `a.section()`. Each directory gets its own `listing` (cached in `a.listings`, keyed by dir), so a page sliding out during a router transition keeps showing its own files.
  
@@ -65,10 +65,10 @@ index 8aff94c..87011ef 100644
  - 不再在窗口获得焦点或登录时自动读取剪贴板，避免剪贴板所有者无响应时 GTK 的同步读取卡住主线程；分享链接改由文件工具栏的链接按钮或 Cmd-V 显式读取。
  - 上传大量小文件时，合并同一目录的完成刷新（约 500 毫秒内一次）与后台完成通知（2 秒内合成一条），并停止空闲时每秒重绘图表和失焦窗口的定时目录刷新，减少界面无响应。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 444b489..fe87443 100644
+index 52a48fc..436b90b 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -34,8 +34,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -35,8 +35,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  - `BAIDUNETGO_CAPTURE=out.png` (with `BAIDUNETGO_CAPTURE_AFTER=4s`): write a PNG of the window, then quit. This is how to look at the real window from a script.
  - `BAIDUNETGO_SELFTEST=report.json` (`selftest.go`, `internal/selftest`): headless run of every feature against the saved session, else BaiduPCS-Go's login, inside a `/BaiduNetGo自检-…` folder it deletes afterwards. `BAIDUNETGO_PROBE=1` adds the download speed probe.
  - `BAIDUNETGO_SNAPSHOTS=dir` with `go test ./app`: tests that call `save(t, tt, name)` write `ui.Tester.Image()` PNGs there, for visual checks without a window.
@@ -79,7 +79,7 @@ index 444b489..fe87443 100644
  
  ## Architecture
  
-@@ -43,7 +44,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -44,7 +45,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Phases and routing.** `App.phase` is booting → login → ready. Once ready, `shell.go` draws the sidebar and title bar around a `ui.Router` with these routes: `/files/{path...}` (netdisk path, segments `url.PathEscape`d by `filesRoute`/`dirOfRoute`), `/search?q=`, `/transfers`, `/shares`, `/offline`, `/dedup`, `/recycle`, `/settings`. The title bar's controls switch on `a.section()`. Each directory gets its own `listing` (cached in `a.listings`, keyed by dir), so a page sliding out during a router transition keeps showing its own files.
  
@@ -91,7 +91,7 @@ index 444b489..fe87443 100644
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
 diff --git a/README.md b/README.md
-index fa23553..b7f67e6 100644
+index de52f98..f23006a 100644
 --- a/README.md
 +++ b/README.md
 @@ -31,7 +31,7 @@
@@ -313,10 +313,10 @@ index 58a7af4..aa27aa2 100644
 +	save(t, tt, "font-chain")
  }
 diff --git a/app/settings_page.go b/app/settings_page.go
-index 0f9d25f..2670296 100644
+index 16e716b..b2ee552 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
-@@ -296,14 +296,20 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -307,14 +307,20 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  				follow := s.followSystemFont()
  				detail := ""
  				if follow {
@@ -341,7 +341,7 @@ index 0f9d25f..2670296 100644
  					if ui.Switch(c, &follow).Label("跟随系统字体").Changed() {
  						v := follow
  						s.FollowSystemFont = &v
-@@ -368,6 +374,17 @@ func section(c *ui.Context, t *ui.Theme, p *palette, title string, rows func())
+@@ -379,6 +385,17 @@ func section(c *ui.Context, t *ui.Theme, p *palette, title string, rows func())
  // settingRow is one setting: what it is, in what unit when it is a number,
  // with a line more under it when needed, and its control at the end.
  func settingRow(c *ui.Context, t *ui.Theme, p *palette, title, unit, detail string, control func()) {
@@ -359,7 +359,7 @@ index 0f9d25f..2670296 100644
  	ui.Row(c).MinHeight(48).Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
  		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
  			ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
-@@ -377,7 +394,10 @@ func settingRow(c *ui.Context, t *ui.Theme, p *palette, title, unit, detail stri
+@@ -388,7 +405,10 @@ func settingRow(c *ui.Context, t *ui.Theme, p *palette, title, unit, detail stri
  				}
  			})
  			if detail != "" {

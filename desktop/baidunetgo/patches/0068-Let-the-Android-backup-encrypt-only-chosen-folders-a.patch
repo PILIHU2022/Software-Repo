@@ -1,0 +1,1377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sun, 22 Nov 2026 13:07:25 +0800
+Subject: [PATCH] =?UTF-8?q?Let=20the=20Android=20backup=20encrypt=20only?=
+ =?UTF-8?q?=20chosen=20folders=20and=20albums=20=E2=80=94=20=E5=8A=A0?=
+ =?UTF-8?q?=E5=AF=86=E8=8C=83=E5=9B=B4=20lists=20the=20project's=20folders?=
+ =?UTF-8?q?=20or=20the=20selected=20albums=20with=20per-item=20checkboxes?=
+ =?UTF-8?q?=20(null=20scope=20=3D=20all,=20so=20existing=20settings=20and?=
+ =?UTF-8?q?=20new=20folders=20stay=20encrypted),=20the=20runner=20loads=20?=
+ =?UTF-8?q?keys=20once=20and=20passes=20them=20per=20tree/album,=20and=20a?=
+ =?UTF-8?q?=20scope=20of=20nothing=20runs=20plaintext=20without=20demandin?=
+ =?UTF-8?q?g=20a=20passphrase=20or=20signer=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                                  |   1 +
+ README.md                                     |   2 +-
+ .../pengstem/baidunetgo/data/AppSettings.kt   |  69 +++++++
+ .../pengstem/baidunetgo/data/BackupRunner.kt  |  46 +++--
+ .../pengstem/baidunetgo/ui/AppViewModel.kt    | 129 ++++++++++---
+ .../ui/components/EncryptScopeDialog.kt       | 139 ++++++++++++++
+ .../baidunetgo/ui/screens/BackupScreen.kt     |  68 ++++++-
+ .../ui/screens/GalleryBackupScreen.kt         | 109 ++++++++++-
+ android/app/src/main/res/values/strings.xml   |  20 +-
+ .../baidunetgo/data/EncryptedScopeTest.kt     | 178 ++++++++++++++++++
+ .../pengstem/baidunetgo/ui/ScreenshotTest.kt  |  82 +++++++-
+ docs/ANDROID.md                               |   1 +
+ docs/BACKUP.md                                |   2 +
+ 13 files changed, 792 insertions(+), 54 deletions(-)
+ create mode 100644 android/app/src/main/java/com/pengstem/baidunetgo/ui/components/EncryptScopeDialog.kt
+ create mode 100644 android/app/src/test/java/com/pengstem/baidunetgo/data/EncryptedScopeTest.kt
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 108ca47..fca3f62 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ ### 新增
+ 
++- 安卓端加密备份新增「加密范围」：文件夹备份与相册备份的加密分组里各多一行，点开勾选要加密的文件夹 / 相册（默认全部、可全选 / 全不选；相册选择器里处于范围内的小锁图标会标出来），未勾选的项目照常备份、只是上传明文；只有确实有项目要加密时才要求口令 / 收件人 / 签名密钥，范围为空时按普通备份运行、不再拦着要密码。加密范围按项目保存在设置里（`encryptedFolders` / `encryptedAlbums`，缺省表示全部），关掉再打开「加密备份」不会丢掉逐项选择，新添加的文件夹默认进入加密范围。桌面端不受影响，仍按全局「加密备份」处理。
+ - 安卓端设置页「备份」分组里重复的「加密密码」入口已删除：口令只在备份页「加密」分组里设置，和「加密范围」「加密方式」放在一起，不再有两个入口。
+ - 安卓端相册备份的相册选择改为**默认不选**：相册页不再平铺全部相册，只留「已选 X / Y 个相册」概览和「选择相册」按钮；点开从下升起的浮层勾选要备份的相册（浮层最高处不高于通知栏，含「列表」与「预览（带图片）」两种视图、全选 / 全不选），加密相册备份沿用同一处勾选；自动备份在未勾选任何相册时不再运行。
+ - 桌面端「备份到」的选择弹窗支持新建文件夹：在当前网盘目录下输入名字即可建好并直接进入，目标目录还不存在时会先补建父目录；建好的文件夹可以立即选为备份目标。
+diff --git a/README.md b/README.md
+index 3ea09d5..a397f13 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ 一个用纯 Go 写的百度网盘桌面客户端：界面由 [MyGo](https://github.com/egoist/mygo) 的原生 `ui` 包在 GPU 上绘制（没有 WebView、没有 cgo），网盘能力来自把 [BaiduPCS-Go](https://github.com/qjfoidnh/BaiduPCS-Go) 当作库使用。外观照 macOS 原生应用来做：侧边栏透出窗口材质、彩色图标块、条纹列表、圆角分组。
+ 
+-> **关于本版本**：这是基于上游 [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) 的本地补丁构建（社区修复版），由 DeepSeek 与 GLM 协作完成修复与增强——查重、文件快捷键、拖动移动与框选、撤销、窗口自适应、字体跟随等；非官方发布，与上游的关系是补丁而非分支产品。更新检查见 [docs/UPDATES.md](docs/UPDATES.md)。同一仓库还带一个 Android 客户端（`android/`，Material 3），功能聚焦在自动备份文件夹与相册（合并为一个「备份」页，页顶分段切换文件夹 / 相册）、加密备份，并支持默认打开的「文件」浏览与查重，见 [docs/ANDROID.md](docs/ANDROID.md)。
++> **关于本版本**：这是基于上游 [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) 的本地补丁构建（社区修复版），由 DeepSeek 与 GLM 协作完成修复与增强——查重、文件快捷键、拖动移动与框选、撤销、窗口自适应、字体跟随等；非官方发布，与上游的关系是补丁而非分支产品。更新检查见 [docs/UPDATES.md](docs/UPDATES.md)。同一仓库还带一个 Android 客户端（`android/`，Material 3），功能聚焦在自动备份文件夹与相册（合并为一个「备份」页，页顶分段切换文件夹 / 相册）、可按文件夹 / 相册选择加密范围的加密备份，并支持默认打开的「文件」浏览与查重，见 [docs/ANDROID.md](docs/ANDROID.md)。
+ 
+ ![网格浏览](docs/screenshots/grid.png)
+ 
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt
+index 3db3529..a405218 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/AppSettings.kt
+@@ -87,12 +87,62 @@ data class AppSettings(
+     val ignoredVersionCode: Int = 0,
+     /** Which launcher icon (activity-alias) the user picked; see [LauncherIcons]. */
+     val launcherIcon: LauncherIcon = LauncherIcon.Classic,
++    /**
++     * Which configured SAF trees the backup encrypts, by tree URI. `null` is
++     * the default, and the meaning of settings written before per-item scopes
++     * existed: every configured tree is encrypted, including one added later.
++     * An empty set means nothing is encrypted; any other set means exactly the
++     * trees it lists. Only consulted while [folderEncrypt] is on, so switching
++     * encryption off and on again keeps the user's per-tree choice.
++     */
++    val encryptedFolders: Set<String>? = null,
++    /**
++     * Which of the albums chosen in [selectedAlbums] the backup encrypts, by
++     * MediaStore bucket id. `null` (the default, and the legacy meaning) is
++     * every selected album, including one selected later; an empty set is none.
++     * Only consulted while [albumEncrypt] is on, as for [encryptedFolders].
++     */
++    val encryptedAlbums: Set<Long>? = null,
+ ) {
+     companion object {
+         const val DEFAULT_DEST = "/备份"
+     }
+ }
+ 
++/**
++ * Whether the SAF tree at [uri] is encrypted by this configuration: encryption
++ * must be switched on, and [uri] must be in scope (an
++ * [AppSettings.encryptedFolders] of `null` means every tree).
++ */
++fun AppSettings.encryptsFolder(uri: String): Boolean =
++    folderEncrypt && (encryptedFolders?.contains(uri) ?: true)
++
++/**
++ * Whether the album with [bucketId] is encrypted by this configuration:
++ * encryption must be switched on, and the album must be in scope (an
++ * [AppSettings.encryptedAlbums] of `null` means every selected album). An album
++ * that is not selected is never backed up, so its scope bit does not matter.
++ */
++fun AppSettings.encryptsAlbum(bucketId: Long): Boolean =
++    albumEncrypt && (encryptedAlbums?.contains(bucketId) ?: true)
++
++/**
++ * Whether at least one configured tree would actually be encrypted, i.e.
++ * whether a folder run needs the passphrase, recipient keys or signer at all.
++ * False when [AppSettings.folderEncrypt] is off, when the scope is empty, and
++ * when there is no configured tree to encrypt.
++ */
++fun AppSettings.anyFolderEncrypted(): Boolean =
++    folderEncrypt && folders.any { encryptedFolders?.contains(it.uri) ?: true }
++
++/**
++ * Whether at least one selected album would actually be encrypted; the album
++ * half of [anyFolderEncrypted], and what an album run's key requirements hinge
++ * on.
++ */
++fun AppSettings.anyAlbumEncrypted(): Boolean =
++    albumEncrypt && selectedAlbums.any { encryptedAlbums?.contains(it) ?: true }
++
+ /** Encodes settings / credentials / passphrase documents without a codegen plugin. */
+ internal object SecureJson {
+ 
+@@ -108,6 +158,15 @@ internal object SecureJson {
+         put("intervalMinutes", settings.intervalMinutes)
+         put("folderEncrypt", settings.folderEncrypt)
+         put("albumEncrypt", settings.albumEncrypt)
++        // The per-item scopes are written only when the user narrowed them: an
++        // absent key decodes to null, the "everything in scope" default, which
++        // is also what settings from before this feature mean.
++        settings.encryptedFolders?.let { scope ->
++            putJsonArray("encryptedFolders") { scope.sorted().forEach { add(it) } }
++        }
++        settings.encryptedAlbums?.let { scope ->
++            putJsonArray("encryptedAlbums") { scope.sorted().forEach { add(it) } }
++        }
+         put("wifiOnly", settings.wifiOnly)
+         put("concurrency", settings.concurrency)
+         put("theme", settings.theme.name)
+@@ -143,6 +202,14 @@ internal object SecureJson {
+             val selected = obj["selectedAlbums"]?.jsonArray
+                 ?.mapNotNull { it.jsonPrimitive.contentOrNullSafe()?.toLongOrNull() }
+                 ?.toSet().orEmpty()
++            // Absent = the legacy "everything in scope" meaning; a present array
++            // (even an empty one) is the user's explicit choice.
++            val encryptedFolders = obj["encryptedFolders"]?.jsonArray
++                ?.mapNotNull { it.jsonPrimitive.contentOrNullSafe() }
++                ?.toSet()
++            val encryptedAlbums = obj["encryptedAlbums"]?.jsonArray
++                ?.mapNotNull { it.jsonPrimitive.contentOrNullSafe()?.toLongOrNull() }
++                ?.toSet()
+             AppSettings(
+                 dest = obj["dest"]?.jsonPrimitive?.contentOrNullSafe() ?: AppSettings.DEFAULT_DEST,
+                 autoFolder = obj["autoFolder"]?.jsonPrimitive?.contentOrNullSafe()?.toBooleanStrictOrNull() ?: false,
+@@ -167,6 +234,8 @@ internal object SecureJson {
+                 launcherIcon = obj["launcherIcon"]?.jsonPrimitive?.contentOrNullSafe()
+                     ?.let { name -> LauncherIcon.entries.firstOrNull { it.name == name } }
+                     ?: LauncherIcon.Classic,
++                encryptedFolders = encryptedFolders,
++                encryptedAlbums = encryptedAlbums,
+             )
+         }.getOrElse { AppSettings() }
+     }
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt
+index e57377a..50e513c 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/BackupRunner.kt
+@@ -38,6 +38,12 @@ class BackupRunner(
+      * Backs up every configured SAF tree, sequentially (so a cancel is quick and
+      * the netdisk sees one tree at a time). A failure in one tree is recorded
+      * and the next tree still runs.
++     *
++     * Encryption is per tree: a tree is encrypted when
++     * [AppSettings.encryptsFolder] says it is in scope, and the passphrase,
++     * recipient keys and signer are loaded once, only when at least one tree is
++     * encrypted ([AppSettings.anyFolderEncrypted]). A tree outside the scope is
++     * uploaded as plain files.
+      */
+     suspend fun runFolder(
+         settings: AppSettings,
+@@ -47,7 +53,8 @@ class BackupRunner(
+         withContext(Dispatchers.IO) {
+         if (settings.folders.isEmpty()) throw IOException(context.getString(R.string.error_no_folders))
+         val api = requireApi()
+-        val crypto = cryptoFor(settings.folderEncrypt, settings)
++        val anyEncrypt = settings.anyFolderEncrypted()
++        val crypto = cryptoFor(anyEncrypt, settings)
+         val throttle = ProgressThrottle(onProgress)
+         val meter = SpeedMeter()
+         var uploaded = 0
+@@ -59,6 +66,7 @@ class BackupRunner(
+ 
+         try {
+             trees.forEachIndexed { index, tree ->
++                val encrypt = settings.encryptsFolder(tree.uri)
+                 val source = DocumentSource(
+                     context = context,
+                     treeUri = tree.uri.toUri(),
+@@ -69,7 +77,7 @@ class BackupRunner(
+                 )
+                 val config = BackupConfig(
+                     dest = settings.dest,
+-                    encrypt = settings.folderEncrypt,
++                    encrypt = encrypt,
+                     parallel = settings.concurrency.coerceIn(1, 4),
+                     remoteName = safeRemoteSegment(tree.name, "文件夹"),
+                 )
+@@ -79,10 +87,10 @@ class BackupRunner(
+                         source = source,
+                         config = config,
+                         state = stateStore,
+-                        passphrase = crypto.passphrase,
+-                        recipients = crypto.recipients,
+-                        signer = crypto.signer,
+-                        signerPassphrase = crypto.signerPassphrase,
++                        passphrase = if (encrypt) crypto.passphrase else null,
++                        recipients = if (encrypt) crypto.recipients else emptyList(),
++                        signer = if (encrypt) crypto.signer else null,
++                        signerPassphrase = if (encrypt) crypto.signerPassphrase else null,
+                         resolveConflicts = resolveConflicts,
+                     ) { progress ->
+                         val snapshot = progress.toSnapshot(
+@@ -145,6 +153,11 @@ class BackupRunner(
+      * Backs up the selected albums of both media kinds. The album list is
+      * scanned fresh here so a background run sees photos taken since the app
+      * last looked.
++     *
++     * As in [runFolder], encryption is per album ([AppSettings.encryptsAlbum])
++     * and the key material is loaded once, only when at least one selected
++     * album is in the encryption scope ([AppSettings.anyAlbumEncrypted]); an
++     * album outside the scope is uploaded as plain files.
+      */
+     suspend fun runAlbum(
+         settings: AppSettings,
+@@ -158,7 +171,8 @@ class BackupRunner(
+         if (albums.isEmpty()) throw IOException(context.getString(R.string.error_no_albums))
+ 
+         val api = requireApi()
+-        val crypto = cryptoFor(settings.albumEncrypt, settings)
++        val anyEncrypt = settings.anyAlbumEncrypted()
++        val crypto = cryptoFor(anyEncrypt, settings)
+         val throttle = ProgressThrottle(onProgress)
+         val meter = SpeedMeter()
+         var uploaded = 0
+@@ -169,13 +183,14 @@ class BackupRunner(
+ 
+         try {
+             albums.forEachIndexed { index, album ->
++                val encrypt = settings.encryptsAlbum(album.bucketId)
+                 val source = MediaAlbumSource(container.mediaScanner, album)
+                 val stateStore = BackupStateStore(
+                     File(context.filesDir, "album-backup-${album.bucketId}.json").absolutePath,
+                 )
+                 val config = BackupConfig(
+                     dest = settings.dest,
+-                    encrypt = settings.albumEncrypt,
++                    encrypt = encrypt,
+                     parallel = settings.concurrency.coerceIn(1, 4),
+                     remoteName = "相册/" + safeRemoteSegment(album.displayName, "未命名相册"),
+                 )
+@@ -185,10 +200,10 @@ class BackupRunner(
+                         source = source,
+                         config = config,
+                         state = stateStore,
+-                        passphrase = crypto.passphrase,
+-                        recipients = crypto.recipients,
+-                        signer = crypto.signer,
+-                        signerPassphrase = crypto.signerPassphrase,
++                        passphrase = if (encrypt) crypto.passphrase else null,
++                        recipients = if (encrypt) crypto.recipients else emptyList(),
++                        signer = if (encrypt) crypto.signer else null,
++                        signerPassphrase = if (encrypt) crypto.signerPassphrase else null,
+                         resolveConflicts = resolveConflicts,
+                     ) { progress ->
+                         val snapshot = progress.toSnapshot(
+@@ -294,7 +309,12 @@ class BackupRunner(
+      * [EncryptMode]: the shared passphrase in `passphrase`/`both` modes, the
+      * parsed recipient keys in `keys`/`both` modes, and the signer key (parsed
+      * with its stored passphrase so a wrong passphrase fails here, not
+-     * mid-backup) when signing is on. Unencrypted runs get an empty bundle.
++     * mid-backup) when signing is on.
++     *
++     * [encrypt] is whether any step of the run is in the encryption scope
++     * ([AppSettings.anyFolderEncrypted] / [AppSettings.anyAlbumEncrypted]): a
++     * run that encrypts nothing (including one whose scope is empty) gets an
++     * empty bundle and touches no stored key.
+      */
+     private fun cryptoFor(encrypt: Boolean, settings: AppSettings): CryptoMaterial {
+         if (!encrypt) return CryptoMaterial(null, emptyList(), null, null)
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt
+index 22f9b67..b3ad91f 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/AppViewModel.kt
+@@ -52,6 +52,8 @@ import com.pengstem.baidunetgo.data.ThemeMode
+ import com.pengstem.baidunetgo.data.TransferRecord
+ import com.pengstem.baidunetgo.data.UpdateChecker
+ import com.pengstem.baidunetgo.data.UpdateLogic
++import com.pengstem.baidunetgo.data.anyAlbumEncrypted
++import com.pengstem.baidunetgo.data.anyFolderEncrypted
+ import com.pengstem.baidunetgo.service.BackupService
+ import com.pengstem.baidunetgo.ui.dedup.DedupModel
+ import java.io.File
+@@ -332,7 +334,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+             return true
+         }
+         if (settings.autoFolder && settings.folders.isNotEmpty() &&
+-            encryptionConfigured(settings.folderEncrypt, settings, state)
++            encryptionConfigured(settings.anyFolderEncrypted(), settings, state)
+         ) {
+             val started = startAutomaticRun(RunKind.Folder)
+             // The album half follows when that folder run reports finished.
+@@ -388,7 +390,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+         if (settings.intervalMinutes <= 0) return false
+         if (!settings.dest.startsWith("/")) return false
+         val folder = settings.autoFolder && settings.folders.isNotEmpty() &&
+-            encryptionConfigured(settings.folderEncrypt, settings, state)
++            encryptionConfigured(settings.anyFolderEncrypted(), settings, state)
+         return folder || albumRunWanted(settings, state)
+     }
+ 
+@@ -397,19 +399,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+         settings.autoAlbum &&
+             state.selectedAlbumCount > 0 &&
+             MediaPermissions.granted(context) &&
+-            encryptionConfigured(settings.albumEncrypt, settings, state)
++            encryptionConfigured(settings.anyAlbumEncrypted(), settings, state)
+ 
+-    /** [encryptionReady] without the snackbar, for automatic (silent) starts. */
++    /**
++     * [encryptionReady] without the snackbar, for automatic (silent) starts.
++     *
++     * [encrypt] says whether anything in the run is actually in the encryption
++     * scope (`settings.anyFolderEncrypted()` / `anyAlbumEncrypted()`), not
++     * merely whether the feature is switched on: a run that encrypts nothing is
++     * a plain run and needs no passphrase, recipients or signer.
++     */
+     private fun encryptionConfigured(
+         encrypt: Boolean,
+         settings: AppSettings,
+         state: AppUiState,
+     ): Boolean {
+-        if (settings.sign && state.signer == null) return false
+         if (!encrypt) return true
+         val mode = settings.encryptMode
+         if (mode != EncryptMode.Keys && !state.passphraseSet) return false
+         if (mode != EncryptMode.Passphrase && state.recipients.isEmpty()) return false
++        if (settings.sign && state.signer == null) return false
+         return true
+     }
+ 
+@@ -664,11 +673,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+         if (granted) refreshAlbums()
+     }
+ 
++    /**
++     * Selects or deselects one album for backup. When the encryption scope is
++     * an explicit set it follows the selection: an album that becomes selected
++     * is encrypted, one that is deselected leaves the scope. A null scope
++     * already means "every selected album", so it stays null.
++     */
+     fun toggleAlbum(bucketId: Long) {
+         updateSettings { settings ->
+             val selected = settings.selectedAlbums.toMutableSet()
+-            if (bucketId in selected) selected.remove(bucketId) else selected.add(bucketId)
+-            settings.copy(selectedAlbums = selected)
++            val adding = bucketId !in selected
++            if (adding) selected.add(bucketId) else selected.remove(bucketId)
++            settings.copy(
++                selectedAlbums = selected,
++                encryptedAlbums = settings.encryptedAlbums?.let { scope ->
++                    if (adding) scope + bucketId else scope - bucketId
++                },
++            )
+         }
+         val settings = _ui.value.settings
+         _ui.update { state ->
+@@ -676,12 +697,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+         }
+     }
+ 
++    /** Selects every album; an explicit encryption scope grows to cover them all. */
+     fun selectAllAlbums() {
+         val all = _ui.value.albums.map { it.album.bucketId }.toSet()
+-        updateSettings { it.copy(selectedAlbums = all) }
++        updateSettings { settings ->
++            settings.copy(
++                selectedAlbums = all,
++                encryptedAlbums = settings.encryptedAlbums?.plus(all),
++            )
++        }
+         _ui.update { state -> state.copy(albums = state.albums.map { it.copy(selected = true) }) }
+     }
+ 
++    /** Deselects every album; the encryption scope is left as it is. */
+     fun selectNoAlbums() {
+         updateSettings { it.copy(selectedAlbums = emptySet()) }
+         _ui.update { state -> state.copy(albums = state.albums.map { it.copy(selected = false) }) }
+@@ -700,7 +728,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+                 _messages.tryEmit(str(R.string.backup_folder_duplicate))
+                 return@launch
+             }
+-            updateSettings { it.copy(folders = it.folders + entry) }
++            updateSettings { settings ->
++                settings.copy(
++                    folders = settings.folders + entry,
++                    // Under a narrowed scope a new tree starts out encrypted.
++                    encryptedFolders = settings.encryptedFolders?.plus(entry.uri),
++                )
++            }
+             _ui.update { state ->
+                 state.copy(folders = state.folders + FolderUi(entry, null))
+             }
+@@ -709,7 +743,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+     }
+ 
+     fun removeFolder(entry: FolderEntry) {
+-        updateSettings { settings -> settings.copy(folders = settings.folders.filterNot { it.uri == entry.uri }) }
++        updateSettings { settings ->
++            settings.copy(
++                folders = settings.folders.filterNot { it.uri == entry.uri },
++                // The tree is gone, so it cannot be in the encryption scope either.
++                encryptedFolders = settings.encryptedFolders?.minus(entry.uri),
++            )
++        }
+         _ui.update { state -> state.copy(folders = state.folders.filterNot { it.entry.uri == entry.uri }) }
+         folderStatuses = folderStatuses - entry.uri
+     }
+@@ -779,6 +819,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     fun setSign(enabled: Boolean) = updateSettings { it.copy(sign = enabled) }
+ 
++    // ---------------------------------------------------- encryption scope
++
++    /**
++     * Turns encryption of one configured SAF tree on or off. The default scope
++     * is null, meaning every tree; the first toggle materialises the current
++     * set of trees and then flips one entry, so turning one tree off leaves the
++     * others encrypted (and turning them all off yields an explicit empty set).
++     */
++    fun toggleFolderEncryption(uri: String) {
++        updateSettings { settings ->
++            val current = settings.encryptedFolders ?: settings.folders.map { it.uri }.toSet()
++            val updated = if (uri in current) current - uri else current + uri
++            settings.copy(encryptedFolders = updated)
++        }
++    }
++
++    /** Encrypts every configured tree, including ones added later: null = all. */
++    fun selectAllFolderEncryption() = updateSettings { it.copy(encryptedFolders = null) }
++
++    /** Encrypts no configured tree: an explicit empty scope. */
++    fun selectNoFolderEncryption() = updateSettings { it.copy(encryptedFolders = emptySet()) }
++
++    /**
++     * Turns encryption of one selected album on or off, materialising the
++     * default "every selected album" scope on the first toggle, as
++     * [toggleFolderEncryption] does for trees.
++     */
++    fun toggleAlbumEncryption(bucketId: Long) {
++        updateSettings { settings ->
++            val current = settings.encryptedAlbums ?: settings.selectedAlbums
++            val updated = if (bucketId in current) current - bucketId else current + bucketId
++            settings.copy(encryptedAlbums = updated)
++        }
++    }
++
++    /** Encrypts every selected album, including ones selected later: null = all. */
++    fun selectAllAlbumEncryption() = updateSettings { it.copy(encryptedAlbums = null) }
++
++    /** Encrypts no selected album: an explicit empty scope. */
++    fun selectNoAlbumEncryption() = updateSettings { it.copy(encryptedAlbums = emptySet()) }
++
+     fun markNotificationAsked() = updateSettings { it.copy(notificationAsked = true) }
+ 
+     fun setPassphrase(passphrase: CharArray) {
+@@ -1065,7 +1146,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+             _messages.tryEmit(str(R.string.backup_dest_invalid))
+             return
+         }
+-        if (!encryptionReady(settings.folderEncrypt, state)) return
++        if (!encryptionReady(settings.anyFolderEncrypted(), state)) return
+         if (BackupBus.isRunning(RunKind.Folder)) return
+         BackupService.start(context, RunKind.Folder)
+         _messages.tryEmit(str(R.string.backup_started))
+@@ -1086,26 +1167,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+             _messages.tryEmit(str(R.string.album_need_selection))
+             return
+         }
+-        if (!encryptionReady(settings.albumEncrypt, state)) return
++        if (!encryptionReady(settings.anyAlbumEncrypted(), state)) return
+         if (BackupBus.isRunning(RunKind.Album)) return
+         BackupService.start(context, RunKind.Album)
+         _messages.tryEmit(str(R.string.album_run_started))
+     }
+ 
+     /**
+-     * Whether the encryption settings of an encrypted run are complete: the
+-     * passphrase is set in `passphrase`/`both` modes, at least one recipient
+-     * key exists in `keys`/`both` modes, and a signer key exists when signing
+-     * is on. Emits the matching toast and returns false otherwise.
++     * Whether the settings a run that encrypts something needs are complete:
++     * [encrypt] says whether anything in the run is actually in the encryption
++     * scope, so a run that encrypts nothing needs no passphrase, recipient keys
++     * or signer. Otherwise the passphrase is required in `passphrase`/`both`
++     * modes, at least one recipient key in `keys`/`both` modes, and a signer key
++     * when signing is on. Emits the matching toast and returns false otherwise.
+      */
+     private fun encryptionReady(encrypt: Boolean, state: AppUiState): Boolean {
+-        if (!encrypt) {
+-            if (state.settings.sign && state.signer == null) {
+-                _messages.tryEmit(str(R.string.backup_need_signer))
+-                return false
+-            }
+-            return true
+-        }
++        if (!encrypt) return true
+         val mode = state.settings.encryptMode
+         if (mode != EncryptMode.Keys && !state.passphraseSet) {
+             _messages.tryEmit(str(R.string.backup_need_passphrase))
+@@ -1875,12 +1952,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
+ 
+     private fun str(@StringRes id: Int, vararg args: Any): String = context.getString(id, *args)
+ 
+-    /** Whether an encrypted run of this kind still needs the shared passphrase. */
++    /** Whether a run of this kind that encrypts something still needs the shared passphrase. */
+     fun requiresPassphrase(kind: RunKind): Boolean {
+         val settings = _ui.value.settings
+         val encrypt = when (kind) {
+-            RunKind.Folder -> settings.folderEncrypt
+-            RunKind.Album -> settings.albumEncrypt
++            RunKind.Folder -> settings.anyFolderEncrypted()
++            RunKind.Album -> settings.anyAlbumEncrypted()
+         }
+         return encrypt && settings.encryptMode != EncryptMode.Keys
+     }
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/EncryptScopeDialog.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/EncryptScopeDialog.kt
+new file mode 100644
+index 0000000..7f4deec
+--- /dev/null
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/EncryptScopeDialog.kt
+@@ -0,0 +1,139 @@
++package com.pengstem.baidunetgo.ui.components
++
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Checkbox
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++
++/**
++ * One choosable encryption-scope entry: a SAF folder or a MediaStore album.
++ * [id] is the stable key the ViewModel toggles (a tree URI or a bucket id as
++ * text), [subtitle] an optional second line (an album's 项数 · 大小).
++ */
++data class EncryptScopeItem(
++    val id: String,
++    val label: String,
++    val subtitle: String? = null,
++)
++
++/**
++ * 加密范围 selector: a 全选 / 全不选 segmented control over a scrollable list of
++ * checkboxes, one row per folder or album. The caller owns the selection (the
++ * ViewModel persists it), so a toggle is reported immediately and there is no
++ * separate save step — 完成 only closes the dialog.
++ *
++ * Styled like [RecipientsDialog]: [ExpressiveDialog], content capped at 420 dp
++ * with its own scroll, so a long folder list stays inside the dialog.
++ */
++@Composable
++fun EncryptScopeDialog(
++    title: String,
++    description: String?,
++    items: List<EncryptScopeItem>,
++    selectedIds: Set<String>,
++    emptyText: String,
++    allLabel: String,
++    noneLabel: String,
++    doneLabel: String,
++    onToggle: (String) -> Unit,
++    onSelectAll: () -> Unit,
++    onSelectNone: () -> Unit,
++    onDismiss: () -> Unit,
++) {
++    ExpressiveDialog(
++        onDismissRequest = onDismiss,
++        title = { Text(title) },
++        text = {
++            Column(
++                modifier = Modifier
++                    .heightIn(max = 420.dp)
++                    .verticalScroll(rememberScrollState()),
++                verticalArrangement = Arrangement.spacedBy(8.dp),
++            ) {
++                if (description != null) {
++                    Text(
++                        text = description,
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    )
++                }
++                if (items.isEmpty()) {
++                    Text(
++                        text = emptyText,
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    )
++                } else {
++                    val allSelected = items.all { it.id in selectedIds }
++                    val noneSelected = items.none { it.id in selectedIds }
++                    ExpressiveSegmentedRow(
++                        options = listOf(allLabel, noneLabel),
++                        selectedIndex = when {
++                            allSelected -> 0
++                            noneSelected -> 1
++                            else -> -1
++                        },
++                        onSelect = { index ->
++                            if (index == 0) onSelectAll() else onSelectNone()
++                        },
++                        modifier = Modifier.fillMaxWidth(),
++                        // A dialog's container is also surfaceContainerHigh, so
++                        // the segmented pill needs one step more contrast than
++                        // the default to read as a control at all.
++                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
++                    )
++                    items.forEach { item ->
++                        Row(
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .clip(MaterialTheme.shapes.medium)
++                                .clickable { onToggle(item.id) }
++                                .padding(vertical = 4.dp),
++                            verticalAlignment = Alignment.CenterVertically,
++                        ) {
++                            Checkbox(
++                                checked = item.id in selectedIds,
++                                onCheckedChange = { onToggle(item.id) },
++                            )
++                            Column(modifier = Modifier.weight(1f)) {
++                                Text(
++                                    text = item.label,
++                                    style = MaterialTheme.typography.bodyMedium,
++                                    maxLines = 2,
++                                    overflow = TextOverflow.Ellipsis,
++                                )
++                                if (item.subtitle != null) {
++                                    Text(
++                                        text = item.subtitle,
++                                        style = MaterialTheme.typography.bodySmall,
++                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                                    )
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        },
++        confirmButton = {
++            TextButton(onClick = onDismiss) {
++                Text(doneLabel)
++            }
++        },
++    )
++}
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/BackupScreen.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/BackupScreen.kt
+index e7210df..3c08c30 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/BackupScreen.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/BackupScreen.kt
+@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
+ import com.pengstem.baidunetgo.R
+ import com.pengstem.baidunetgo.data.EncryptMode
+ import com.pengstem.baidunetgo.data.RunKind
++import com.pengstem.baidunetgo.data.anyFolderEncrypted
++import com.pengstem.baidunetgo.data.encryptsFolder
+ import com.pengstem.baidunetgo.ui.AppFormat
+ import com.pengstem.baidunetgo.ui.AppUiState
+ import com.pengstem.baidunetgo.ui.FolderUi
+@@ -63,6 +65,8 @@ import com.pengstem.baidunetgo.ui.AppViewModel
+ import com.pengstem.baidunetgo.ui.components.ConfirmDialog
+ import com.pengstem.baidunetgo.ui.components.DestDialog
+ import com.pengstem.baidunetgo.ui.components.EmptyState
++import com.pengstem.baidunetgo.ui.components.EncryptScopeDialog
++import com.pengstem.baidunetgo.ui.components.EncryptScopeItem
+ import com.pengstem.baidunetgo.ui.components.IntervalDialog
+ import com.pengstem.baidunetgo.ui.components.LastResultCard
+ import com.pengstem.baidunetgo.ui.components.PassphraseDialog
+@@ -103,10 +107,26 @@ fun BackupScreen(
+     var showDestDialog by rememberSaveable { mutableStateOf(false) }
+     var showIntervalDialog by rememberSaveable { mutableStateOf(false) }
+     var showPassphraseDialog by rememberSaveable { mutableStateOf(false) }
++    var showScopeDialog by rememberSaveable { mutableStateOf(false) }
+     var showRecipientsDialog by rememberSaveable { mutableStateOf(false) }
+     var showSignerDialog by rememberSaveable { mutableStateOf(false) }
+     var removeTarget by remember { mutableStateOf<FolderUi?>(null) }
+ 
++    // 加密范围: null means every configured folder is encrypted; a set lists the
++    // chosen tree URIs. The row's value and the dialog read the same intersection.
++    val folderUris = settings.folders.map { it.uri }
++    val encryptedScope = settings.encryptedFolders
++    val scopeUris = if (encryptedScope == null) {
++        folderUris.toSet()
++    } else {
++        folderUris.filter { it in encryptedScope }.toSet()
++    }
++    val scopeValue = when {
++        encryptedScope == null -> stringResource(R.string.encrypt_scope_all, folderUris.size)
++        scopeUris.isEmpty() -> stringResource(R.string.encrypt_scope_none)
++        else -> stringResource(R.string.encrypt_scope_partial, scopeUris.size, folderUris.size)
++    }
++
+     val folderPicker = rememberLauncherForActivityResult(
+         ActivityResultContracts.OpenDocumentTree(),
+     ) { uri: Uri? ->
+@@ -184,6 +204,17 @@ fun BackupScreen(
+                             onCheckedChange = vm::setFolderEncrypt,
+                         )
+                     }
++                    if (settings.folderEncrypt) {
++                        item(key = "scope") {
++                            SegmentedActionRow(
++                                title = stringResource(R.string.encrypt_scope),
++                                description = stringResource(R.string.encrypt_scope_desc),
++                                leading = Icons.Filled.Lock,
++                                value = scopeValue,
++                                onClick = { showScopeDialog = true },
++                            )
++                        }
++                    }
+                     item(key = "mode") {
+                         SegmentedChoiceRow(
+                             title = stringResource(R.string.encrypt_mode),
+@@ -264,6 +295,18 @@ fun BackupScreen(
+                 }
+             }
+ 
++            // 加密备份 is on but nothing is in scope: every file goes up as-is.
++            if (settings.folderEncrypt && !settings.anyFolderEncrypted()) {
++                item(key = "encrypt-scope-hint") {
++                    Text(
++                        text = stringResource(R.string.encrypt_scope_none_hint),
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.error,
++                        modifier = Modifier.padding(horizontal = 4.dp),
++                    )
++                }
++            }
++
+             item(key = "folders-header") {
+                 Row(
+                     modifier = Modifier.fillMaxWidth(),
+@@ -304,12 +347,13 @@ fun BackupScreen(
+                     FolderCard(
+                         modifier = backupItemModifier(),
+                         folder = folder,
+-                        // A light note of what this folder's next run will do.
++                        // A light note of what this folder's next run will do:
++                        // encryption (and therefore signing) is per folder now.
+                         cryptoNote = buildList {
+-                            if (settings.folderEncrypt && settings.encryptMode != EncryptMode.Passphrase) {
++                            if (settings.encryptsFolder(folder.entry.uri) && settings.encryptMode != EncryptMode.Passphrase) {
+                                 add(stringResource(R.string.status_keyed))
+                             }
+-                            if (settings.folderEncrypt && settings.sign) {
++                            if (settings.encryptsFolder(folder.entry.uri) && settings.sign) {
+                                 add(stringResource(R.string.status_signed))
+                             }
+                         }.joinToString(" · ").ifEmpty { null },
+@@ -399,6 +443,24 @@ fun BackupScreen(
+             onDismiss = { showPassphraseDialog = false },
+         )
+     }
++    if (showScopeDialog) {
++        EncryptScopeDialog(
++            title = stringResource(R.string.encrypt_scope_title_folder),
++            description = stringResource(R.string.encrypt_scope_desc),
++            items = settings.folders.map { folder ->
++                EncryptScopeItem(id = folder.uri, label = folder.name)
++            },
++            selectedIds = scopeUris,
++            emptyText = stringResource(R.string.encrypt_scope_empty_folder),
++            allLabel = stringResource(R.string.encrypt_scope_select_all),
++            noneLabel = stringResource(R.string.encrypt_scope_select_none),
++            doneLabel = stringResource(R.string.encrypt_scope_done),
++            onToggle = vm::toggleFolderEncryption,
++            onSelectAll = vm::selectAllFolderEncryption,
++            onSelectNone = vm::selectNoFolderEncryption,
++            onDismiss = { showScopeDialog = false },
++        )
++    }
+     if (showRecipientsDialog) {
+         RecipientsDialog(
+             recipients = state.recipients,
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt
+index 88f743e..4cc571c 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/GalleryBackupScreen.kt
+@@ -69,11 +69,15 @@ import com.pengstem.baidunetgo.R
+ import com.pengstem.baidunetgo.data.EncryptMode
+ import com.pengstem.baidunetgo.data.MediaPermissions
+ import com.pengstem.baidunetgo.data.RunKind
++import com.pengstem.baidunetgo.data.anyAlbumEncrypted
++import com.pengstem.baidunetgo.data.encryptsAlbum
+ import com.pengstem.baidunetgo.ui.AppFormat
+ import com.pengstem.baidunetgo.ui.AlbumUi
+ import com.pengstem.baidunetgo.ui.AppUiState
+ import com.pengstem.baidunetgo.ui.AppViewModel
+ import com.pengstem.baidunetgo.ui.components.EmptyState
++import com.pengstem.baidunetgo.ui.components.EncryptScopeDialog
++import com.pengstem.baidunetgo.ui.components.EncryptScopeItem
+ import com.pengstem.baidunetgo.ui.components.ExpressiveSegmentedRow
+ import com.pengstem.baidunetgo.ui.components.IntervalDialog
+ import com.pengstem.baidunetgo.ui.components.LastResultCard
+@@ -113,10 +117,26 @@ fun GalleryBackupScreen(
+     var showPassphraseDialog by rememberSaveable { mutableStateOf(false) }
+     var showIntervalDialog by rememberSaveable { mutableStateOf(false) }
+     var showAlbumPicker by rememberSaveable { mutableStateOf(false) }
++    var showScopeDialog by rememberSaveable { mutableStateOf(false) }
+     val permissionLauncher = rememberLauncherForActivityResult(
+         ActivityResultContracts.RequestMultiplePermissions(),
+     ) { grants -> vm.onMediaPermissionResult(grants.values.any { it }) }
+ 
++    // 加密范围 covers the albums that will actually be backed up: null = all of
++    // them, otherwise the stored bucket ids intersected with the selection.
++    val backupAlbums = state.albums.filter { it.selected }
++    val albumScope = settings.encryptedAlbums
++    val scopeAlbumIds = if (albumScope == null) {
++        backupAlbums.map { it.album.bucketId }.toSet()
++    } else {
++        backupAlbums.map { it.album.bucketId }.filter { it in albumScope }.toSet()
++    }
++    val albumScopeValue = when {
++        albumScope == null -> stringResource(R.string.encrypt_scope_all, backupAlbums.size)
++        scopeAlbumIds.isEmpty() -> stringResource(R.string.encrypt_scope_none)
++        else -> stringResource(R.string.encrypt_scope_partial, scopeAlbumIds.size, backupAlbums.size)
++    }
++
+     PullToRefreshBox(
+         isRefreshing = state.albumsLoading,
+         onRefresh = {
+@@ -158,6 +178,17 @@ fun GalleryBackupScreen(
+                             onCheckedChange = vm::setAlbumEncrypt,
+                         )
+                     }
++                    if (settings.albumEncrypt) {
++                        item(key = "scope") {
++                            SegmentedActionRow(
++                                title = stringResource(R.string.encrypt_scope),
++                                description = stringResource(R.string.encrypt_scope_desc),
++                                leading = Icons.Filled.Lock,
++                                value = albumScopeValue,
++                                onClick = { showScopeDialog = true },
++                            )
++                        }
++                    }
+                     item(key = "interval") {
+                         SegmentedActionRow(
+                             title = stringResource(R.string.backup_interval),
+@@ -195,6 +226,18 @@ fun GalleryBackupScreen(
+                 }
+             }
+ 
++            // 加密相册 is on and albums will be backed up, but none is in scope.
++            if (settings.albumEncrypt && backupAlbums.isNotEmpty() && !settings.anyAlbumEncrypted()) {
++                item(key = "encrypt-scope-hint", span = { GridItemSpan(maxLineSpan) }) {
++                    Text(
++                        text = stringResource(R.string.encrypt_scope_none_hint_album),
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.error,
++                        modifier = Modifier.padding(horizontal = 4.dp),
++                    )
++                }
++            }
++
+             if (!state.albumPermission) {
+                 item(key = "permission", span = { GridItemSpan(maxLineSpan) }) {
+                     PermissionCard(onGrant = { permissionLauncher.launch(MediaPermissions.required()) })
+@@ -396,6 +439,8 @@ fun GalleryBackupScreen(
+                                 item(key = album.album.bucketId) {
+                                     AlbumPickerRow(
+                                         album = album,
++                                        encrypted = album.selected &&
++                                            settings.encryptsAlbum(album.album.bucketId),
+                                         onToggle = { vm.toggleAlbum(album.album.bucketId) },
+                                     )
+                                 }
+@@ -412,6 +457,8 @@ fun GalleryBackupScreen(
+                                 AlbumTile(
+                                     modifier = albumItemModifier(),
+                                     album = album,
++                                    encrypted = album.selected &&
++                                        settings.encryptsAlbum(album.album.bucketId),
+                                     onToggle = { vm.toggleAlbum(album.album.bucketId) },
+                                 )
+                             }
+@@ -437,6 +484,32 @@ fun GalleryBackupScreen(
+         }
+     }
+ 
++    if (showScopeDialog) {
++        EncryptScopeDialog(
++            title = stringResource(R.string.encrypt_scope_title_album),
++            description = stringResource(R.string.encrypt_scope_desc),
++            items = backupAlbums.map { entry ->
++                EncryptScopeItem(
++                    id = entry.album.bucketId.toString(),
++                    label = entry.album.displayName,
++                    subtitle = stringResource(
++                        R.string.album_items,
++                        entry.album.itemCount,
++                        AppFormat.bytes(entry.album.sizeBytes),
++                    ),
++                )
++            },
++            selectedIds = scopeAlbumIds.map { it.toString() }.toSet(),
++            emptyText = stringResource(R.string.encrypt_scope_empty_album),
++            allLabel = stringResource(R.string.encrypt_scope_select_all),
++            noneLabel = stringResource(R.string.encrypt_scope_select_none),
++            doneLabel = stringResource(R.string.encrypt_scope_done),
++            onToggle = { id -> id.toLongOrNull()?.let(vm::toggleAlbumEncryption) },
++            onSelectAll = vm::selectAllAlbumEncryption,
++            onSelectNone = vm::selectNoAlbumEncryption,
++            onDismiss = { showScopeDialog = false },
++        )
++    }
+     if (showIntervalDialog) {
+         IntervalDialog(
+             selected = settings.intervalMinutes,
+@@ -503,6 +576,7 @@ private fun albumKindsText(media: com.pengstem.baidunetgo.data.MediaAlbum): Stri
+ @Composable
+ private fun AlbumPickerRow(
+     album: AlbumUi,
++    encrypted: Boolean,
+     onToggle: () -> Unit,
+     modifier: Modifier = Modifier,
+ ) {
+@@ -561,6 +635,14 @@ private fun AlbumPickerRow(
+                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+             )
+         }
++        if (encrypted) {
++            Icon(
++                imageVector = Icons.Filled.Lock,
++                contentDescription = null,
++                tint = MaterialTheme.colorScheme.primary,
++                modifier = Modifier.size(16.dp),
++            )
++        }
+         Checkbox(
+             checked = album.selected,
+             onCheckedChange = { onToggle() },
+@@ -572,6 +654,7 @@ private fun AlbumPickerRow(
+ @Composable
+ private fun AlbumTile(
+     album: AlbumUi,
++    encrypted: Boolean,
+     onToggle: () -> Unit,
+     modifier: Modifier = Modifier,
+ ) {
+@@ -632,13 +715,25 @@ private fun AlbumTile(
+                         .background(Color.Black.copy(alpha = 0.42f))
+                         .padding(horizontal = 10.dp, vertical = 6.dp),
+                 ) {
+-                    Text(
+-                        text = media.displayName,
+-                        style = MaterialTheme.typography.titleSmall,
+-                        color = Color.White,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
++                    Row(verticalAlignment = Alignment.CenterVertically) {
++                        Text(
++                            text = media.displayName,
++                            style = MaterialTheme.typography.titleSmall,
++                            color = Color.White,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                            modifier = Modifier.weight(1f),
++                        )
++                        if (encrypted) {
++                            Spacer(Modifier.width(6.dp))
++                            Icon(
++                                imageVector = Icons.Filled.Lock,
++                                contentDescription = null,
++                                tint = Color.White,
++                                modifier = Modifier.size(14.dp),
++                            )
++                        }
++                    }
+                 }
+             }
+             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 04f8d8a..1525b30 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -255,6 +255,22 @@
+     <string name="backup_need_signer">已开启签名，请先设置签名密钥</string>
+     <string name="status_keyed">密钥加密</string>
+     <string name="status_signed">已签名</string>
++
++    <!-- 加密范围：加密备份只对勾选的文件夹 / 相册生效 -->
++    <string name="encrypt_scope">加密范围</string>
++    <string name="encrypt_scope_desc">选择哪些文件夹/相册在上传前加密，未勾选的按普通文件上传</string>
++    <string name="encrypt_scope_all">全部（%1$d 个）</string>
++    <string name="encrypt_scope_partial">已选 %1$d / %2$d 个</string>
++    <string name="encrypt_scope_none">未选择</string>
++    <string name="encrypt_scope_title_folder">选择加密的文件夹</string>
++    <string name="encrypt_scope_title_album">选择加密的相册</string>
++    <string name="encrypt_scope_empty_folder">还没有可加密的文件夹，先在下方添加文件夹</string>
++    <string name="encrypt_scope_empty_album">还没有备份的相册，先点「选择相册」</string>
++    <string name="encrypt_scope_select_all">全选</string>
++    <string name="encrypt_scope_select_none">全不选</string>
++    <string name="encrypt_scope_done">完成</string>
++    <string name="encrypt_scope_none_hint">当前没有文件夹会被加密，备份将按普通文件上传。</string>
++    <string name="encrypt_scope_none_hint_album">当前没有相册会被加密，备份将按普通文件上传。</string>
+     <string name="backup_folders">备份文件夹</string>
+     <string name="backup_add_folder">添加文件夹</string>
+     <string name="backup_folder_added">已添加文件夹</string>
+@@ -388,11 +404,9 @@
+     <string name="icon_svip">SVIP 金色</string>
+     <string name="icon_new_year">新年余朵</string>
+     <string name="icon_original">原版云朵</string>
+-    <string name="settings_encryption_password">加密密码</string>
+-    <string name="settings_encryption_password_desc">文件夹备份与相册备份共用；存入 Keystore 加密的本地文件</string>
+     <string name="settings_version">版本 %1$s（Build %2$d）</string>
+     <string name="settings_patch_note">本版本是基于上游 pengstem/baidunetgo 的社区修复版，由 DeepSeek 与 GLM 协作修复与增强；非官方发布，与上游的关系是补丁而非分支产品。</string>
+-    <string name="settings_gpg_note">备份中 .gpg 结尾的文件是 OpenPGP 对称加密文件，可在电脑上用 gpg -d 解密（密码与这里设置的一致）。</string>
++    <string name="settings_gpg_note">备份中 .gpg 结尾的文件是 OpenPGP 对称加密文件，可在电脑上用 gpg -d 解密（密码与备份页设置的一致）。</string>
+     <string name="settings_github">项目地址</string>
+     <string name="settings_github_url">https://github.com/pengstem/baidunetgo</string>
+     <string name="settings_about">关于</string>
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/data/EncryptedScopeTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/data/EncryptedScopeTest.kt
+new file mode 100644
+index 0000000..18107df
+--- /dev/null
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/data/EncryptedScopeTest.kt
+@@ -0,0 +1,178 @@
++package com.pengstem.baidunetgo.data
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * JVM tests for the per-item encrypted-backup scope: the persisted
++ * `encryptedFolders`/`encryptedAlbums` arrays and the helpers the backup runner
++ * and the UI use to ask what a run encrypts. They need no Android APIs.
++ */
++class EncryptedScopeTest {
++
++    private val treeA = FolderEntry(uri = "content://tree/a", name = "相机")
++    private val treeB = FolderEntry(uri = "content://tree/b", name = "文档")
++
++    @Test
++    fun defaultNullScopeIsNotWrittenAndRoundTrips() {
++        val settings = AppSettings(
++            folderEncrypt = true,
++            albumEncrypt = true,
++            folders = listOf(treeA),
++            selectedAlbums = setOf(7L),
++        )
++        val encoded = SecureJson.encodeSettings(settings)
++        // An absent key is the "everything" default, so nothing is written.
++        assertFalse(encoded.contains("encryptedFolders"))
++        assertFalse(encoded.contains("encryptedAlbums"))
++        val decoded = SecureJson.decodeSettings(encoded)
++        assertEquals(settings, decoded)
++        assertNull(decoded.encryptedFolders)
++        assertNull(decoded.encryptedAlbums)
++    }
++
++    @Test
++    fun explicitSubsetRoundTrips() {
++        val settings = AppSettings(
++            folderEncrypt = true,
++            albumEncrypt = true,
++            folders = listOf(treeB, treeA),
++            selectedAlbums = setOf(7L, 42L),
++            encryptedFolders = setOf(treeA.uri),
++            encryptedAlbums = setOf(42L),
++        )
++        val decoded = SecureJson.decodeSettings(SecureJson.encodeSettings(settings))
++        assertEquals(settings, decoded)
++        assertEquals(setOf(treeA.uri), decoded.encryptedFolders)
++        assertEquals(setOf(42L), decoded.encryptedAlbums)
++    }
++
++    @Test
++    fun explicitEmptyScopeRoundTrips() {
++        val settings = AppSettings(
++            folderEncrypt = true,
++            albumEncrypt = true,
++            folders = listOf(treeA),
++            selectedAlbums = setOf(7L),
++            encryptedFolders = emptySet(),
++            encryptedAlbums = emptySet(),
++        )
++        val encoded = SecureJson.encodeSettings(settings)
++        // The empty array must be persisted: it is what distinguishes "none"
++        // from the legacy "all" (null) meaning of a missing key.
++        assertTrue(encoded.contains("\"encryptedFolders\":[]"))
++        assertTrue(encoded.contains("\"encryptedAlbums\":[]"))
++        val decoded = SecureJson.decodeSettings(encoded)
++        assertEquals(settings, decoded)
++        assertEquals(emptySet<String>(), decoded.encryptedFolders)
++        assertEquals(emptySet<Long>(), decoded.encryptedAlbums)
++    }
++
++    @Test
++    fun scopeArraysAreWrittenSorted() {
++        val encoded = SecureJson.encodeSettings(
++            AppSettings(
++                folders = listOf(treeB, treeA),
++                encryptedFolders = setOf(treeB.uri, treeA.uri),
++                encryptedAlbums = setOf(42L, 7L),
++            ),
++        )
++        assertTrue(encoded.contains("\"encryptedFolders\":[\"${treeA.uri}\",\"${treeB.uri}\"]"))
++        assertTrue(encoded.contains("\"encryptedAlbums\":[7,42]"))
++    }
++
++    @Test
++    fun legacyJsonWithoutScopeKeysDecodesToNull() {
++        val decoded = SecureJson.decodeSettings(
++            """{"version":1,"dest":"/d","folderEncrypt":true,"albumEncrypt":true,"selectedAlbums":[7]}""",
++        )
++        assertNull(decoded.encryptedFolders)
++        assertNull(decoded.encryptedAlbums)
++    }
++
++    @Test
++    fun folderScopeTruthTable() {
++        // Switched off: nothing is encrypted, even if a scope is persisted, so
++        // turning encryption off and on again keeps the per-tree choice.
++        val off = AppSettings(
++            folderEncrypt = false,
++            folders = listOf(treeA, treeB),
++            encryptedFolders = setOf(treeA.uri),
++        )
++        assertFalse(off.encryptsFolder(treeA.uri))
++        assertFalse(off.anyFolderEncrypted())
++
++        // Default null scope: every configured tree, including one added later.
++        val all = AppSettings(folderEncrypt = true, folders = listOf(treeA, treeB))
++        assertTrue(all.encryptsFolder(treeA.uri))
++        assertTrue(all.encryptsFolder("content://tree/new"))
++        assertTrue(all.anyFolderEncrypted())
++        // Nothing configured means a folder run encrypts nothing.
++        assertFalse(AppSettings(folderEncrypt = true).anyFolderEncrypted())
++
++        // A subset encrypts only the trees it lists.
++        val subset = AppSettings(
++            folderEncrypt = true,
++            folders = listOf(treeA, treeB),
++            encryptedFolders = setOf(treeA.uri),
++        )
++        assertTrue(subset.encryptsFolder(treeA.uri))
++        assertFalse(subset.encryptsFolder(treeB.uri))
++        assertTrue(subset.anyFolderEncrypted())
++
++        // An explicit empty set encrypts nothing.
++        val none = AppSettings(
++            folderEncrypt = true,
++            folders = listOf(treeA, treeB),
++            encryptedFolders = emptySet(),
++        )
++        assertFalse(none.encryptsFolder(treeA.uri))
++        assertFalse(none.anyFolderEncrypted())
++    }
++
++    @Test
++    fun albumScopeTruthTable() {
++        val off = AppSettings(
++            albumEncrypt = false,
++            selectedAlbums = setOf(7L),
++            encryptedAlbums = setOf(7L),
++        )
++        assertFalse(off.encryptsAlbum(7L))
++        assertFalse(off.anyAlbumEncrypted())
++
++        val all = AppSettings(albumEncrypt = true, selectedAlbums = setOf(7L, 42L))
++        assertTrue(all.encryptsAlbum(7L))
++        assertTrue(all.encryptsAlbum(42L))
++        assertTrue(all.anyAlbumEncrypted())
++        assertFalse(AppSettings(albumEncrypt = true).anyAlbumEncrypted())
++
++        val subset = AppSettings(
++            albumEncrypt = true,
++            selectedAlbums = setOf(7L, 42L),
++            encryptedAlbums = setOf(42L),
++        )
++        assertFalse(subset.encryptsAlbum(7L))
++        assertTrue(subset.encryptsAlbum(42L))
++        assertTrue(subset.anyAlbumEncrypted())
++
++        // A scope bit for an album that is no longer selected encrypts nothing:
++        // only selected albums are backed up at all.
++        val stale = AppSettings(
++            albumEncrypt = true,
++            selectedAlbums = setOf(7L),
++            encryptedAlbums = setOf(42L),
++        )
++        assertFalse(stale.anyAlbumEncrypted())
++
++        val none = AppSettings(
++            albumEncrypt = true,
++            selectedAlbums = setOf(7L),
++            encryptedAlbums = emptySet(),
++        )
++        assertFalse(none.encryptsAlbum(7L))
++        assertFalse(none.anyAlbumEncrypted())
++    }
++}
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt
+index c406f29..8d94e1a 100644
+--- a/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt
+@@ -50,6 +50,8 @@ import com.pengstem.baidunetgo.data.TransferRecord
+ import com.pengstem.baidunetgo.data.UpdateInfo
+ import com.pengstem.baidunetgo.ui.navigation.BaiduNetGoDestination
+ import com.pengstem.baidunetgo.ui.components.ConflictDialog
++import com.pengstem.baidunetgo.ui.components.EncryptScopeDialog
++import com.pengstem.baidunetgo.ui.components.EncryptScopeItem
+ import com.pengstem.baidunetgo.ui.components.RecipientsDialog
+ import com.pengstem.baidunetgo.ui.components.LauncherIconDialog
+ import com.pengstem.baidunetgo.ui.components.UpdateDialog
+@@ -161,6 +163,36 @@ class ScreenshotTest {
+         swipes = 2,
+     )
+ 
++    /**
++     * 选择相册 sheet (list view): the three in-scope albums carry the small
++     * 加密 lock beside their names, so where the 加密范围 lands is discoverable
++     * from the picker that chooses the albums.
++     */
++    @Test
++    fun backupAlbumsPickerLight() {
++        compose.setContent {
++            BaiduNetGoTheme(darkTheme = false, dynamicColor = false) {
++                BaiduNetGoApp(
++                    state = sampleState().copy(backupTab = 1),
++                    vm = viewModel,
++                    snackbarHostState = SnackbarHostState(),
++                )
++            }
++        }
++        compose.waitForIdle()
++        compose.onNode(
++            hasText(context.getString(BaiduNetGoDestination.Backup.labelRes))
++                .and(hasClickAction()),
++        ).performClick()
++        compose.waitForIdle()
++        compose.onNode(
++            hasText(context.getString(R.string.album_choose)).and(hasClickAction()),
++        ).performClick()
++        compose.mainClock.advanceTimeBy(1_000)
++        compose.waitForIdle()
++        capture("backup-albums-picker-light")
++    }
++
+     @Test
+     fun transferLight() = shell("transfer-light", dark = false, BaiduNetGoDestination.Transfer)
+ 
+@@ -434,6 +466,45 @@ class ScreenshotTest {
+         )
+     }
+ 
++    /**
++     * 加密范围 picker: three albums with their 项数 · 大小 subtitles, two in
++     * scope. A partial selection leaves the 全选 / 全不选 pill with neither
++     * side chosen, while the checkbox rows show exactly what will be encrypted.
++     */
++    @Test
++    fun encryptScopeDialogLight() = dialog("encrypt-scope-dialog-light", dark = false) {
++        EncryptScopeDialog(
++            title = context.getString(R.string.encrypt_scope_title_album),
++            description = context.getString(R.string.encrypt_scope_desc),
++            items = listOf(
++                EncryptScopeItem(
++                    id = "1",
++                    label = "相机",
++                    subtitle = context.getString(R.string.album_items, 131, "1.4 GB"),
++                ),
++                EncryptScopeItem(
++                    id = "2",
++                    label = "微信",
++                    subtitle = context.getString(R.string.album_items, 539, "4.5 GB"),
++                ),
++                EncryptScopeItem(
++                    id = "3",
++                    label = "截图",
++                    subtitle = context.getString(R.string.album_items, 64, "210 MB"),
++                ),
++            ),
++            selectedIds = setOf("1", "2"),
++            emptyText = context.getString(R.string.encrypt_scope_empty_album),
++            allLabel = context.getString(R.string.encrypt_scope_select_all),
++            noneLabel = context.getString(R.string.encrypt_scope_select_none),
++            doneLabel = context.getString(R.string.encrypt_scope_done),
++            onToggle = {},
++            onSelectAll = {},
++            onSelectNone = {},
++            onDismiss = {},
++        )
++    }
++
+     // The 签名密钥 dialog itself is not captured: a dialog holding a text
+     // field never goes idle under Robolectric (IME loop), while the signing
+     // switch and 签名密钥 row are covered by `backupSigningLight`.
+@@ -770,12 +841,21 @@ class ScreenshotTest {
+             booting = false,
+             session = SessionState.SignedIn(account),
+             settings = AppSettings(
+-                dest = "/备份/手机",
++                // Long enough that 备份到 cannot stay inline: the whole value has
++                // to move to its own line below the label (the shared row's rule).
++                dest = "/备份/我的手机备份/2026 年照片与文档归档",
+                 autoFolder = true,
+                 autoAlbum = true,
+                 intervalMinutes = 60,
+                 folderEncrypt = true,
+                 albumEncrypt = true,
++                // A subset, so 加密范围 reads 已选 2 / 3 个 and 3 / 5 个 instead of
++                // the null-scope 全部（N 个）.
++                encryptedFolders = setOf(camera.uri, documents.uri),
++                encryptedAlbums = setOf(1L, 2L, 3L),
++                // Same five albums the AlbumUi list below marks selected: the
++                // saved selection is what anyAlbumEncrypted() consults.
++                selectedAlbums = setOf(1L, 2L, 3L, 4L, 5L),
+                 folders = listOf(camera, documents, screenshots),
+                 wifiOnly = true,
+                 concurrency = 2,
+diff --git a/docs/ANDROID.md b/docs/ANDROID.md
+index b94b382..a2284db 100644
+--- a/docs/ANDROID.md
++++ b/docs/ANDROID.md
+@@ -60,4 +60,5 @@ schema 都没有变化，覆盖安装会保留登录、设置、备份状态与
+   加一个 `"android"` 键指向 APK，由 App 内做一次「下载并交给系统安装器」的检查
+   （需要 `REQUEST_INSTALL_PACKAGES`），接口改动很小。
+ - **手机端浏览与查重**：文件页可浏览网盘目录（进入子目录、返回上一级、下拉刷新、查看文件详情与 MD5）；单击文件时，图片把原图下载到应用缓存并通过 FileProvider 交给系统看图应用（`用其他应用打开` 选择器，没有可用看图应用时给出中文提示），视频在应用内用 Media3 ExoPlayer 播放，画质菜单按账号与片源提供 1080 / 720 / 480 / 360（Android 不提供「原画」），播放中切换画质保持进度与暂停状态，其他类型显示详情；长按在按下位置弹出菜单（打开 / 播放 / 查看详情 / 分享 / 复制路径），顶部搜索框可选「当前文件夹 / 全盘」，右下角「+」展开排序方式 / 新建文件夹 / 新建文件 / 上传，目录列表在会话内缓存；查重页与桌面端同一套逻辑（按大小 + 网盘 MD5、按重复组 / 按文件夹两种视图且两种视图都可折叠、默认每组保留修改时间最早的一份、删除前重新核对 fs_id / 大小 / MD5 并确保每组留一份），把重复副本移入回收站。底部导航为 文件 / 备份 / 查重 / 传输 / 设置 五个标签，「文件」排在第一位且应用启动默认进入；「备份」与「相册备份」合并为同一个「备份」页，用页顶分段切换文件夹 / 相册。仍不提供把网盘文件保存到手机的通用下载（图片缓存只用于预览），从云端恢复备份仍需电脑上的
++- **加密范围与设置页整理**：文件夹备份与相册备份的加密分组各多一行「加密范围」，可勾选只加密部分文件夹 / 相册（默认全部，可全选 / 全不选；相册选择器里以一个小锁标出已进入加密范围的相册），未勾选的项目照常备份为明文；只有存在加密项时才要求口令 / 收件人 / 签名密钥，范围为空时按普通备份运行。设置页「备份」分类里重复的「加密密码」入口已删除（口令在备份页的加密分组里设置）。「标签 + 值」这类设置行在值过长时整条换到下一行显示，不再挤压标题与说明，也不截断。
+   `gpg -d` 与网盘客户端下载）。
+\ No newline at end of file
+diff --git a/docs/BACKUP.md b/docs/BACKUP.md
+index 642700b..c7d4fb9 100644
+--- a/docs/BACKUP.md
++++ b/docs/BACKUP.md
+@@ -41,6 +41,8 @@
+ 
+ 「加密方式」可以直接先选，不必先打开「加密备份」：开关未打开时选好的模式会保留，打开开关时只按该模式询问缺少的东西（仅密码 / 密码+密钥要口令，收件人密钥 / 密码+密钥要收件人），不会把模式改回「仅密码」，也不会在收件人密钥模式里询问口令。
+ 
++Android 的两半备份还各有一行「加密范围」：文件夹备份页列出已配置的文件夹，相册备份页列出已勾选要备份的相册，只有勾上的项目才加密，没勾的照常备份、上传明文。默认全部勾选（什么都不点就是全加密），点「全不选」才会一个都不加密；相册选择器里处于加密范围内的相册名字旁会显示一个小锁。范围保存在设置的 `encryptedFolders`（按 SAF tree URI）与 `encryptedAlbums`（按相册 bucket id）里，键缺省表示「全部」——这样旧版本升级上来仍是全加密，而且关掉再打开「加密备份」开关不会丢掉逐项选择。只有范围内确实有项目时，才需要口令 / 收件人 / 签名密钥；范围为空时运行按普通备份处理。加密与不加密混合运行会按项目分别处理，网盘上已存在的另一种格式的副本不会被删除。
++
+ 打开「加密备份」（Android 为「加密相册」/「加密备份」）后，加密方式有三种（「加密方式」一行）：
+ 
+ - **仅密码**（默认）：每个文件用备份口令对称加密。

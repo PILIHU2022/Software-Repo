@@ -1,16 +1,16 @@
-From f3bf6a0a79555438ac211b0d9c0f2b8c7860cf9b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sat, 5 Dec 2026 09:16:38 +0800
-Subject: [PATCH 2/2] =?UTF-8?q?Add=20the=20Flutter=20frontend=20=E2=80=94?=
- =?UTF-8?q?=20one=20adaptive=20UI=20for=20the=20desktop=20and=20Android=20?=
- =?UTF-8?q?(files,=20transfers,=20backup=20with=20folder=20and=20album=20s?=
- =?UTF-8?q?ources=20plus=20encryption,=20dedup,=20settings)=20on=20top=20o?=
- =?UTF-8?q?f=20dart:ffi=20and=20the=20core's=20loopback=20API,=20with=20in?=
- =?UTF-8?q?-app=20QR,=20phone-number=20(official=20Baidu=20page=20in=20a?=
- =?UTF-8?q?=20WebView)=20and=20cookie=20sign-in,=20a=20Kotlin=20platform?=
- =?UTF-8?q?=20view=20for=20the=20login=20page,=20SAF=20pickers=20and=20Med?=
- =?UTF-8?q?iaStore=20albums,=20and=20tools/build-bngcore-android.sh=20to?=
- =?UTF-8?q?=20cross-compile=20the=20core=20into=20jniLibs=20#minor?=
+Subject: [PATCH] =?UTF-8?q?Add=20the=20Flutter=20frontend=20=E2=80=94=20on?=
+ =?UTF-8?q?e=20adaptive=20UI=20for=20the=20desktop=20and=20Android=20(file?=
+ =?UTF-8?q?s,=20transfers,=20backup=20with=20folder=20and=20album=20source?=
+ =?UTF-8?q?s=20plus=20encryption,=20dedup,=20settings)=20on=20top=20of=20d?=
+ =?UTF-8?q?art:ffi=20and=20the=20core's=20loopback=20API,=20with=20in-app?=
+ =?UTF-8?q?=20QR,=20phone-number=20(official=20Baidu=20page=20in=20a=20Web?=
+ =?UTF-8?q?View)=20and=20cookie=20sign-in,=20a=20Kotlin=20platform=20view?=
+ =?UTF-8?q?=20for=20the=20login=20page,=20SAF=20pickers=20and=20MediaStore?=
+ =?UTF-8?q?=20albums,=20and=20tools/build-bngcore-android.sh=20to=20cross-?=
+ =?UTF-8?q?compile=20the=20core=20into=20jniLibs=20#minor?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -17182,6 +17182,3 @@ index d445ff5..d9afcf3 100755
  mkdir -p "$OUT"
  for abi in "${ABIS[@]}"; do
      case "$abi" in
--- 
-2.56.1
-

@@ -8,7 +8,7 @@ Subject: [PATCH] Fit the interface to narrow and short windows: lower the
 
 ---
  app/app.go          |   9 +-
- app/browser.go      |  57 +++++++++---
+ app/browser.go      |  62 ++++++++++---
  app/dedup.go        |  31 +++++--
  app/layout_test.go  | 209 ++++++++++++++++++++++++++++++++++++++++++++
  app/login.go        |  51 +++++++----
@@ -17,14 +17,14 @@ Subject: [PATCH] Fit the interface to narrow and short windows: lower the
  app/toolbar_test.go |   5 +-
  app/transfers.go    |  23 ++++-
  main.go             |   4 +-
- 10 files changed, 393 insertions(+), 46 deletions(-)
+ 10 files changed, 398 insertions(+), 46 deletions(-)
  create mode 100644 app/layout_test.go
 
 diff --git a/app/app.go b/app/app.go
-index ec8d4f5..449aa61 100644
+index 078df76..d529597 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -96,8 +96,13 @@ type App struct {
+@@ -97,8 +97,13 @@ type App struct {
  	settings      settings
  	pendingToasts []ui.Toast
  
@@ -41,7 +41,7 @@ index ec8d4f5..449aa61 100644
  	// [0] and folded [1], and which way they were built last frame; and
  	// whether the search field was open then. They tell how much room
 diff --git a/app/browser.go b/app/browser.go
-index d5d91c3..5455998 100644
+index 8e59b7e..cbc69f6 100644
 --- a/app/browser.go
 +++ b/app/browser.go
 @@ -66,6 +66,7 @@ func (a *App) filesPage(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -61,7 +61,7 @@ index d5d91c3..5455998 100644
  		}
  		if l.loaded {
  			a.statusBar(c, t, p, l)
-@@ -132,8 +133,8 @@ func (a *App) bindListState(l *listing) {
+@@ -133,10 +134,15 @@ func (a *App) bindListState(l *listing) {
  	l.list.DragSelect = true // a drag over the rows chooses them, as in Finder
  }
  
@@ -70,9 +70,16 @@ index d5d91c3..5455998 100644
  	a.bindListState(l)
  	now := c.Now()
 -	a.listHeader(c, t, p)
++	tops := a.rowTops(l, now)
++	l.rowsBuilt = map[int64]float32{}
++	if l.glides == nil {
++		l.glides = map[int64]rowGlide{}
++	}
 +	a.listHeader(c, t, p, cols)
  	list := ui.List(c, &l.list, len(l.files)+1).Grow(1).Padding(0, 10, 16)
-@@ -217,8 +218,6 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
+ 	outer, enter := c, false
+ 	list.Rows(func(row ui.ListRow) {
+@@ -210,8 +216,6 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
  			if !f.IsDir {
  				size = humanSize(f.Size)
  			}
@@ -81,7 +88,7 @@ index d5d91c3..5455998 100644
  			when := stampTime(f.Mtime, now)
  			if draft {
  				when = ""
-@@ -226,7 +225,15 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
+@@ -219,7 +223,15 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
  			if g := a.gathers[f.Path]; g != nil && f.FsID < 0 {
  				when = uploadLabel(g)
  			}
@@ -98,7 +105,7 @@ index d5d91c3..5455998 100644
  		})
  		if !passing && !draft {
  			a.fileMenu(r, l, row.Index)
-@@ -249,9 +256,33 @@ const (
+@@ -241,9 +253,33 @@ const (
  	colTime = 128
  )
  
@@ -133,7 +140,7 @@ index d5d91c3..5455998 100644
  	ui.Row(c).Height(28).Shrink(0).PaddingX(20).Gap(8).AlignItems(ui.Center).
  		BorderWidth(0, 0, 1, 0).BorderColor(p.Hairline).FontSize(12).Children(func() {
  		col := func(label, by string, width float32) {
-@@ -281,9 +312,15 @@ func (a *App) listHeader(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -273,9 +309,15 @@ func (a *App) listHeader(c *ui.Context, t *ui.Theme, p *palette) {
  			}
  		}
  		col("名称", "name", 0)
@@ -519,7 +526,7 @@ index 9229701..77bb414 100644
  	})
  }
 diff --git a/app/shell.go b/app/shell.go
-index f17c581..4d9cb39 100644
+index 38e9e2a..5927b52 100644
 --- a/app/shell.go
 +++ b/app/shell.go
 @@ -35,6 +35,14 @@ const (
@@ -537,15 +544,15 @@ index f17c581..4d9cb39 100644
  )
  
  // barHeight is how tall the title bar is: as tall as the window says, so
-@@ -50,6 +58,7 @@ func barHeight(c *ui.Context) float32 {
- // material, and the pane of the page with its title bar.
- func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -53,6 +61,7 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
+ 		a.lastDir = dir
+ 	}
  	a.sampleSpeed(c)
 +	a.updateSidebar(c)
  	if !a.dlg.open && a.pv == nil && c.Shortcut(ui.Cmd, ui.KeyComma) && a.router.Path() != "/settings" {
  		a.router.Push("/settings")
  	}
-@@ -115,8 +124,47 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -118,8 +127,47 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
  	}
  	toggle.Children(func() { ui.Icon(c, icon("panel-left")).FontSize(16) })
  	if toggle.Clicked() {
@@ -594,10 +601,10 @@ index f17c581..4d9cb39 100644
  
  // section returns the sidebar entry the page shown belongs to.
 diff --git a/app/toolbar_test.go b/app/toolbar_test.go
-index 2f4c1a9..1300663 100644
+index 0914fa0..b168833 100644
 --- a/app/toolbar_test.go
 +++ b/app/toolbar_test.go
-@@ -89,8 +89,9 @@ func TestCompactToolbar(t *testing.T) {
+@@ -101,8 +101,9 @@ func TestCompactToolbar(t *testing.T) {
  }
  
  // pathWide is a window the folder's path and tools both fit in, whatever
@@ -610,10 +617,10 @@ index 2f4c1a9..1300663 100644
  	pathWide      = 2000
  	pathNarrowest = 780
 diff --git a/app/transfers.go b/app/transfers.go
-index ccbc77d..86d4900 100644
+index 2f6d2d9..312d176 100644
 --- a/app/transfers.go
 +++ b/app/transfers.go
-@@ -387,8 +387,21 @@ func (a *App) speedCard(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -388,8 +388,21 @@ func (a *App) speedCard(c *ui.Context, t *ui.Theme, p *palette) {
  	down, up, queued, speed := a.transferCounts()
  	cfg := a.transferConfig()
  	green := navItems[1].tile
@@ -636,7 +643,7 @@ index ccbc77d..86d4900 100644
  			ui.Column(c).Gap(2).Children(func() {
  				ui.Text(c, "当前速度").FontSize(12).TextColor(t.TextMuted)
  				ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
-@@ -397,8 +410,8 @@ func (a *App) speedCard(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -398,8 +411,8 @@ func (a *App) speedCard(c *ui.Context, t *ui.Theme, p *palette) {
  						v, u, _ := strings.Cut(humanSpeed(speed), " ")
  						n, unit = v, u
  					}
@@ -647,7 +654,7 @@ index ccbc77d..86d4900 100644
  				})
  			})
  			stat := func(label, value string) {
-@@ -410,7 +423,9 @@ func (a *App) speedCard(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -411,7 +424,9 @@ func (a *App) speedCard(c *ui.Context, t *ui.Theme, p *palette) {
  			stat("下载", itoa(down))
  			stat("上传", itoa(up))
  			stat("排队", itoa(queued))

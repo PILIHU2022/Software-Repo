@@ -29,10 +29,10 @@ index cfb7875..afcc2b3 100644
  - Linux 上下载完的更新可就地安装并自动重启：设置页「更新」小节在下载后多出「安装并重启」按钮，把安装包里与正在运行的程序同名的二进制原子替换到运行路径上（先 `filepath.EvalSymlinks` 解析掉 `~/.local/bin` 之类的符号链接，替换的是真实文件，旧程序留作 `<exe>.old` 供回退），完成后 toast 并重启应用；由 pacman 或系统包管理器安装的程序（如 `/opt` 下，root 所有）目录不可写，会拒绝并提示改用包管理器更新，Windows/macOS 仍在下载后提示手动安装。Arch 用户也可以直接用 Software-Repo 发布的 `baidunetgo-<版本>-1-x86_64.pkg.tar.zst`（`sudo pacman -U …`）随包管理器更新，说明见 `docs/UPDATES.md`。
  - 设置页「关于」新增社区修复版声明：本版本基于上游 pengstem/baidunetgo，由 DeepSeek 与 GLM 协作修复与增强；README 顶部也加了同样的说明。
 diff --git a/app/app.go b/app/app.go
-index b4f03c8..abedb38 100644
+index 32a93c6..b6b2732 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -124,6 +124,13 @@ type App struct {
+@@ -125,6 +125,13 @@ type App struct {
  
  	queueMu sync.Mutex
  	queued  []func()
@@ -62,7 +62,7 @@ index 43cf18c..365a003 100644
  
  // followSystemFont reports whether the interface follows fontconfig's
 diff --git a/app/settings_page.go b/app/settings_page.go
-index fa5ee61..6588f47 100644
+index a40e9ac..1bab9e0 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
 @@ -358,6 +358,87 @@ func (a *App) updateDialog(c *ui.Context, t *ui.Theme, p *palette) {
@@ -153,7 +153,7 @@ index fa5ee61..6588f47 100644
  func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  	s := &a.settings
  	ui.Scroll(c).Grow(1).Padding(12, 24, 40).Children(func() {
-@@ -388,6 +469,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -399,6 +480,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  						a.applySettings()
  					}
  				})
@@ -161,7 +161,7 @@ index fa5ee61..6588f47 100644
  			})
  			section(c, t, p, "预览", func() {
  				if s.PreviewMB == 0 {
-@@ -415,11 +497,13 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -426,11 +508,13 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  			})
  			a.updatesSection(c, t, p)
  			section(c, t, p, "关于", func() {
@@ -176,7 +176,7 @@ index fa5ee61..6588f47 100644
  				// 社区修复版的声明：谁改了什么。
  				ui.Row(c).MinHeight(48).Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
  					ui.Column(c).Grow(1).Shrink(1).Gap(3).Children(func() {
-@@ -432,6 +516,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -443,6 +527,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  		})
  	})
  	a.updateDialog(c, t, p)

@@ -26,10 +26,10 @@ Subject: [PATCH] Add Cmd+Z to undo the last file operation (move, copy,
  create mode 100644 app/undo_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index c3a2e93..445730e 100644
+index 8ceab90..e99da94 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -49,6 +49,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -50,6 +50,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **File clipboard and shortcuts.** The browser's keys are handled in `app/ops.go`'s `fileActions` once per `filesPage` frame, yielding while a dialog, the preview, a rename or a folder being named is open. Cmd-C/X put the chosen files in `a.fileClip` (`app/fileclip.go`), an in-memory `fileClipboard{files, from, cut, cutSet, gen}` — never the system clipboard, as a netdisk path means nothing elsewhere. A cut fills `cutSet` by path, so a row's `isCut` says in constant time whether it shows the `待移动` chip; `putFiles` bumps `App.fileClipGen`, and sign-out clears the clipboard. Cmd-V pastes that clipboard through the picker's `place`/`moveOrCopyAfter`, which asks about names a folder has exactly as `复制到…` does; only when the file clipboard is empty does it fall back to `openClipboardShare`, the share-link behavior it had before, while Cmd-Shift-V always opens a share link. Pasting runs on goroutines through `a.run`, and the `after` callback runs only when the netdisk operation succeeded: a cut then clears the clipboard only if `fileClip.gen` is still the one it pasted, so a cut made while the first is moving survives. Cmd-Shift-C copies paths to the system clipboard, Cmd-A selects every non-temporary row in both views, and F5 refreshes as Cmd-R does. A held key acts once: auto-repeats of these file keys are ignored, and while an operation is busy the browser takes no file key, so a paste cannot start twice.
  
@@ -51,10 +51,10 @@ index 09c634d..1eff867 100644
  - 查重结果行新增右键菜单：打开预览（同一重复组的图片可在预览里用左右键翻页）、在文件夹中显示、复制路径。
  - 查重：按网盘 MD5 与文件大小，在整个网盘或选定文件夹中递归比对；按可释放空间分组展示，默认每组保留修改时间最早的一份，可全选 / 全不选后批量移入回收站；缺少 MD5 的文件会跳过并注明。删除前会重新读取所在目录，核对 fs_id、大小和 MD5，并确保每组仍留有一份，过期或被替换的文件不会误删。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index a3ac2fc..97e5dcb 100644
+index 3c5fbc6..2440f1c 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -49,6 +49,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -50,6 +50,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **File clipboard and shortcuts.** The browser's keys are handled in `app/ops.go`'s `fileActions` once per `filesPage` frame, yielding while a dialog, the preview, a rename or a folder being named is open. Cmd-C/X put the chosen files in `a.fileClip` (`app/fileclip.go`), an in-memory `fileClipboard{files, from, cut, cutSet, gen}` — never the system clipboard, as a netdisk path means nothing elsewhere. A cut fills `cutSet` by path, so a row's `isCut` says in constant time whether it shows the `待移动` chip; `putFiles` bumps `App.fileClipGen`, and sign-out clears the clipboard. Cmd-V pastes that clipboard through the picker's `place`/`moveOrCopyAfter`, which asks about names a folder has exactly as `复制到…` does; only when the file clipboard is empty does it fall back to `openClipboardShare`, the share-link behavior it had before, while Cmd-Shift-V always opens a share link. Pasting runs on goroutines through `a.run`, and the `after` callback runs only when the netdisk operation succeeded: a cut then clears the clipboard only if `fileClip.gen` is still the one it pasted, so a cut made while the first is moving survives. Cmd-Shift-C copies paths to the system clipboard, Cmd-A selects every non-temporary row in both views, and F5 refreshes as Cmd-R does. A held key acts once: auto-repeats of these file keys are ignored, and while an operation is busy the browser takes no file key, so a paste cannot start twice.
  
@@ -64,7 +64,7 @@ index a3ac2fc..97e5dcb 100644
  - **Library calls** for `LocateDownload` (download links, which need the uid, fetched once from Tieba) and upload (`internal/pcsport`, ported from BaiduPCS-Go's `internal/` under Apache-2.0).
  - **The pan.baidu.com web API**, called directly through `getJSON`/`postForm` against `c.base`, for everything else: list (with `web=1` for thumbnails), file manager ops, recycle bin, shares, `cloud_dl`. Writes carry a `bdstoken`, fetched from `/api/loginStatus`.
 diff --git a/README.md b/README.md
-index 3b5164a..e1aedaa 100644
+index d1c5e15..439cd55 100644
 --- a/README.md
 +++ b/README.md
 @@ -46,6 +46,7 @@ macOS 上是 ⌘（Command），其它平台上是 Ctrl；下表写作 Cmd。
@@ -90,10 +90,10 @@ index 3b5164a..e1aedaa 100644
  
  ```bash
 diff --git a/app/app.go b/app/app.go
-index f1849d3..4322c3e 100644
+index 639454e..b9b91f9 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -51,8 +51,15 @@ type App struct {
+@@ -52,8 +52,15 @@ type App struct {
  	passed      time.Time          // when passTime last moved them on
  	gpu         bool               // the window draws on a GPU, so shaders draw at speed
  
@@ -227,7 +227,7 @@ index 7211729..bb03dc0 100644
  	// clipboard holds any; only when it is empty does it open a share link
  	// the system clipboard holds, as it always did.
 diff --git a/app/picker.go b/app/picker.go
-index eb1ed68..cacec78 100644
+index 283f2b0..b4308e1 100644
 --- a/app/picker.go
 +++ b/app/picker.go
 @@ -106,9 +106,11 @@ func (a *App) moveOrCopyAfter(kind dialogKind, files []baidu.File, from, to stri
@@ -278,7 +278,7 @@ index eb1ed68..cacec78 100644
  }
  
 diff --git a/app/recycle.go b/app/recycle.go
-index 483e923..b55752a 100644
+index eae3128..d753c45 100644
 --- a/app/recycle.go
 +++ b/app/recycle.go
 @@ -133,8 +133,19 @@ func (a *App) recycleAct(it baidu.Recycled, purge bool) {
@@ -342,10 +342,10 @@ index eba7597..a325169 100644
  			a.reload(dir)
  		})
 diff --git a/app/session.go b/app/session.go
-index 2241cc6..14f08af 100644
+index 6f26410..831eda3 100644
 --- a/app/session.go
 +++ b/app/session.go
-@@ -276,7 +276,9 @@ func (a *App) onSignedOut() {
+@@ -278,7 +278,9 @@ func (a *App) onSignedOut() {
  	a.dedup = dedupState{}
  	a.shares, a.offline, a.recycle = sharesState{}, offlineState{}, recycleState{}
  	// The file clipboard names one account's paths: another account must

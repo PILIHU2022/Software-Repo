@@ -26,10 +26,10 @@ Subject: [PATCH] Cache the duplicate finder's results against a counted
  17 files changed, 995 insertions(+), 27 deletions(-)
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 45db6ee..3cdcb2b 100644
+index 11f7298..65f133a 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -65,6 +65,12 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -66,6 +66,12 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. Before deleting, it reads the parents' listings again and checks each file still has the scanned fs_id, size and MD5, and that every group keeps a copy; a stale result deletes nothing. The web `filemetas` endpoint is not used to fill in missing hashes.
  
@@ -62,10 +62,10 @@ index 0044437..7eb7eb6 100644
  
  - 不再在窗口获得焦点或登录时自动读取剪贴板，避免剪贴板所有者无响应时 GTK 的同步读取卡住主线程；分享链接改由文件工具栏的链接按钮或 Cmd-V 显式读取。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index e992fac..0a05b2e 100644
+index 46056e1..0e2bf90 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -65,6 +65,12 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -66,6 +66,12 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. Before deleting, it reads the parents' listings again and checks each file still has the scanned fs_id, size and MD5, and that every group keeps a copy; a stale result deletes nothing. The web `filemetas` endpoint is not used to fill in missing hashes.
  
@@ -79,7 +79,7 @@ index e992fac..0a05b2e 100644
  
  **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
 diff --git a/README.md b/README.md
-index 5abeb7c..6143681 100644
+index 62eaadf..2a972a7 100644
 --- a/README.md
 +++ b/README.md
 @@ -21,6 +21,8 @@
@@ -109,10 +109,10 @@ index 5abeb7c..6143681 100644
  | `internal/stream` | 给 mpv 用的本地回环服务，把请求拆成有界的分块 |
  | `internal/pdf` | PDFium（WebAssembly）渲染 |
 diff --git a/app/app.go b/app/app.go
-index d31e863..9242559 100644
+index af3e08b..9c39748 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -74,10 +74,18 @@ type App struct {
+@@ -75,10 +75,18 @@ type App struct {
  	sharesDirty  bool
  	offline      offlineState
  	dedup        dedupState
@@ -135,7 +135,7 @@ index d31e863..9242559 100644
  	// clipRead reads the clipboard on an explicit command (Cmd-V or the
  	// toolbar's link button). Tests swap it to count the reads.
  	clipRead func(*ui.Context) string
-@@ -212,6 +220,7 @@ func (a *App) runQueued(c *ui.Context) {
+@@ -214,6 +222,7 @@ func (a *App) runQueued(c *ui.Context) {
  
  // View builds the window's interface.
  func (a *App) View(c *ui.Context) {
@@ -1109,7 +1109,7 @@ index 227b1bc..9229701 100644
  			a.reload(dir)
  		})
 diff --git a/app/offline.go b/app/offline.go
-index 1f614a9..6652d80 100644
+index f327fb4..ed529f9 100644
 --- a/app/offline.go
 +++ b/app/offline.go
 @@ -42,6 +42,9 @@ func (a *App) loadOffline() {
@@ -1160,7 +1160,7 @@ index 5ac5cff..7211729 100644
  				},
  			})
 diff --git a/app/preview.go b/app/preview.go
-index ad063fa..4a35b8b 100644
+index ff2fa9c..d900251 100644
 --- a/app/preview.go
 +++ b/app/preview.go
 @@ -89,6 +89,15 @@ func (pv *previewState) close() {
@@ -1276,7 +1276,7 @@ index ad063fa..4a35b8b 100644
 +	return false
 +}
 diff --git a/app/recycle.go b/app/recycle.go
-index 26d2822..483e923 100644
+index 2bcb9bd..eae3128 100644
 --- a/app/recycle.go
 +++ b/app/recycle.go
 @@ -130,6 +130,7 @@ func (a *App) recycleAct(it baidu.Recycled, purge bool) {
@@ -1309,7 +1309,7 @@ index a73ffe6..eba7597 100644
  			a.reload(dir)
  		})
 diff --git a/app/session.go b/app/session.go
-index 6f906ed..2241cc6 100644
+index 577b8dc..6f26410 100644
 --- a/app/session.go
 +++ b/app/session.go
 @@ -164,6 +164,9 @@ func (a *App) signedIn(c *baidu.Client, u *baidu.User, fresh bool) {
@@ -1323,7 +1323,7 @@ index 6f906ed..2241cc6 100644
  	})
  	go a.loadProfile(c, u)
 diff --git a/app/transfers.go b/app/transfers.go
-index 48a831f..ccbc77d 100644
+index f0d08c6..2f6d2d9 100644
 --- a/app/transfers.go
 +++ b/app/transfers.go
 @@ -131,6 +131,10 @@ func (a *App) finished(t transfer.Task) {

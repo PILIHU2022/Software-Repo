@@ -29,10 +29,10 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 docs/BACKUP.md
 
 diff --git a/app/app.go b/app/app.go
-index abedb38..2497c12 100644
+index b6b2732..fc623ae 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -69,6 +69,7 @@ type App struct {
+@@ -70,6 +70,7 @@ type App struct {
  	found        searchState
  	xfer         *transfer.Manager
  	updates      updateState // the settings page's 更新 section
@@ -40,7 +40,7 @@ index abedb38..2497c12 100644
  	stream       *stream.Server
  	tuning       bool   // measuring download speeds
  	tuneErr      string // why the last measurement failed
-@@ -215,6 +216,9 @@ func (a *App) Shutdown() {
+@@ -217,6 +218,9 @@ func (a *App) Shutdown() {
  	if a.xfer != nil {
  		a.xfer.Close()
  	}
@@ -1689,10 +1689,10 @@ index 0000000..9771ab9
 +	}
 +}
 diff --git a/app/session.go b/app/session.go
-index 14f08af..913d906 100644
+index 831eda3..3e604bc 100644
 --- a/app/session.go
 +++ b/app/session.go
-@@ -256,11 +256,19 @@ func (a *App) onSignedIn() {
+@@ -258,11 +258,19 @@ func (a *App) onSignedIn() {
  	}
  	a.useSettings()
  	a.maybeTune()
@@ -1820,10 +1820,10 @@ index 365a003..250b4f8 100644
  
  // followSystemFont reports whether the interface follows fontconfig's
 diff --git a/app/settings_page.go b/app/settings_page.go
-index 6588f47..ad39b72 100644
+index 1bab9e0..2a1131b 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
-@@ -495,6 +495,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -506,6 +506,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  					}
  				})
  			})
@@ -1831,7 +1831,7 @@ index 6588f47..ad39b72 100644
  			a.updatesSection(c, t, p)
  			section(c, t, p, "关于", func() {
  				settingRow(c, t, p, "BaiduNetGo", "", "百度网盘的原生桌面客户端", func() {
-@@ -517,6 +518,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -528,6 +529,7 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  	})
  	a.updateDialog(c, t, p)
  	a.accentDialog(c, t, p)

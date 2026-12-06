@@ -13,10 +13,10 @@ Subject: [PATCH] Note the Material 3 Expressive look and the material3
  3 files changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 160e5af..14584a7 100644
+index 1091631..be6fcf2 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -74,7 +74,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -75,7 +75,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Sign-in sources.** The saved session (`internal/auth`) comes first. If there is none, or it has expired, the app migrates the login of another client on this computer (`internal/migrate`): Baidu's own Linux client first (its Electron cookie store, read with a small pure-Go SQLite reader), then BaiduPCS-Go's active account (`internal/pcsimport`, reading `pcs_config.json`). It skips this when the user signed out on purpose (`settings.SkipImport`). The login screen also offers it as a link. Every sign-in is saved at once, and saved again when `Client.Credentials` changes (the uid found, cookies the netdisk rotated; `Client.OnChange`) and on quit.
  
@@ -38,10 +38,10 @@ index d0db857..f80a7aa 100644
  - 框选后用左键单击列表或网格的空白处取消选择，与 Esc 及选择栏的「取消选择」一致；按住 ⌘ 单击空白保留选择（追加语义），单击行 / 瓦片仍照常改选，框选松开本身不会误清。
  - 新增「拖动即移动」：在列表或网格中按住文件 / 文件夹拖动并放到另一个文件夹行、文件夹瓦片或面包屑上即可移动过去，拖动时跟随指针显示半透明卡片（多项显示「N 项」），可投放的目标会高亮；拖到空白处或窗口外取消，同名交给冲突对话框，拖进自身或其子目录会被拒绝。左键拖动项目不再多选。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index c17f7ec..5822e84 100644
+index 9e1cd83..eb640e8 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -74,7 +74,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -75,7 +75,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Sign-in sources.** The saved session (`internal/auth`) comes first. If there is none, or it has expired, the app migrates the login of another client on this computer (`internal/migrate`): Baidu's own Linux client first (its Electron cookie store, read with a small pure-Go SQLite reader), then BaiduPCS-Go's active account (`internal/pcsimport`, reading `pcs_config.json`). It skips this when the user signed out on purpose (`settings.SkipImport`). The login screen also offers it as a link. Every sign-in is saved at once, and saved again when `Client.Credentials` changes (the uid found, cookies the netdisk rotated; `Client.OnChange`) and on quit.
  

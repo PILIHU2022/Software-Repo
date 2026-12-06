@@ -1,0 +1,954 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 21 Nov 2026 11:20:17 +0800
+Subject: [PATCH] Close the review's gaps: abort the Android run when the user
+ cancels the conflict dialog instead of uploading through it, treat a pre-MD5
+ state entry as this app's own cloud copy so the user's edit is not blocked as
+ a conflict (Go and Android), backfill the Android upload time on old
+ encrypted entries so a replaced .gpg is caught later, judge conflicts per
+ netdisk directory rather than per run on Android, and promote x/sys to a
+ direct requirement.
+
+---
+ .../baidunetgo/data/ConflictBridge.kt         |  43 +++--
+ .../baidunetgo/ui/ConflictDialogModel.kt      |   8 +
+ .../ui/components/ConflictDialog.kt           |  18 ++-
+ .../baidunetgo/data/ConflictBridgeTest.kt     |  60 ++++---
+ .../baidunetgo/ui/ConflictDialogModelTest.kt  |   4 +
+ .../pengstem/baidunetgo/ui/ScreenshotTest.kt  |   9 +-
+ .../pengstem/baidunetgo/core/backup/Backup.kt | 151 +++++++++++-------
+ .../baidunetgo/core/backup/BackupTest.kt      | 133 +++++++++++++++
+ android/docs/CORE-API.md                      |  33 ++--
+ docs/BACKUP.md                                |   2 +-
+ go.mod                                        |   2 +-
+ internal/backup/backup.go                     |  17 +-
+ internal/backup/backup_test.go                |  57 +++++++
+ 13 files changed, 417 insertions(+), 120 deletions(-)
+
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/data/ConflictBridge.kt b/android/app/src/main/java/com/pengstem/baidunetgo/data/ConflictBridge.kt
+index b611bc8..3946b8d 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/data/ConflictBridge.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/data/ConflictBridge.kt
+@@ -2,6 +2,7 @@ package com.pengstem.baidunetgo.data
+ 
+ import com.pengstem.baidunetgo.core.backup.BackupConflict
+ import com.pengstem.baidunetgo.core.backup.ConflictAction
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+@@ -26,10 +27,13 @@ data class PendingConflicts(
+  * [com.pengstem.baidunetgo.service.BackupService], and the Compose dialog that
+  * lets the user decide what to do with same-name-but-different-content files.
+  *
+- * The engine suspends in [resolve] until the UI answers ([answer]), the run is
+- * cancelled ([cancel]) or the timeout elapses. Every "no answer" path returns
+- * `null`, which the engine treats as "skip these files without remembering the
+- * decision", so the next foreground run asks again.
++ * The engine suspends in [resolve] until the UI answers ([answer]), the user
++ * cancels the whole run ([cancel]) or the timeout elapses. A missing answer
++ * (invisible UI, timeout, a superseded batch) returns `null`, which the engine
++ * treats as "skip these files without remembering the decision", so the next
++ * foreground run asks again. [cancel] instead makes [resolve] throw a
++ * [CancellationException], which aborts the engine *before* it uploads anything
++ * — pressing 取消（停止本次备份） must not let the rest of the run upload.
+  *
+  * Visibility is tracked from the activity's `onResume`/`onPause`. A run that
+  * reaches a conflict while the UI is not visible (the user left the app, or a
+@@ -91,7 +95,9 @@ class ConflictBridge(
+      * Suspends until the user decides, then returns one action per conflict (in
+      * the same order as [conflicts]). Returns null when the engine should skip
+      * the files without recording anything: the UI is not visible, there is
+-     * nothing to ask, the timeout elapsed or the batch was cancelled/superseded.
++     * nothing to ask, the timeout elapsed, the UI went away or the batch was
++     * superseded. Throws a [CancellationException] when the user pressed
++     * 取消（停止本次备份） ([cancel]), which aborts the whole run before uploads.
+      */
+     suspend fun resolve(kind: RunKind, conflicts: List<BackupConflict>): List<ConflictAction>? {
+         val deferred = CompletableDeferred<List<ConflictAction>?>()
+@@ -121,16 +127,26 @@ class ConflictBridge(
+     }
+ 
+     /** The user pressed 开始上传: [actions] is one entry per conflict. */
+-    fun answer(id: Long, actions: List<ConflictAction>) = finish(id, actions)
++    fun answer(id: Long, actions: List<ConflictAction>) {
++        detach(id)?.complete(actions)
++    }
+ 
+-    /** The user pressed 取消（停止本次备份）, or the run was cancelled elsewhere. */
+-    fun cancel(id: Long) = finish(id, null)
++    /**
++     * The user pressed 取消（停止本次备份）: the waiting [resolve] throws a
++     * [CancellationException] instead of returning `null`, so the engine's
++     * conflict callback aborts the run at once — before the non-conflicting
++     * files are uploaded and their state saved. A `null` answer would mean
++     * "just skip the conflicts and keep going", which is not what 取消 means.
++     */
++    fun cancel(id: Long) {
++        detach(id)?.completeExceptionally(CancellationException(CANCELLED_MESSAGE))
++    }
+ 
+-    private fun finish(id: Long, actions: List<ConflictAction>?) {
+-        val target: CompletableDeferred<List<ConflictAction>?>?
++    /** Removes batch [id] (when it is the current one) and returns its deferred. */
++    private fun detach(id: Long): CompletableDeferred<List<ConflictAction>?>? =
+         synchronized(lock) {
+             val current = request
+-            target = if (current != null && current.id == id) {
++            if (current != null && current.id == id) {
+                 request = null
+                 _pending.value = null
+                 current.deferred
+@@ -138,10 +154,11 @@ class ConflictBridge(
+                 null
+             }
+         }
+-        target?.complete(actions)
+-    }
+ 
+     companion object {
++        /** The [CancellationException] message a cancelled batch carries. */
++        const val CANCELLED_MESSAGE = "备份冲突已取消"
++
+         /**
+          * Ten minutes: long enough for a user who left the dialog open to come
+          * back, short enough that a lost answer cannot block a foreground
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/ConflictDialogModel.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/ConflictDialogModel.kt
+index 2d2e605..70edd1c 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/ConflictDialogModel.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/ConflictDialogModel.kt
+@@ -49,6 +49,14 @@ object ConflictDialogModel {
+     fun fileName(conflict: BackupConflict): String =
+         conflict.relativePath.substringAfterLast('/').ifBlank { conflict.relativePath }
+ 
++    /**
++     * The path line under the file name, or null when it would only repeat the
++     * name (a top-level file, `relativePath == fileName`): the row then shows
++     * one title line, like the desktop 备份冲突 modal.
++     */
++    fun subtitle(conflict: BackupConflict): String? =
++        conflict.relativePath.takeIf { it != fileName(conflict) }
++
+     /**
+      * The first [length] characters of an MD5 for the row's subtitle ("—" when
+      * the engine could not compute one, e.g. a cloud copy without a hash).
+diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/ConflictDialog.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/ConflictDialog.kt
+index ff2f4b0..28ed6bb 100644
+--- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/ConflictDialog.kt
++++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/components/ConflictDialog.kt
+@@ -141,13 +141,17 @@ private fun ConflictRow(
+                     maxLines = 1,
+                     overflow = TextOverflow.Ellipsis,
+                 )
+-                Text(
+-                    text = conflict.relativePath,
+-                    style = MaterialTheme.typography.bodySmall,
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    maxLines = 1,
+-                    overflow = TextOverflow.Ellipsis,
+-                )
++                // Only nested files get the path line: for a top-level file it
++                // would repeat the name above it.
++                ConflictDialogModel.subtitle(conflict)?.let { path ->
++                    Text(
++                        text = path,
++                        style = MaterialTheme.typography.bodySmall,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis,
++                    )
++                }
+             }
+             ExpressiveSegmentedRow(
+                 options = listOf(
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/data/ConflictBridgeTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/data/ConflictBridgeTest.kt
+index bc1d1ec..f643a44 100644
+--- a/android/app/src/test/java/com/pengstem/baidunetgo/data/ConflictBridgeTest.kt
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/data/ConflictBridgeTest.kt
+@@ -2,7 +2,9 @@ package com.pengstem.baidunetgo.data
+ 
+ import com.pengstem.baidunetgo.core.backup.BackupConflict
+ import com.pengstem.baidunetgo.core.backup.ConflictAction
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.launch
+@@ -14,9 +16,10 @@ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ /**
+- * The backup-conflict bridge: an invisible UI (or a timeout, or a cancel) makes
+- * the engine skip without remembering, an answer reaches the waiting engine in
+- * the same order, and every path clears the published batch.
++ * The backup-conflict bridge: an invisible UI (or a timeout) makes the engine
++ * skip without remembering, an answer reaches the waiting engine in the same
++ * order, and 取消 makes the wait throw a [CancellationException] so the engine
++ * aborts before uploading anything. Every path clears the published batch.
+  *
+  * Pure JVM: [ConflictBridge] is plain kotlinx.coroutines, no Android involved.
+  */
+@@ -38,14 +41,20 @@ class ConflictBridgeTest {
+             encrypted = false,
+         )
+ 
+-    /** Runs [ConflictBridge.resolve] on another thread and returns its deferred result. */
+-    private fun kotlinx.coroutines.CoroutineScope.startResolve(
++    /**
++     * Runs [ConflictBridge.resolve] on another thread and returns its outcome.
++     * The result is wrapped so a cancellation raised by 取消 does not cancel the
++     * test coroutine before the assertion runs.
++     */
++    private fun CoroutineScope.startResolve(
+         bridge: ConflictBridge,
+         conflicts: List<BackupConflict>,
+         kind: RunKind = RunKind.Folder,
+-    ): CompletableDeferred<List<ConflictAction>?> {
+-        val outcome = CompletableDeferred<List<ConflictAction>?>()
+-        launch(Dispatchers.Default) { outcome.complete(bridge.resolve(kind, conflicts)) }
++    ): CompletableDeferred<Result<List<ConflictAction>?>> {
++        val outcome = CompletableDeferred<Result<List<ConflictAction>?>>()
++        launch(Dispatchers.Default) {
++            outcome.complete(runCatching { bridge.resolve(kind, conflicts) })
++        }
+         return outcome
+     }
+ 
+@@ -68,7 +77,7 @@ class ConflictBridgeTest {
+     }
+ 
+     @Test
+-    fun answerReachesTheEngineAndClearsTheBatch() = runBlocking {
++    fun answerReachesTheEngineRowByRowAndClearsTheBatch() = runBlocking {
+         val bridge = ConflictBridge()
+         bridge.setVisible(true)
+         val outcome = startResolve(bridge, listOf(conflict("a.jpg"), conflict("b.jpg")))
+@@ -78,15 +87,16 @@ class ConflictBridgeTest {
+         assertEquals(2, pending.conflicts.size)
+         assertEquals("a.jpg", pending.conflicts[0].relativePath)
+ 
++        // Per-row answers keep the order of the batch.
+         bridge.answer(pending.id, listOf(ConflictAction.Overwrite, ConflictAction.Skip))
+ 
+-        val actions = withTimeout(5_000) { outcome.await() }
++        val actions = withTimeout(5_000) { outcome.await() }.getOrThrow()
+         assertEquals(listOf(ConflictAction.Overwrite, ConflictAction.Skip), actions)
+         assertNull(bridge.pending.value)
+     }
+ 
+     @Test
+-    fun cancelReleasesTheEngineWithNoDecisionAndClearsTheBatch() = runBlocking {
++    fun cancelAbortsTheEngineWithCancellationAndClearsTheBatch() = runBlocking {
+         val bridge = ConflictBridge()
+         bridge.setVisible(true)
+         val outcome = startResolve(bridge, listOf(conflict("a.jpg")))
+@@ -94,7 +104,11 @@ class ConflictBridgeTest {
+         val pending = withTimeout(5_000) { bridge.pending.first { it != null } }!!
+         bridge.cancel(pending.id)
+ 
+-        assertNull(withTimeout(5_000) { outcome.await() })
++        // A null answer would only skip the conflicts and keep uploading; 取消
++        // must abort the run, so resolve throws instead.
++        val failure = withTimeout(5_000) { outcome.await() }.exceptionOrNull()
++        assertTrue("expected CancellationException, got $failure", failure is CancellationException)
++        assertEquals(ConflictBridge.CANCELLED_MESSAGE, failure?.message)
+         assertNull(bridge.pending.value)
+     }
+ 
+@@ -105,10 +119,10 @@ class ConflictBridgeTest {
+         val outcome = startResolve(bridge, listOf(conflict("a.jpg")))
+         withTimeout(5_000) { bridge.pending.first { it != null } }
+ 
+-        // onPause: the dialog is gone, the engine must not wait for it.
++        // onPause: the dialog is gone, the engine skips without remembering.
+         bridge.setVisible(false)
+ 
+-        assertNull(withTimeout(5_000) { outcome.await() })
++        assertNull(withTimeout(5_000) { outcome.await() }.getOrThrow())
+         assertNull(bridge.pending.value)
+     }
+ 
+@@ -132,8 +146,11 @@ class ConflictBridgeTest {
+         // Still published: the stale answer must not dismiss the real question.
+         assertEquals(pending.id, bridge.pending.value?.id)
+ 
+-        bridge.cancel(pending.id)
+-        assertNull(withTimeout(5_000) { outcome.await() })
++        bridge.answer(pending.id, listOf(ConflictAction.Skip))
++        assertEquals(
++            listOf(ConflictAction.Skip),
++            withTimeout(5_000) { outcome.await() }.getOrThrow(),
++        )
+         assertNull(bridge.pending.value)
+     }
+ 
+@@ -149,11 +166,14 @@ class ConflictBridgeTest {
+             bridge.pending.first { it != null && it.id != firstPending.id }
+         }!!
+ 
+-        // The replaced wait gets null; the new batch is the one on screen.
+-        assertNull(withTimeout(5_000) { first.await() })
++        // The replaced wait is skipped (null); the new batch is the one on screen.
++        assertNull(withTimeout(5_000) { first.await() }.getOrThrow())
+         assertTrue(secondPending.id > firstPending.id)
+ 
+-        bridge.cancel(secondPending.id)
+-        assertNull(withTimeout(5_000) { second.await() })
++        bridge.answer(secondPending.id, listOf(ConflictAction.Overwrite))
++        assertEquals(
++            listOf(ConflictAction.Overwrite),
++            withTimeout(5_000) { second.await() }.getOrThrow(),
++        )
+     }
+ }
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/ui/ConflictDialogModelTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/ui/ConflictDialogModelTest.kt
+index ce89154..ae448a0 100644
+--- a/android/app/src/test/java/com/pengstem/baidunetgo/ui/ConflictDialogModelTest.kt
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/ui/ConflictDialogModelTest.kt
+@@ -3,6 +3,7 @@ package com.pengstem.baidunetgo.ui
+ import com.pengstem.baidunetgo.core.backup.BackupConflict
+ import com.pengstem.baidunetgo.core.backup.ConflictAction
+ import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
+ import org.junit.Test
+ 
+ /**
+@@ -80,6 +81,9 @@ class ConflictDialogModelTest {
+     fun rowLabelsNameTheFileAndShortenTheHash() {
+         val nested = conflict("2024/旅行/照片.jpg")
+         assertEquals("照片.jpg", ConflictDialogModel.fileName(nested))
++        // Nested files get a path line; a top-level file must not repeat its name.
++        assertEquals("2024/旅行/照片.jpg", ConflictDialogModel.subtitle(nested))
++        assertNull(ConflictDialogModel.subtitle(conflict("说明.txt")))
+         assertEquals("abcdef012345", ConflictDialogModel.md5Prefix(nested.localMd5))
+         assertEquals("—", ConflictDialogModel.md5Prefix(""))
+         assertEquals("—", ConflictDialogModel.md5Prefix("   "))
+diff --git a/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt b/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt
+index 12c70f7..3117798 100644
+--- a/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt
++++ b/android/app/src/test/java/com/pengstem/baidunetgo/ui/ScreenshotTest.kt
+@@ -507,8 +507,10 @@ class ScreenshotTest {
+     }
+ 
+     /**
+-     * 备份冲突: three same-name files whose cloud copies differ, each row on the
+-     * safe default 跳过, with one encrypted file explaining the .gpg ciphertext.
++     * 备份冲突: two same-name files whose cloud copies differ, each row on the
++     * safe default 跳过. The nested photo shows the path line and an encrypted
++     * one explains the .gpg ciphertext; the top-level file shows only its name,
++     * like the desktop modal (the path would just repeat it).
+      */
+     @Test
+     fun conflictDialogLight() = dialog("conflict-dialog-light", dark = false) {
+@@ -518,8 +520,7 @@ class ScreenshotTest {
+                 kind = RunKind.Folder,
+                 conflicts = listOf(
+                     conflict("2024/06/杭州.jpg"),
+-                    conflict("2024/06/西湖.jpg", encrypted = true),
+-                    conflict("文档/报销.pdf"),
++                    conflict("说明.txt", encrypted = true),
+                 ),
+             ),
+             onAnswer = {},
+diff --git a/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Backup.kt b/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Backup.kt
+index b1dfaf4..ecd429a 100644
+--- a/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Backup.kt
++++ b/android/core/src/main/kotlin/com/pengstem/baidunetgo/core/backup/Backup.kt
+@@ -111,16 +111,19 @@ object Backup {
+         // compared with the cached remote MD5s: an addition, deletion or change
+         // means the cloud copy moved on since the last run, so the cache is
+         // refreshed to what is there now (see [remoteIndex]). A folder that does
+-        // not exist yet lists as empty; a listing that fails for another reason
+-        // (``null``) leaves the cache as it was, so a transient error cannot wipe
+-        // it. Only a listing that was actually read can tell a conflict: with the
+-        // cached MD5s alone the run falls back to the plain incremental rules.
+-        val freshRemotes = withContext(Dispatchers.IO) { remoteIndex(api, remoteRoot) }
++        // not exist yet lists as empty. A directory whose listing fails for
++        // another reason is left out of the index, so the files below it keep the
++        // plain incremental rules (no conflict) while the files of every
++        // directory that was read are still judged; and because the listing was
++        // incomplete, the cached remote MD5s are left as they were, so a
++        // transient error cannot wipe them. Only a directory actually read can
++        // tell a conflict.
++        val index = withContext(Dispatchers.IO) { remoteIndex(api, remoteRoot) }
+         val remoteMd5 = ConcurrentHashMap<String, String>(
+-            freshRemotes?.mapValues { it.value.md5 } ?: previousState.remoteMd5,
++            if (index.complete) index.files.mapValues { it.value.md5 } else previousState.remoteMd5,
+         )
+-        val remotes: Map<String, RemoteInfo> = freshRemotes ?: emptyMap()
+-        val listingFresh = freshRemotes != null
++        val remotes: Map<String, RemoteInfo> = index.files
++        val listedDirs: Set<String> = index.listedDirs
+ 
+         val uploaded = AtomicInteger()
+         val skipped = AtomicInteger()
+@@ -163,7 +166,7 @@ object Backup {
+                     config = config,
+                     label = label,
+                     remoteRoot = remoteRoot,
+-                    listingFresh = listingFresh,
++                    listedDirs = listedDirs,
+                     entries = entries,
+                     remotes = remotes,
+                     decisions = decisions,
+@@ -288,39 +291,67 @@ object Backup {
+     }
+ 
+     /**
+-     * A recursive `remotePath -> RemoteInfo` index of [root]'s subtree.
++     * One run's recursive listing of the backup folder: what it found, which
++     * directories it managed to read, and whether it read them all.
++     */
++    private class RemoteIndex(
++        /** `remotePath -> RemoteInfo` for the files of every directory read. */
++        val files: Map<String, RemoteInfo>,
++        /** The directories whose listing succeeded; a conflict is only judged in one of them. */
++        val listedDirs: Set<String>,
++        /** Whether every directory of the subtree could be listed. */
++        val complete: Boolean,
++    )
++
++    /**
++     * The recursive index of [root]'s subtree for one run.
+      *
+-     * Returns an empty map when [root] does not exist (a first run, or a folder
+-     * that a failed upload never made), so a run always has a usable index.
+-     * Returns `null` when a listing fails for any other reason, so the caller can
+-     * keep the cached MD5s instead of wiping them over a transient error.
++     * A folder that does not exist (a first run, or a folder that a failed upload
++     * never made) lists as empty, so a run always has a usable index. A directory
++     * whose listing fails for another reason is left out of
++     * [RemoteIndex.listedDirs] and nothing below it is indexed, but its siblings
++     * are still read: a transient failure only costs conflict detection under that
++     * directory. [RemoteIndex.complete] is then `false`, so the caller keeps the
++     * cached MD5s instead of wiping them.
+      */
+-    private suspend fun remoteIndex(api: Netdisk, root: String): Map<String, RemoteInfo>? {
+-        val out = HashMap<String, RemoteInfo>()
+-        return if (walkRemote(api, root, out)) out else null
++    private suspend fun remoteIndex(api: Netdisk, root: String): RemoteIndex {
++        val files = HashMap<String, RemoteInfo>()
++        val listed = HashSet<String>()
++        val complete = walkRemote(api, root, files, listed)
++        return RemoteIndex(files = files, listedDirs = listed, complete = complete)
+     }
+ 
+     private suspend fun walkRemote(
+         api: Netdisk,
+         dir: String,
+         out: MutableMap<String, RemoteInfo>,
++        listed: MutableSet<String>,
+     ): Boolean {
+         val entries = try {
+             api.list(dir, 1, 1000)
+         } catch (e: NotLoggedInException) {
+             throw e
+         } catch (e: BaiduException) {
+-            // A folder that does not exist (yet) simply lists as empty.
+-            return if (e.errno in MissingDirErrnos) true else false
++            // A folder that does not exist (yet) lists as empty, which is as good
++            // as a listing: nothing is below it.
++            if (e.errno in MissingDirErrnos) {
++                listed += dir
++                return true
++            }
++            return false
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Exception) {
+             return false
+         }
++        listed += dir
++        var complete = true
+         for (entry in entries) {
+             val child = joinPath(dir, entry.name)
+             if (entry.isDir) {
+-                if (!walkRemote(api, child, out)) return false
++                // Keep reading the siblings of a directory that failed, so one bad
++                // nested folder does not blind the rest of the tree.
++                if (!walkRemote(api, child, out, listed)) complete = false
+             } else {
+                 out[child] = RemoteInfo(
+                     md5 = entry.md5,
+@@ -330,7 +361,7 @@ object Backup {
+                 )
+             }
+         }
+-        return true
++        return complete
+     }
+ 
+     /** The netdisk errnos that mean "this folder does not exist". */
+@@ -382,7 +413,7 @@ private class Scanner(
+     private val config: BackupConfig,
+     private val label: String,
+     private val remoteRoot: String,
+-    private val listingFresh: Boolean,
++    private val listedDirs: Set<String>,
+     private val entries: MutableMap<String, StateEntry>,
+     private val remotes: Map<String, RemoteInfo>,
+     private val decisions: MutableMap<String, ConflictDecision>,
+@@ -427,6 +458,7 @@ private class Scanner(
+                 else -> remoteInfo.md5.isEmpty() || remoteInfo.md5 == previous.md5
+             }
+             if (consistent) {
++                backfillUploadedAt(key, previous, remoteInfo)
+                 skip()
+                 return Inspection.Done
+             }
+@@ -448,23 +480,26 @@ private class Scanner(
+             return Inspection.Done
+         }
+ 
+-        val alreadyThere = if (config.encrypt) {
+-            previous != null &&
++        if (config.encrypt) {
++            if (previous != null &&
+                 previous.md5 == localMd5 &&
+                 remoteInfo != null &&
+                 encryptedCopyIsOurs(previous, remoteInfo)
+-        } else {
+-            remoteInfo != null && remoteInfo.md5.isNotEmpty() && remoteInfo.md5 == localMd5
+-        }
+-        if (alreadyThere) {
++            ) {
++                backfillUploadedAt(key, previous, remoteInfo)
++                skip()
++                return Inspection.Done
++            }
++        } else if (remoteInfo != null && remoteInfo.md5.isNotEmpty() && remoteInfo.md5 == localMd5) {
+             skip()
+             return Inspection.Done
+         }
+ 
+-        // Only a listing read in this run can tell whose cloud copy this is. With
+-        // the cached MD5s only (a failed listing), the run keeps the old
+-        // incremental rules and reports no conflict.
+-        val conflict = if (listingFresh && remoteInfo != null) {
++        // Only a directory this run actually listed can tell whose cloud copy this
++        // is: a file under a directory whose listing failed keeps the old
++        // incremental rules and is uploaded without a conflict, while a failure in
++        // one nested folder does not blind the rest of the tree.
++        val conflict = if (remoteInfo != null && remoteDirOf(remote) in listedDirs) {
+             conflictOf(sourceFile, remote, previous, remoteInfo, localMd5)
+         } else {
+             null
+@@ -515,9 +550,14 @@ private class Scanner(
+     ): BackupConflict? {
+         val ours = if (!config.encrypt) {
+             if (remoteInfo.md5.isEmpty() || remoteInfo.md5 == localMd5) return null
++            // An entry for this same remote path is this app's own copy: either its
++            // recorded MD5 matches the cloud's, or the entry predates MD5s (an old
++            // state file), where the same remote path is all the evidence there is.
++            // Treating such an entry as someone else's would block the user's own
++            // edit behind a conflict.
+             previous != null &&
+-                previous.md5 == remoteInfo.md5 &&
+-                (previous.remote.isEmpty() || previous.remote == remote)
++                (previous.remote.isEmpty() || previous.remote == remote) &&
++                (previous.md5.isEmpty() || previous.md5 == remoteInfo.md5)
+         } else {
+             previous != null &&
+                 previous.remote == remote &&
+@@ -550,15 +590,33 @@ private class Scanner(
+      * entry predates upload times (`uploadedAt == 0`), or the cloud copy is not more
+      * than [OwnUploadGraceMillis] newer than the recorded upload (the netdisk's
+      * `server_mtime` has second precision and may lead the recorded time slightly).
+-     * A cloud copy that is newer than that may have been written by another device
+-     * — or by this app on another device — and must be treated as a true conflict
+-     * rather than skipped, even when the local file itself is unchanged.
++     * An entry from before upload times were recorded is trusted for one run only:
++     * the scan backfills its [StateEntry.uploadedAt] (see [backfillUploadedAt]), so
++     * a cloud copy replaced after that is caught. A cloud copy that is newer than
++     * the recorded upload may have been written by another device — or by this app
++     * on another device — and must be treated as a true conflict rather than
++     * skipped, even when the local file itself is unchanged.
+      */
+     private fun encryptedCopyIsOurs(previous: StateEntry, remoteInfo: RemoteInfo): Boolean =
+         remoteInfo.modified == 0L ||
+             previous.uploadedAt == 0L ||
+             remoteInfo.modified * 1000 <= previous.uploadedAt + OwnUploadGraceMillis
+ 
++    /**
++     * Gives an encrypted entry written before [StateEntry.uploadedAt] existed a
++     * recorded upload time, so the encrypted conflict rule covers it from the next
++     * run on: an old entry is trusted once (its first run still skips), and from
++     * then on a cloud `.gpg` newer than that time is somebody else's copy. The
++     * cloud copy's own `server_mtime` is the closest available estimate; when the
++     * listing gave none, the clock stands in. Entries that already have a time,
++     * and unencrypted runs, are left untouched.
++     */
++    private fun backfillUploadedAt(key: String, previous: StateEntry, remoteInfo: RemoteInfo?) {
++        if (!config.encrypt || previous.uploadedAt != 0L) return
++        val at = remoteInfo?.modified?.times(1_000L)?.takeIf { it > 0 } ?: System.currentTimeMillis()
++        entries[key] = previous.copy(uploadedAt = at)
++    }
++
+     private fun fail(sourceFile: SourceFile, remote: String, e: Exception) {
+         failed.incrementAndGet()
+         errors += "${sourceFile.relativePath}：${e.message ?: e.javaClass.simpleName}"
+@@ -642,25 +700,6 @@ private class Uploader(
+         }
+     }
+ 
+-    /**
+-     * Whether an encrypted cloud copy described by [remoteInfo] can be this app's
+-     * own last upload of [previous]'s file.
+-     *
+-     * The ciphertext's MD5 says nothing about the source, so the only signal the
+-     * listing gives is the copy's modification time against the upload the state
+-     * recorded: it is this app's own when the listing gave no time at all (`0`), the
+-     * entry predates upload times (`uploadedAt == 0`), or the cloud copy is not more
+-     * than [OwnUploadGraceMillis] newer than the recorded upload (the netdisk's
+-     * `server_mtime` has second precision and may lead the recorded time slightly).
+-     * A cloud copy that is newer than that may have been written by another device
+-     * — or by this app on another device — and must be treated as a true conflict
+-     * rather than skipped, even when the local file itself is unchanged.
+-     */
+-    private fun encryptedCopyIsOurs(previous: StateEntry, remoteInfo: RemoteInfo): Boolean =
+-        remoteInfo.modified == 0L ||
+-            previous.uploadedAt == 0L ||
+-            remoteInfo.modified * 1000 <= previous.uploadedAt + OwnUploadGraceMillis
+-
+     private fun fail(sourceFile: SourceFile, remote: String, e: Exception) {
+         failed.incrementAndGet()
+         errors += "${sourceFile.relativePath}：${e.message ?: e.javaClass.simpleName}"
+diff --git a/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt b/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt
+index 94ad3f6..7ed94ec 100644
+--- a/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt
++++ b/android/core/src/test/kotlin/com/pengstem/baidunetgo/core/backup/BackupTest.kt
+@@ -788,6 +788,135 @@ class BackupTest {
+         assertTrue(store.load().decisions.isEmpty())
+     }
+ 
++    @Test
++    fun oldEncryptedEntryGetsItsUploadTimeBackfilledAndThenCatchesAReplacement() = runBlocking {
++        val root = tmp.newFolder("加密旧条目")
++        val local = writeFile(root, "secret.bin", "top secret".toByteArray())
++        val fake = FakeNetdisk()
++        val store = store("state.json")
++        val config = BackupConfig(dest = "/备份", remoteName = "加密旧条目", encrypt = true)
++        val remote = "/备份/加密旧条目/secret.bin.gpg"
++        val key = "加密旧条目|secret.bin"
++        val source = FolderSource(root)
++
++        assertEquals(1, Backup.run(fake, source, config, store, passphrase).uploaded)
++        val originalModified = fake.remoteModified.getValue(remote)
++
++        // An entry written before upload times were recorded: uploadedAt = 0.
++        val old = store.load()
++        store.save(
++            old.copy(entries = old.entries + (key to old.entries.getValue(key).copy(uploadedAt = 0))),
++        )
++
++        // (a) The unchanged run still skips, and stamps the cloud copy's time so the
++        // encrypted rule applies from now on.
++        val quiet = Resolver { listOf(ConflictAction.Skip) }
++        val skipped = Backup.run(
++            fake, source, config, store, passphrase,
++            resolveConflicts = { quiet.resolve(it) },
++        )
++        assertTrue("an unchanged old entry must still skip", quiet.calls.isEmpty())
++        assertEquals(1, skipped.skipped)
++        assertEquals(0, skipped.conflicts)
++        assertEquals(1, fake.uploads.size)
++        assertEquals(
++            "the cloud copy's mtime backfills the entry",
++            originalModified * 1000,
++            store.load().entries.getValue(key).uploadedAt,
++        )
++
++        // (b) The cloud .gpg is replaced at a newer mtime and the local file changes:
++        // the backfilled time makes the scan hash it and ask instead of overwriting.
++        local.writeText("top secret, but longer")
++        local.setLastModified(local.lastModified() + 60_000)
++        val otherCiphertext = randomBytes(96)
++        fake.files[remote] = otherCiphertext
++        fake.remoteModified[remote] = originalModified + 3_600
++        val resolver = Resolver { listOf(ConflictAction.Skip) }
++        val result = Backup.run(
++            fake, source, config, store, passphrase,
++            resolveConflicts = { resolver.resolve(it) },
++        )
++        assertEquals(1, resolver.calls.size)
++        val conflict = resolver.calls.single().single()
++        assertTrue(conflict.encrypted)
++        assertEquals(md5(otherCiphertext), conflict.remoteMd5)
++        assertEquals(1, result.conflicts)
++        assertEquals(1, result.conflictSkipped)
++        assertEquals(0, result.uploaded)
++        assertArrayEquals("the other device's copy is kept", otherCiphertext, fake.files[remote])
++    }
++
++    @Test
++    fun preMd5EntryWithOurOwnCloudCopyIsNotAConflict() = runBlocking {
++        val root = tmp.newFolder("旧条目")
++        val local = writeFile(root, "a.txt", "first".toByteArray())
++        val fake = FakeNetdisk()
++        val store = store("state.json")
++        val config = BackupConfig(dest = "/备份", remoteName = "旧条目")
++        val remote = "/备份/旧条目/a.txt"
++        val key = "旧条目|a.txt"
++
++        assertEquals(1, Backup.run(fake, FolderSource(root), config, store, null).uploaded)
++
++        // An entry from before the state recorded MD5s: unknown md5, same remote path.
++        val old = store.load()
++        store.save(old.copy(entries = old.entries + (key to old.entries.getValue(key).copy(md5 = ""))))
++
++        // The local file is edited; the cloud still holds this app's own old upload.
++        local.writeText("first, but longer")
++        local.setLastModified(local.lastModified() + 60_000)
++
++        val resolver = Resolver { listOf(ConflictAction.Skip) }
++        val result = Backup.run(
++            fake, FolderSource(root), config, store, null,
++            resolveConflicts = { resolver.resolve(it) },
++        )
++        assertTrue("our own cloud copy behind a pre-MD5 entry is not a conflict", resolver.calls.isEmpty())
++        assertEquals(0, result.conflicts)
++        assertEquals(1, result.uploaded)
++        assertEquals("first, but longer", String(fake.files[remote]!!))
++    }
++
++    @Test
++    fun aFailedNestedListingOnlyDisablesConflictsUnderThatDirectory() = runBlocking {
++        val root = tmp.newFolder("部分失败")
++        writeFile(root, "a.txt", "local a".toByteArray())
++        writeFile(root, "bad/b.txt", "local b".toByteArray())
++        val fake = FakeNetdisk()
++        val conflict = "/备份/部分失败/a.txt"
++        val underFailed = "/备份/部分失败/bad/b.txt"
++        fake.dirs += "/备份"
++        fake.dirs += "/备份/部分失败"
++        fake.dirs += "/备份/部分失败/bad"
++        fake.files[conflict] = "cloud a".toByteArray()
++        fake.files[underFailed] = "cloud b".toByteArray()
++        fake.remoteModified[conflict] = CloudModifiedSeconds
++        fake.remoteModified[underFailed] = CloudModifiedSeconds
++        // The recursive index fails to read the nested directory once; the rest of
++        // the tree, including its own listing, is fine.
++        fake.failOnceListing += "/备份/部分失败/bad"
++        val store = store("state.json")
++        val config = BackupConfig(dest = "/备份", remoteName = "部分失败")
++        val resolver = Resolver { listOf(ConflictAction.Skip) }
++
++        val result = Backup.run(
++            fake, FolderSource(root), config, store, null,
++            resolveConflicts = { resolver.resolve(it) },
++        )
++
++        assertEquals(1, result.conflicts)
++        assertEquals(1, result.conflictSkipped)
++        assertEquals(1, result.uploaded)
++        assertEquals(0, result.failed)
++        val asked = resolver.calls.single()
++        assertEquals("only the listed directory's conflict is asked about", 1, asked.size)
++        assertEquals("a.txt", asked.single().relativePath)
++        assertArrayEquals("a skip keeps the listed directory's cloud copy", "cloud a".toByteArray(), fake.files[conflict])
++        assertEquals("the file under the unread directory is uploaded", "local b", String(fake.files[underFailed]!!))
++        assertEquals(listOf(underFailed), fake.uploads.toList())
++    }
++
+     @Test
+     fun withoutAResolverConflictsAreSkippedButNotRemembered() = runBlocking {
+         val f = conflictFixture()
+@@ -964,6 +1093,9 @@ class BackupTest {
+         val mkdirCalls: MutableList<String> = Collections.synchronizedList(ArrayList())
+         val uploads: MutableList<String> = Collections.synchronizedList(ArrayList())
+ 
++        /** Directories whose next listing fails once (a transient error). */
++        val failOnceListing: MutableSet<String> = ConcurrentHashMap.newKeySet()
++
+         @Volatile
+         var failOn: (String) -> Boolean = { false }
+ 
+@@ -976,6 +1108,7 @@ class BackupTest {
+         private val ids = AtomicLong(1000)
+ 
+         override suspend fun list(dir: String, page: Int, pageSize: Int): List<RemoteFile> {
++            if (failOnceListing.remove(dir)) throw BaiduException("读取目录失败：模拟的失败", 0)
+             if (dir !in dirs) throw BaiduException("读取目录失败：文件不存在", -9)
+             val out = ArrayList<RemoteFile>()
+             // Immediate sub-directories, so the engine's recursive index can
+diff --git a/android/docs/CORE-API.md b/android/docs/CORE-API.md
+index b35ff4f..3634718 100644
+--- a/android/docs/CORE-API.md
++++ b/android/docs/CORE-API.md
+@@ -336,20 +336,25 @@ A run is two phases, so nothing is overwritten before the caller has decided: it
+ first walks the source (quick state skip, then MD5, in parallel), and only then asks
+ `resolveConflicts` about the *true conflicts* — a same-named cloud file that is not
+ this app's last upload of the local file. Uploads of everything else (and of the
+-overwrites) follow. A conflict is only judged when this run read the backup folder's
+-recursive listing; a failed listing falls back to the cached MD5s and the plain
+-incremental rules, reporting no conflict. Unencrypted, the cloud copy is this app's
+-own when the state entry for that remote path has the cloud MD5 — a different cloud
+-MD5 is another device's copy (a true conflict); an empty remote MD5 cannot be
+-compared and is never a conflict. Encrypted, ciphertext MD5s say nothing about the
+-source, so the state's remote path plus `uploadedAt` decide: the copy is this app's
+-own when the state has an entry for the same path and the cloud copy's
+-`server_mtime` is at most 10 minutes later than the recorded upload (the netdisk's
+-times have second precision and can lag; `uploadedAt = 0` — an entry from before
+-the field existed — also counts as this app's own). So an encrypted file whose
+-local copy is unchanged is still hashed and offered as a conflict when the cloud
+-`.gpg`'s mtime is newer than that — a copy another device replaced — while an
+-unchanged cloud copy keeps taking the fast state skip. A `Skip` is stored in
++overwrites) follow. A conflict is only judged for a file whose remote directory this
++run actually listed: a directory whose listing failed is left out of the index, so
++the files below it fall back to the plain incremental rules and report no conflict,
++while a failure in one nested folder does not blind the rest of the tree (the cached
++`remoteMd5` is refreshed only when every directory was read). Unencrypted, the cloud
++copy is this app's own when the state entry for that remote path has the cloud MD5 —
++a different cloud MD5 is another device's copy (a true conflict); an empty remote
++MD5 cannot be compared and is never a conflict, and an entry from before the state
++recorded MD5s counts as this app's own when its remote path matches, so an old state
++file cannot turn the user's own edit into a conflict. Encrypted, ciphertext MD5s say
++nothing about the source, so the state's remote path plus `uploadedAt` decide: the
++copy is this app's own when the state has an entry for the same path and the cloud
++copy's `server_mtime` is at most 10 minutes later than the recorded upload (the
++netdisk's times have second precision and can lag; `uploadedAt = 0` — an entry from
++before the field existed — also counts as this app's own, and that first skip
++backfills `uploadedAt` with the cloud copy's mtime, so the rule applies from then
++on). So an encrypted file whose local copy is unchanged is still hashed and offered
++as a conflict when the cloud `.gpg`'s mtime is newer than that — a copy another
++device replaced — while an unchanged cloud copy keeps taking the fast state skip. A `Skip` is stored in
+ `BackupState.decisions` keyed `"<label>|<relativePath>"` with the conflict's
+ `remote`, `localMd5`, `remoteMd5`, `remoteSize`, `remoteModified` and `encrypted`;
+ a later run skips that file silently (counting it in `conflicts` and
+diff --git a/docs/BACKUP.md b/docs/BACKUP.md
+index cd9172a..10bd8e2 100644
+--- a/docs/BACKUP.md
++++ b/docs/BACKUP.md
+@@ -28,7 +28,7 @@
+ 上传前，如果网盘上同一个路径已经有一个文件，而它**不是本机上次上传的那一份**（列表里的 MD5 与状态记录的对不上；加密备份则看云端 `.gpg` 的修改时间是否晚于本机上次上传的时间），就直接覆盖会丢掉别人的改动，所以先弹「备份冲突」：
+ 
+ - 列出每一个冲突文件，本机一侧显示大小、修改时间、创建时间（文件系统支持时）与 MD5 前 12 位，云端一侧显示大小、创建时间、修改时间与 MD5 前 12 位；加密备份的云端 MD5 是 `.gpg` 密文的，会注明「.gpg 密文」，无法和本机明文的 MD5 直接比较，只能看大小与时间。
+-- 每一行单独选「覆盖」（上传本机版本）或「跳过」（保留云端版本），也可以「全部覆盖」「全部跳过」，默认是**跳过**；「取消」会停止整次备份，什么都不写。
++- 每一行单独选「覆盖」（上传本机版本）或「跳过」（保留云端版本），也可以「全部覆盖」「全部跳过」，默认是**跳过**；「取消」会停止整次备份，不再上传任何文件（已上传完的文件保留，状态照常保存）。
+ - 选「跳过」的决定会记进状态文件的 `decisions`，只要本机文件与云端副本都没变，下次运行不再询问；本机内容或云端文件任意一侧变了，就会重新询问。选「覆盖」则正常上传，并清掉这条决定。
+ - 本机自己改过的文件（云端仍是本机上次上传的那份）不算冲突，按增量直接覆盖上传，不会弹窗。
+ - Android 在后台（WorkManager 周期任务、界面不可见）遇到冲突时一律跳过且**不记忆**，等下次打开应用在前台运行时再询问；桌面自动备份在应用内运行，正常弹窗。
+diff --git a/go.mod b/go.mod
+index 8a2ac1b..e632efc 100644
+--- a/go.mod
++++ b/go.mod
+@@ -9,6 +9,7 @@ require (
+ 	github.com/klippa-app/go-pdfium v1.21.3
+ 	github.com/qjfoidnh/BaiduPCS-Go v0.0.0-20260909034501-1b9131817aaf
+ 	github.com/qjfoidnh/baidu-tools v1.2.0
++	golang.org/x/sys v0.48.0
+ 	golang.org/x/text v0.43.0
+ )
+ 
+@@ -44,7 +45,6 @@ require (
+ 	golang.org/x/image v0.46.0 // indirect
+ 	golang.org/x/net v0.59.0 // indirect
+ 	golang.org/x/sync v0.24.0 // indirect
+-	golang.org/x/sys v0.48.0 // indirect
+ 	google.golang.org/protobuf v1.36.11 // indirect
+ )
+ 
+diff --git a/internal/backup/backup.go b/internal/backup/backup.go
+index 142bcfb..9672f64 100644
+--- a/internal/backup/backup.go
++++ b/internal/backup/backup.go
+@@ -610,8 +610,12 @@ func (r *runner) applyDecisions(plans []folderPlan, conflicts []Conflict, action
+ //
+ // An unencrypted copy is somebody else's when its content MD5 is not the local
+ // file's and is not the MD5 the state recorded for this app's last upload of
+-// the file. A netdisk copy without an MD5 cannot be compared, and is left to
+-// the upload (it is older than the netdisk's MD5 support, not a conflict).
++// the file. An entry without an MD5 (a state written before MD5 dedup) cannot
++// be compared, and counts as this app's own upload when it is for the same
++// netdisk path: the alternative would report the user's own edit as a conflict,
++// and the default answer to that (skip) would block the edit and be remembered.
++// A netdisk copy without an MD5 cannot be compared either, and is left to the
++// upload (it is older than the netdisk's MD5 support, not a conflict).
+ //
+ // An encrypted copy is the ciphertext of a file whose plaintext this run cannot
+ // see, so content cannot decide it. It counts as this app's own upload when the
+@@ -638,8 +642,13 @@ func (r *runner) conflict(p pending) (Conflict, bool) {
+ 			return Conflict{}, false
+ 		}
+ 		// The state's MD5 is this app's own upload: another device (or another
+-		// person) put the copy that is there now.
+-		own := hasEntry && entry.MD5 == meta.md5 && (entry.Remote == "" || entry.Remote == p.remote)
++		// person) put the copy that is there now. An entry without an MD5 (a
++		// state written before MD5 dedup) cannot say, and counts as ours when
++		// it is for this same netdisk path: calling it somebody else's would
++		// turn the user's own edit of the file into a conflict whose default
++		// answer (skip) blocks the edit on every run and is remembered.
++		own := hasEntry && (entry.MD5 == "" || entry.MD5 == meta.md5) &&
++			(entry.Remote == "" || entry.Remote == p.remote)
+ 		if own {
+ 			return Conflict{}, false
+ 		}
+diff --git a/internal/backup/backup_test.go b/internal/backup/backup_test.go
+index 41ffd3e..ebae6d8 100644
+--- a/internal/backup/backup_test.go
++++ b/internal/backup/backup_test.go
+@@ -1445,6 +1445,63 @@ func TestOldStateWithoutMD5Backfilled(t *testing.T) {
+ 	}
+ }
+ 
++// TestOldStateWithoutMD5EditIsNoConflict checks that a state written before MD5
++// dedup does not turn an edit of the user's own file into a conflict: an entry
++// without an MD5 that is for the same netdisk path still says this app uploaded
++// the file, so the edited local file replaces that copy without asking. The
++// other way round, the conflict question would come up on every run and its
++// default answer (skip) would block the edit, remembering the skip.
++func TestOldStateWithoutMD5EditIsNoConflict(t *testing.T) {
++	dir := t.TempDir()
++	local := write(t, dir, "a.txt", "hello")
++	remote := "/备份/照片/a.txt"
++	ctx := context.Background()
++	cfg := Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++
++	cl := newFake()
++	st := NewState()
++	if _, err := Run(ctx, cl, cfg, st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	entry, ok := st.Entries[local]
++	if !ok || entry.MD5 == "" || entry.Remote != remote {
++		t.Fatalf("entry = %+v, %v; the first run should have recorded the upload", entry, ok)
++	}
++	// Rewrite the entry as a state written before MD5 dedup: same upload, no MD5.
++	entry.MD5 = ""
++	st.Entries[local] = entry
++	if got, ok := cl.file(remote); !ok || got != "hello" {
++		t.Fatalf("%s = %q, %v; want this app's own upload there", remote, got, ok)
++	}
++
++	// The user edits the file: the cloud copy is still this app's own upload,
++	// so the file is uploaded over it without putting a question to the caller.
++	rewrite(t, local, "hello, edited by the user", time.Now().Add(time.Hour))
++	asked := &askLog{answer: func(Conflict) Action { return Skip }}
++	cfg.ResolveConflicts = asked.resolve
++	cl.reset()
++	res, err := Run(ctx, cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	asked.none(t)
++	if res.Conflicts != 0 || res.ConflictSkipped != 0 {
++		t.Errorf("result = %+v, want no conflict for this app's own upload", res)
++	}
++	if res.Uploaded != 1 || res.Skipped != 0 || res.Failed != 0 {
++		t.Errorf("result = %+v, want the edited file uploaded", res)
++	}
++	if ups := cl.uploadedRemotes(); len(ups) != 1 || ups[0] != remote {
++		t.Errorf("uploaded %v, want only %s", ups, remote)
++	}
++	if got, _ := cl.file(remote); got != "hello, edited by the user" {
++		t.Errorf("%s = %q, want the edited local content", remote, got)
++	}
++	if len(st.Decisions) != 0 {
++		t.Errorf("decisions = %v, want none: no conflict was asked about", st.Decisions)
++	}
++}
++
+ // askLog is a Config.ResolveConflicts for a test: it records what the run put to
+ // it, and answers with answer, or with nothing asked for when answer is nil
+ // (Overwrite), every conflict answered with Overwrite.

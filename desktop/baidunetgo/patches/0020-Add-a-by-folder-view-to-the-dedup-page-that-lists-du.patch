@@ -17,10 +17,10 @@ Subject: [PATCH] Add a by-folder view to the dedup page that lists duplicate
  create mode 100644 app/dedupfolder_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index c3ffc98..66253e2 100644
+index c88b6c9..256d4f9 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -73,6 +73,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -74,6 +74,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. Before deleting, it reads the parents' listings again and checks each file still has the scanned fs_id, size and MD5, and that every group keeps a copy; a stale result deletes nothing. The web `filemetas` endpoint is not used to fill in missing hashes.
  
@@ -42,10 +42,10 @@ index 74d342e..8aff94c 100644
  - 查重：按网盘 MD5 与文件大小，在整个网盘或选定文件夹中递归比对；按可释放空间分组展示，默认每组保留修改时间最早的一份，可全选 / 全不选后批量移入回收站；缺少 MD5 的文件会跳过并注明。删除前会重新读取所在目录，核对 fs_id、大小和 MD5，并确保每组仍留有一份，过期或被替换的文件不会误删。
  - 文件浏览器新增剪切 / 复制 / 粘贴（Cmd+X / Cmd+C / Cmd+V）：文件剪贴板只在应用内，跨文件夹移动或复制沿用“复制到…”的同名冲突处理（跳过 / 替换 / 保留两者）；剪切成功后才清空剪贴板，失败、取消或全部跳过时保留可重试，复制则可连续粘贴；剪切到原文件夹、把文件夹粘进自身或子目录会被拒绝，注销时清空。另有 Cmd+A 全选、Cmd+Shift+C 复制网盘路径、Cmd+Shift+V 始终打开系统剪贴板里的分享链接（Cmd+V 在文件剪贴板为空时才这么做）、F5 刷新；右键菜单与状态栏显示剪贴板状态，被剪切的行标出“待移动”，README 增补了快捷键说明。
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 59daadd..444b489 100644
+index 8f79d49..52a48fc 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -73,6 +73,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -74,6 +74,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. Before deleting, it reads the parents' listings again and checks each file still has the scanned fs_id, size and MD5, and that every group keeps a copy; a stale result deletes nothing. The web `filemetas` endpoint is not used to fill in missing hashes.
  
@@ -55,7 +55,7 @@ index 59daadd..444b489 100644
  
  `App.netdiskGen` is the persisted change counter that `gen` is compared with: it is restored for the signed-in account at sign-in from `dedup-gen.json` (a tiny file beside the cache) and counted up by `a.netdiskChanged()` on every successful change the app makes to the netdisk — `a.remove` (and the undo's `Restore` through `a.run`), every `a.run` success (move/copy with the replaced copies deleted, restore, share saved, an upload's replaced files, an offline task added), `a.makeFolder`, `a.renameTo`, `a.recycleAct` (restore and purge), `a.emptyRecycle`, an upload finishing in `a.finished`, an offline task the page's poll sees finish, and `deleteDedup` (which then rewrites the cache at the new `gen`, so coming back needs no scan). Adding a new way to change the netdisk means counting it there too: a missed count shows results of before the change.
 diff --git a/README.md b/README.md
-index b2a4568..fa23553 100644
+index 1304ec9..de52f98 100644
 --- a/README.md
 +++ b/README.md
 @@ -22,7 +22,7 @@

@@ -25,7 +25,7 @@ index 1eff867..d0adab9 100644
  - 文件浏览器新增剪切 / 复制 / 粘贴（Cmd+X / Cmd+C / Cmd+V）：文件剪贴板只在应用内，跨文件夹移动或复制沿用“复制到…”的同名冲突处理（跳过 / 替换 / 保留两者）；剪切成功后才清空剪贴板，失败、取消或全部跳过时保留可重试，复制则可连续粘贴；剪切到原文件夹、把文件夹粘进自身或子目录会被拒绝，注销时清空。另有 Cmd+A 全选、Cmd+Shift+C 复制网盘路径、Cmd+Shift+V 始终打开系统剪贴板里的分享链接（Cmd+V 在文件剪贴板为空时才这么做）、F5 刷新；右键菜单与状态栏显示剪贴板状态，被剪切的行标出“待移动”，README 增补了快捷键说明。
  - 列表与网格视图按住左键拖动时显示选择框（弹力框）：从按下点拉到指针位置，半透明强调色填充加 1 像素边框、圆角，列表行仍由原有拖选选择，网格会选中与矩形相交的瓦片；预览、对话框、重命名 / 新建文件夹输入中以及把外部文件拖进窗口时不显示。
 diff --git a/README.md b/README.md
-index e1aedaa..ab81ed1 100644
+index 439cd55..91e08e0 100644
 --- a/README.md
 +++ b/README.md
 @@ -57,6 +57,7 @@ macOS 上是 ⌘（Command），其它平台上是 Ctrl；下表写作 Cmd。
@@ -37,10 +37,10 @@ index e1aedaa..ab81ed1 100644
  
  剪切 / 复制 / 粘贴的规则：
 diff --git a/app/browser.go b/app/browser.go
-index 99d32c7..bbc9001 100644
+index 6fac2cf..fcd62db 100644
 --- a/app/browser.go
 +++ b/app/browser.go
-@@ -1041,7 +1041,12 @@ func (a *App) fileMenu(e ui.Element, l *listing, i int) {
+@@ -1038,7 +1038,12 @@ func (a *App) fileMenu(e ui.Element, l *listing, i int) {
  				a.playInMPV(f)
  			}
  		}

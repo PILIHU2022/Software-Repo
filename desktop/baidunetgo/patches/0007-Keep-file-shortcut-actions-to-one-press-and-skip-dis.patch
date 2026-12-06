@@ -15,10 +15,10 @@ Subject: [PATCH] Keep file shortcut actions to one press and skip dissolving
  6 files changed, 105 insertions(+), 19 deletions(-)
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 2f8ec46..45db6ee 100644
+index ec358fd..11f7298 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -43,13 +43,13 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -44,13 +44,13 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
@@ -35,10 +35,10 @@ index 2f8ec46..45db6ee 100644
  `baidu.OpenAt(creds, base)` points the client at a fake server. `c.fake()` swaps in fake-friendly behavior in the few library-bound paths (download URL, upload). Errno -6/-4/111 maps to `ErrNotLoggedIn`, which signs the user out.
  
 diff --git a/CLAUDE.md b/CLAUDE.md
-index fcc4fa8..e992fac 100644
+index 753a7ca..46056e1 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -43,13 +43,13 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -44,13 +44,13 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
@@ -55,7 +55,7 @@ index fcc4fa8..e992fac 100644
  `baidu.OpenAt(creds, base)` points the client at a fake server. `c.fake()` swaps in fake-friendly behavior in the few library-bound paths (download URL, upload). Errno -6/-4/111 maps to `ErrNotLoggedIn`, which signs the user out.
  
 diff --git a/README.md b/README.md
-index 37f37a7..5abeb7c 100644
+index 24d565d..62eaadf 100644
 --- a/README.md
 +++ b/README.md
 @@ -24,7 +24,7 @@
@@ -65,7 +65,7 @@ index 37f37a7..5abeb7c 100644
 -- **分享**：创建带提取码与有效期的链接、管理我的分享；工具栏的链接按钮或 Cmd-V 在你操作时读取剪贴板，粘贴整段分享文字一键转存
 +- **分享**：创建带提取码与有效期的链接、管理我的分享；工具栏的链接按钮、Cmd+Shift+V（没有文件剪贴板时 Cmd+V 也可以）在你操作时读取剪贴板，粘贴整段分享文字一键转存
  - **离线下载**：HTTP / 磁力链接交给网盘云端下载
- - **动效**：跟随系统深浅色；文件夹打开时文件依次浮现，删除的文件碎成光点飘散，上传中的文件由光点聚拢成行，拖文件进来时窗口亮起一圈流动的光
+ - **动效**：跟随系统深浅色；文件夹打开时文件依次浮现，文件和传输列表中的行平滑移位。删除的文件碎成光点飘散，上传中的文件由光点聚拢成行。拖入文件时，上传入口会滚入视野并高亮
  
 @@ -61,7 +61,7 @@ macOS 上是 ⌘（Command），其它平台上是 Ctrl；下表写作 Cmd。
  - 剪切成功后才清空剪贴板；失败、取消冲突或全部跳过时保留，方便再试。复制则一直保留，可以连续粘贴。

@@ -10,25 +10,25 @@ Subject: [PATCH] Move new-folder and upload into a toolbar on the folder's
 ---
  AGENTS.md           |   1 +
  CHANGELOG.md        |   1 +
- CLAUDE.md           |   2 +-
+ CLAUDE.md           |   6 +-
  README.md           |   4 +-
  app/browser.go      |  42 +++++++++----
  app/newfolder.go    | 113 ++++++++++++++--------------------
  app/ops_test.go     |  27 +++++---
  app/toolbar_test.go | 147 ++++++++++++++++++++++++++++++++++++++++++++
- 8 files changed, 244 insertions(+), 93 deletions(-)
+ 8 files changed, 246 insertions(+), 95 deletions(-)
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 3cdcb2b..12b2c86 100644
+index 65f133a..e584024 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -85,6 +85,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
- - Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `ObserveInput` watches presses without becoming their target.
+@@ -88,6 +88,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+ - `app/landing.go` draws a card over the browser while a new folder draft or an incoming upload moves into place. The row or tile is revealed when the card lands. The file list uses `ListState.MoveAnimation` to make room.
  - Virtualized `List` rows get no enter/exit transitions. Staggered entrances use `Keyframes` inside the row (`entering` in `browser.go`).
  - The grid view is not `ui.GridView`: GridView builds each line as an element, so a tile that a resize moves to another line is built anew and jumps. `app/grid.go` positions tiles itself, all under one parent keyed by fsid (percent `Left`/`Width`, so the width never lags), and on a cell change `Jump`s the slot's offset to where it showed and `AnimateTo`s it back to 0. Element `Transition`s don't help here: MyGo skips layout transitions on frames where the window resized.
 +- The folder's actions live in a toolbar on the path bar (`app/browser.go`'s `filesToolbar`): a new folder (`folder-plus`), the sort menu, the view switch, the clipboard-link button, refresh, and the upload pill at the end; the folder's own name and search sit before them, and the button's box is where a folder made from it flies from (`listing.makerAt`). The maker (`app/newfolder.go`) is no longer a place for buttons: the grid's last tile is a whole "新建" tile that makes a folder on a click (a plus, or an upload while files are dragged over the window, `listing.over`), and the list's maker row is only the drop hint, in the accent color saying where dropped files will go, built only while files are dragged so it takes no room at the foot of a full folder. An empty folder says "这里还空着" and offers one upload of its own, labelled apart from the toolbar's. A new folder is named in a draft row at the top (`draftID`, put back each frame by `placeDraft`); a click away with its name untouched gives up. Cmd-Shift-N starts it from the toolbar's button box.
  - Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame. Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
- - Shaders (`ui/shader`, sources in `app/shaders/*.kage`, wiring in `app/effects.go`): each shader draw, effect layer or gradient with stops is a "general" GPU instance that the window does not batch, so dozens of them cost frames. Measure with `MYGO_FRAME_STATS=all` (it counts instances by class); draw many small things as plain fills, and keep a shader's per-pixel loop short (`specks.kage` searches only the cells whose specks can reach the pixel, from one hash each, and returns at once outside their reach). Shaders and `Element.Effect` run interpreted on the CPU in `ui.Tester`, so the app uses them only when `a.gpu` (`p.Accelerated()`), with plain fallbacks the tests see.
+ - Shaders (`ui/shader`, sources in `app/shaders/*.kage`, wiring in `app/effects.go`): ordinary shader draws, effect layers and gradients with stops add GPU work. The specks effect uses `shader.DrawInstances` to draw captured content cells in bounded batches, with motion calculated once per cell in Go. Measure with `MYGO_FRAME_STATS=all` (it counts instances by class); draw many small things as plain fills, and keep shaders free of per-pixel neighborhood searches (`specks.kage` samples only the current instance's cell). Shaders and `Element.Effect` run interpreted on the CPU in `ui.Tester`, so the app uses them only when `a.gpu` (`p.Accelerated()`), with plain fallbacks the tests see.
  - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
 diff --git a/CHANGELOG.md b/CHANGELOG.md
 index 7eb7eb6..a8ac894 100644
@@ -43,32 +43,36 @@ index 7eb7eb6..a8ac894 100644
  
  ### 修复
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 0a05b2e..fa8c729 100644
+index 0e2bf90..c07828d 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -83,7 +83,7 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+@@ -83,9 +83,9 @@ Entering the page reads the cache again only when it is entered (`dedupEnter` no
+ - Absolutely positioned elements paint above their in-flow siblings. To draw something *under* content (segmented thumbs), paint it in the parent's `Draw` callback. To layer content over absolute decorations, make the content absolute too.
  - `ui.List` row selection paints the accent color itself (`Selected()`). The browser covers it with an opaque `selectionFill`.
  - Dialogs focus their first focusable element. A focused button keeps Enter, so main buttons use `AutoFocus` (only in dialogs without a text field).
- - Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `HandleInput` returning false watches presses without taking them.
--- There is no new-folder button or dialog: the maker (`app/newfolder.go`), an accent row after the list's files (a `Header` row, so it is never chosen) or the grid's last tile (`makerID`), makes folders and picks uploads, and lights up while files are dragged over the window (`listing.over`, which scrolls it into view). A new folder is named in a draft row at the top (`draftID`, put back each frame by `placeDraft`); a click away with its name untouched gives up. Cmd-Shift-N starts it.
+-- Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `ObserveInput` watches presses without becoming their target.
+-- The action row at the end of the file list or the last grid tile (`app/newfolder.go`) offers folder creation and upload. Dragging local files over the browser brings the action row or tile into view and highlights it. Cmd-Shift-N starts a new folder draft at the top of the listing. The browser uploads dropped files into the current directory.
+-- `app/landing.go` draws a card over the browser while a new folder draft or an incoming upload moves into place. The row or tile is revealed when the card lands. The file list uses `ListState.MoveAnimation` to make room.
++- Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `HandleInput` returning false watches presses without taking them.
 +- The folder's actions live in a toolbar on the path bar (`app/browser.go`'s `filesToolbar`): a new folder (`folder-plus`), the sort menu, the view switch, the clipboard-link button, refresh, and the upload pill at the end; the folder's own name and search sit before them, and a button's box is where a folder made from it flies from (`listing.makerAt`). The maker (`app/newfolder.go`) is no longer a place for buttons: the grid's last tile is a whole "新建" tile that makes a folder on a click (a plus, or an upload while files are dragged over the window, `listing.over`), and the list's maker row is only the drop hint, in the accent color saying where dropped files will go, built only while files are dragged so it takes no room at the foot of a full folder. An empty folder says "这里还空着" and offers one upload of its own, labelled apart from the toolbar's. A new folder is named in a draft row at the top (`draftID`, put back each frame by `placeDraft`); a click away with its name untouched gives up. Cmd-Shift-N starts it from the toolbar's button box.
- - Things coming into a folder fly in (`app/landing.go`): rows glide to make room (`glideRow`, the listing holding the glide: `AnimateTo`/`Jump` on a list row take its name's clicks), then a card over the page (`flight`) goes from where the thing was put (drop point, button, draft row) to the row, which stays hidden until it lands. A `Transition` `Match` cannot do it: a list clips its rows to their slots, so a row coming from elsewhere shows only once it is there. A row the list chooses paints the accent under itself even while hidden, so the folder made is chosen once it lands (`chooseLanded`).
++- Things coming into a folder fly in (`app/landing.go`): rows glide to make room (`glideRow`, the listing holding the glide: `AnimateTo`/`Jump` on a list row take its name's clicks), then a card over the page (`flight`) goes from where the thing was put (drop point, button, draft row) to the row, which stays hidden until it lands. A `Transition` `Match` cannot do it: a list clips its rows to their slots, so a row coming from elsewhere shows only once it is there. A row the list chooses paints the accent under itself even while hidden, so the folder made is chosen once it lands (`chooseLanded`).
  - Virtualized `List` rows get no enter/exit transitions. Staggered entrances use `Keyframes` inside the row (`entering` in `browser.go`).
  - The grid view is not `ui.GridView`: GridView builds each line as an element, so a tile that a resize moves to another line is built anew and jumps. `app/grid.go` positions tiles itself, all under one parent keyed by fsid (percent `Left`/`Width`, so the width never lags), and on a cell change `Jump`s the slot's offset to where it showed and `AnimateTo`s it back to 0. Element `Transition`s don't help here: MyGo skips layout transitions on frames where the window resized.
+ - Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame. Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
 diff --git a/README.md b/README.md
-index 188b552..c6d1e08 100644
+index c7ab260..5961b35 100644
 --- a/README.md
 +++ b/README.md
 @@ -12,14 +12,14 @@
  ## 特性
  
  - **登录**：百度网盘 App 扫码，或粘贴 Cookie / BDUSS+STOKEN；也能直接沿用本机百度网盘 Linux 客户端或 BaiduPCS-Go 的登录。凭据用 AES-GCM 加密保存，密钥放在系统钥匙串
--- **浏览**：列表 / 网格两种视图，按名称（拼音）、大小、日期排序，面包屑、前进后退、全盘搜索；文件详情（`⌘I`）显示类型、字节数、位置、时间和 MD5；窗口变窄时标题栏的分段控件收成弹出菜单
+-- **浏览**：列表 / 网格两种视图，按名称（拼音）、大小、日期排序，面包屑、前进后退、全盘搜索（`Ctrl/⌘F` 选中已有搜索词，输入即可替换）；文件详情（`⌘I`）显示类型、字节数、位置、时间和 MD5；窗口变窄时标题栏的分段控件收成弹出菜单
 +- **浏览**：列表 / 网格两种视图，按名称（拼音）、大小、日期排序，面包屑、前进后退、全盘搜索；文件详情（`⌘I`）显示类型、字节数、位置、时间和 MD5；路径栏右侧是一条工具栏，放着新建文件夹、排序、视图切换、从剪贴板打开分享链接、刷新与上传，窗口变窄时除上传外都收成带提示的图标，路径不够时先折工具栏再把上层文件夹收进「…」
  - **不落盘预览**：文件只读进内存
    - 图片：支持 SVG 矢量和 GIF 动画，从缩略图"长"出来的共享元素动画，滚轮缩放、拖拽平移、←/→ 切换；可复制图片（按 EXIF 方向摆正，SVG 转 PNG，GIF 取首帧）
    - 文本与代码（语法高亮，UTF-8 / GB18030 自动识别）、Markdown 渲染，可一键复制全文
-   - PDF：PDFium 编译成 WebAssembly 在 wazero 中运行，逐页渲染，全平台无依赖
+   - PDF：PDFium 编译成 WebAssembly 在 wazero 中运行，逐页渲染，高倍缩放时重绘视口内的页面区域以保持清晰，全平台无外部运行时依赖
    - 音频：MP3 / OGG / WAV 边下边播
    - 视频（及其它音频）：交给 **mpv**，经本地回环服务按块读取网盘直链
 -- **文件操作**：新建文件夹、重命名、移动 / 复制（文件夹选择器）、删除（无需确认，提示条里可撤销）、回收站
@@ -77,11 +81,12 @@ index 188b552..c6d1e08 100644
    - 结果会缓存（默认 7 天内有效）：文件没变动时再次进入立即显示上次结果，不必重扫；在应用里删除、移动 / 复制、重命名、新建文件夹、还原或清空回收站、上传完成、离线下载完成等改动会自动让缓存失效，进入页面时重扫，“重新扫描”按钮随时可以强制全盘重扫
    - 结果行右键可以打开预览（同组里的图片在预览里用 ←/→ 翻页）、在文件夹中显示、复制路径
 diff --git a/app/browser.go b/app/browser.go
-index 5455998..2613279 100644
+index cbc69f6..006a935 100644
 --- a/app/browser.go
 +++ b/app/browser.go
-@@ -138,6 +138,12 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
- 	now := c.Now()
+@@ -143,7 +143,13 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+ 		l.glides = map[int64]rowGlide{}
+ 	}
  	a.listHeader(c, t, p, cols)
 -	list := ui.List(c, &l.list, len(l.files)+1).Grow(1).Padding(0, 10, 16)
 +	// The maker is a row after the files only while files are dragged over
@@ -94,7 +99,7 @@ index 5455998..2613279 100644
  	outer, enter := c, false
  	list.Rows(func(row ui.ListRow) {
  		if enterRenames && !enter {
-@@ -155,9 +161,9 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -156,9 +162,9 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  			}
  		}
  		c := row.Context
@@ -106,7 +111,7 @@ index 5455998..2613279 100644
  				if in := entering(m, l, row.Index, now, rowStagger); in < 1 {
  					m.Opacity(in).Translate(0, (1-in)*10)
  				}
-@@ -791,7 +797,9 @@ func fitCrumbs(c *ui.Context, widths []float32, room float32) (from int, root bo
+@@ -788,7 +794,9 @@ func fitCrumbs(c *ui.Context, widths []float32, room float32) (from int, root bo
  	return last, false
  }
  
@@ -117,7 +122,7 @@ index 5455998..2613279 100644
  func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	ui.Row(c).Gap(0).Children(func() {
  		if iconButton(c, t, p, "chevron-left", "后退").Disabled(!a.router.CanGoBack()).Clicked() {
-@@ -803,12 +811,9 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -800,12 +808,9 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	})
  	a.breadcrumbs(c, t, p, dir)
  	a.searchField(c, t, p)
@@ -131,7 +136,7 @@ index 5455998..2613279 100644
  	if w := tools.Bounds().W; w > 0 {
  		folded := 0
  		if a.toolsFolded {
-@@ -818,6 +823,19 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -815,6 +820,19 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	}
  	a.toolsFolded = a.compact
  	tools.Children(func() {
@@ -151,7 +156,7 @@ index 5455998..2613279 100644
  		a.viewSwitch(c, t, p)
  		// The clipboard is read only when asked, here or with Cmd-V: its
  		// owner can make the read wait.
-@@ -830,7 +848,7 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -827,7 +845,7 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  			a.reload(dir)
  		}
  		if up := pillOf(c, t, p, "upload", "上传", true, a.compact); up.Clicked() {
@@ -160,7 +165,7 @@ index 5455998..2613279 100644
  		}
  	})
  }
-@@ -838,8 +856,8 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -835,8 +853,8 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  // sortOrders are what the browser sorts by, as the list's columns.
  var sortOrders = []struct{ by, label string }{{"name", "名称"}, {"size", "大小"}, {"time", "修改日期"}}
  
@@ -171,7 +176,7 @@ index 5455998..2613279 100644
  func (a *App) sortMenu(c *ui.Context, t *ui.Theme, p *palette) {
  	menuButton(toolButton(c, t, p, "arrow-down-wide-narrow", "排序方式"), func(m *ui.Menu) {
  		for _, o := range sortOrders {
-@@ -865,7 +883,7 @@ func (a *App) viewSwitch(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -862,7 +880,7 @@ func (a *App) viewSwitch(c *ui.Context, t *ui.Theme, p *palette) {
  	}
  	labels, icons := []string{"列表", "网格"}, []string{"list", "layout-grid"}
  	if a.compact {
@@ -411,10 +416,10 @@ index 19dadbd..0098734 100644
  }
  
 diff --git a/app/toolbar_test.go b/app/toolbar_test.go
-index 1300663..0000485 100644
+index b168833..cd46c36 100644
 --- a/app/toolbar_test.go
 +++ b/app/toolbar_test.go
-@@ -88,6 +88,153 @@ func TestCompactToolbar(t *testing.T) {
+@@ -100,6 +100,153 @@ func TestCompactToolbar(t *testing.T) {
  	}
  }
  

@@ -12,10 +12,10 @@ Subject: [PATCH] Trust the duplicate finder's cache only when the netdisk's
  3 files changed, 91 insertions(+), 28 deletions(-)
 
 diff --git a/app/app.go b/app/app.go
-index 9242559..ec8d4f5 100644
+index 9c39748..078df76 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -79,13 +79,14 @@ type App struct {
+@@ -80,13 +80,14 @@ type App struct {
  	// (dedup.go). It is kept with that cache, so a restart knows whether
  	// the results still describe the netdisk; netdiskGenUID is the account
  	// it counts for.
