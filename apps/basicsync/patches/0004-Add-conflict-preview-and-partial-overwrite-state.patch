@@ -10,33 +10,23 @@ copies. It also separates the case where the original was successfully
 replaced but the conflict copy could not be deleted: that state is no longer
 reported as a failed overwrite and the card remains visible for cleanup.
 ---
- CHANGELOG.md                                |  1 +
- app/src/main/AndroidManifest.xml            | 15 ++++++
- .../basicsync/settings/ConflictsScreen.kt   | 58 +++++++++++++++++++++
- .../basicsync/syncthing/ConflictResolver.kt | 14 ++++-
- .../res/values-zh-rCN/strings_conflicts.xml |  6 +++
- .../main/res/values/strings_conflicts.xml   |  6 +++
- .../main/res/xml/file_provider_paths.xml    | 12 +++++
- 7 files changed, 110 insertions(+), 2 deletions(-)
+ app/src/main/AndroidManifest.xml              | 15 +++++
+ .../basicsync/settings/ConflictsScreen.kt     | 58 +++++++++++++++++++
+ .../basicsync/syncthing/ConflictResolver.kt   | 14 ++++-
+ .../res/values-zh-rCN/strings_conflicts.xml   |  6 ++
+ app/src/main/res/values/strings_conflicts.xml |  6 ++
+ app/src/main/res/xml/file_provider_paths.xml  | 12 ++++
+ 6 files changed, 109 insertions(+), 2 deletions(-)
+ create mode 100644 app/src/main/res/xml/file_provider_paths.xml
 
-diff --git a/CHANGELOG.md b/CHANGELOG.md
-index d9beacf..e56e7e0 100644
---- a/CHANGELOG.md
-+++ b/CHANGELOG.md
-@@ -13,3 +13,4 @@ ### Unreleased
- * Add a navigation sidebar and make Syncthing's web UI the main page
- * Add a conflict management page that can discard a conflict copy or replace the original file with it
-+* Add a conflict preview action and report a replaced-but-not-deleted conflict separately
- 
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index 2c760c0..baf0798 100644
+index e38cdec..30a6942 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -114,5 +114,20 @@
-         <activity
+@@ -119,6 +119,21 @@
              android:name=".settings.ConflictsActivity"
              android:exported="false" />
-+
+ 
 +        <!--
 +            Conflict copies are read from the same folders that BasicSync syncs, but external apps
 +            cannot open the raw paths directly. The provider grants only one temporary read grant
@@ -51,26 +41,34 @@ index 2c760c0..baf0798 100644
 +                android:name="android.support.FILE_PROVIDER_PATHS"
 +                android:resource="@xml/file_provider_paths" />
 +        </provider>
- 
++
          <activity
+             android:name=".settings.NetworkConditionsActivity"
+             android:exported="false" />
 diff --git a/app/src/main/java/com/chiller3/basicsync/settings/ConflictsScreen.kt b/app/src/main/java/com/chiller3/basicsync/settings/ConflictsScreen.kt
-index 26346dd..50c53c8 100644
+index 26346dd..70dc034 100644
 --- a/app/src/main/java/com/chiller3/basicsync/settings/ConflictsScreen.kt
 +++ b/app/src/main/java/com/chiller3/basicsync/settings/ConflictsScreen.kt
-@@ -12,5 +12,6 @@ package com.chiller3.basicsync.settings
+@@ -10,6 +10,7 @@ import android.content.Intent
+ import android.content.pm.PackageManager
  import android.content.res.Configuration
  import android.net.Uri
 +import android.webkit.MimeTypeMap
  import androidx.compose.foundation.layout.Arrangement
  import androidx.compose.foundation.layout.Column
  import androidx.compose.foundation.layout.PaddingValues
-@@ -62,3 +63,5 @@ import androidx.compose.ui.unit.dp
+@@ -49,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
  import androidx.compose.ui.tooling.preview.Preview
  import androidx.compose.ui.unit.dp
 +import androidx.core.content.FileProvider
 +import java.io.File
  import com.chiller3.basicsync.R
-@@ -242,2 +244,10 @@ fun ConflictsScreen(
+ import com.chiller3.basicsync.syncthing.ConflictResolver
+ import com.chiller3.basicsync.syncthing.ConflictResult
+@@ -204,6 +207,14 @@ fun ConflictsScreen(
+                 busyKey = null
+ 
                  when (result) {
 +                    is ConflictResult.PartialSuccess -> {
 +                        // Do not hide the item. Syncthing still reports the copy, and the user can
@@ -81,7 +79,11 @@ index 26346dd..50c53c8 100644
 +                    }
 +
                      is ConflictResult.Success -> {
-@@ -300,3 +310,38 @@ fun ConflictsScreen(
+                         resolvedKeys = resolvedKeys + item.key
+                         message = UiMessage(
+@@ -253,6 +264,41 @@ fun ConflictsScreen(
+                     )
+                 }
              },
 +            onPreview = { item ->
 +                val uri = when {
@@ -120,25 +122,32 @@ index 26346dd..50c53c8 100644
 +            },
              contentPadding = params.contentPadding,
          )
-@@ -371,2 +426,3 @@ fun ConflictsContent(
+ 
+@@ -321,6 +367,7 @@ fun ConflictsContent(
+     dateTimeFormatter: DateFormat,
+     onUseConflict: (SyncthingService.ConflictItem) -> Unit,
      onKeepOriginal: (SyncthingService.ConflictItem) -> Unit,
 +    onPreview: (SyncthingService.ConflictItem) -> Unit,
      onOpenFolder: (Uri) -> Unit,
-@@ -405,3 +460,4 @@ fun ConflictsContent(
+     contentPadding: PaddingValues = PaddingValues(),
+     loaded: Boolean = true,
+@@ -352,6 +399,7 @@ fun ConflictsContent(
+                     dateTimeFormatter = dateTimeFormatter,
                      onUseConflict = { onUseConflict(conflict) },
                      onKeepOriginal = { onKeepOriginal(conflict) },
 +                    onPreview = { onPreview(conflict) },
                      onOpenFolder = openFolder,
-@@ -446,2 +502,3 @@ private fun ConflictCard(
+                     modifier = Modifier.animateItem(),
+                 )
+@@ -426,6 +474,7 @@ private fun ConflictCard(
+     dateTimeFormatter: DateFormat,
+     onUseConflict: () -> Unit,
      onKeepOriginal: () -> Unit,
 +    onPreview: (() -> Unit)?,
      onOpenFolder: (() -> Unit)?,
-@@ -550,11 +607,19 @@ private fun ConflictCard(
-             onOpenFolder?.let { onOpenFolder ->
-                 TextButton(
-                     onClick = onOpenFolder,
-                     enabled = enabled,
-                 ) {
+     modifier: Modifier = Modifier,
+ ) {
+@@ -522,6 +571,14 @@ private fun ConflictCard(
                      Text(text = stringResource(R.string.conflicts_action_open_folder))
                  }
              }
@@ -153,15 +162,19 @@ index 26346dd..50c53c8 100644
          }
      }
  }
-@@ -620,2 +687,3 @@ private fun PreviewConflictsScreen() {
+@@ -577,6 +634,7 @@ private fun PreviewConflictsScreen() {
+                 ),
+                 onUseConflict = {},
                  onKeepOriginal = {},
 +                onPreview = {},
                  onOpenFolder = {},
+                 contentPadding = params.contentPadding,
+             )
 diff --git a/app/src/main/java/com/chiller3/basicsync/syncthing/ConflictResolver.kt b/app/src/main/java/com/chiller3/basicsync/syncthing/ConflictResolver.kt
-index 12e11e7..fe5c317 100644
+index b495f69..45e3432 100644
 --- a/app/src/main/java/com/chiller3/basicsync/syncthing/ConflictResolver.kt
 +++ b/app/src/main/java/com/chiller3/basicsync/syncthing/ConflictResolver.kt
-@@ -25,5 +25,11 @@ sealed interface ConflictResult {
+@@ -27,6 +27,12 @@ sealed interface ConflictResult {
      /** The conflict was resolved. */
      data object Success : ConflictResult
  
@@ -173,7 +186,10 @@ index 12e11e7..fe5c317 100644
 +
      /**
       * The conflict could not be resolved.
-@@ -315,7 +321,9 @@ class ConflictResolver(private val context: Context) {
+      *
+@@ -263,7 +269,9 @@ class ConflictResolver(private val context: Context) {
+         }
+ 
          if (!conflict.delete()) {
 -            return failure(R.string.conflict_error_remove_after_copy, original.name)
 +            return ConflictResult.PartialSuccess(
@@ -182,9 +198,9 @@ index 12e11e7..fe5c317 100644
          }
  
          scanFile(original)
-         return ConflictResult.Success
-     }
-@@ -388,5 +398,7 @@ class ConflictResolver(private val context: Context) {
+@@ -318,7 +326,9 @@ class ConflictResolver(private val context: Context) {
+         copyDocument(conflictDocumentUri, originalUri)
+ 
          if (!DocumentsContract.deleteDocument(context.contentResolver, conflictDocumentUri)) {
 -            return failure(R.string.conflict_error_remove_after_copy, originalName)
 +            return ConflictResult.PartialSuccess(
@@ -194,10 +210,10 @@ index 12e11e7..fe5c317 100644
  
          return ConflictResult.Success
 diff --git a/app/src/main/res/values-zh-rCN/strings_conflicts.xml b/app/src/main/res/values-zh-rCN/strings_conflicts.xml
-index a38a2d1..c67a1e0 100644
+index c722f6e..eb26bb8 100644
 --- a/app/src/main/res/values-zh-rCN/strings_conflicts.xml
 +++ b/app/src/main/res/values-zh-rCN/strings_conflicts.xml
-@@ -30,6 +30,12 @@
+@@ -34,6 +34,12 @@
      <!-- Button that opens the folder containing the conflict file. -->
      <string name="conflicts_action_open_folder">打开文件夹</string>
  
@@ -211,10 +227,10 @@ index a38a2d1..c67a1e0 100644
      <string name="dialog_use_conflict_title">替换原文件？</string>
  
 diff --git a/app/src/main/res/values/strings_conflicts.xml b/app/src/main/res/values/strings_conflicts.xml
-index 7b46071..d9168d0 100644
+index 11d0095..5beec45 100644
 --- a/app/src/main/res/values/strings_conflicts.xml
 +++ b/app/src/main/res/values/strings_conflicts.xml
-@@ -30,6 +30,12 @@
+@@ -34,6 +34,12 @@
      <!-- Button that opens the folder containing the conflict file. -->
      <string name="conflicts_action_open_folder">Open folder</string>
  
@@ -229,7 +245,7 @@ index 7b46071..d9168d0 100644
  
 diff --git a/app/src/main/res/xml/file_provider_paths.xml b/app/src/main/res/xml/file_provider_paths.xml
 new file mode 100644
-index 0000000..7e14c67
+index 0000000..1fbc875
 --- /dev/null
 +++ b/app/src/main/res/xml/file_provider_paths.xml
 @@ -0,0 +1,12 @@
@@ -245,6 +261,3 @@ index 0000000..7e14c67
 +    -->
 +    <root-path name="conflicts" path="." />
 +</paths>
--- 
-2.47.1
-
