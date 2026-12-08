@@ -53,10 +53,10 @@ Material 3 settings screen:
  create mode 100644 app/src/test/java/nodomain/freeyourgadget/gadgetbridge/util/backup/OnOpenBackupRetentionTest.kt
 
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index 9ded9abd11..0f81f13835 100644
+index 8d93228d14..bd85c56272 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -243,6 +243,10 @@
+@@ -245,6 +245,10 @@
              android:name=".activities.automations.AutoExportFitSettingsActivity"
              android:label="@string/pref_header_auto_export_fit"
              android:parentActivityName=".activities.SettingsActivity" />
@@ -2006,10 +2006,10 @@ index 441e786b29..96f967290b 100644
  
      override fun onProgress(progress: Int, message: String?) {
 diff --git a/app/src/main/res/values/arrays.xml b/app/src/main/res/values/arrays.xml
-index a63327858c..43cd634395 100644
+index d80f95f050..01a50d760d 100644
 --- a/app/src/main/res/values/arrays.xml
 +++ b/app/src/main/res/values/arrays.xml
-@@ -5394,4 +5394,19 @@
+@@ -5412,4 +5412,19 @@
          <item>repebble</item>
      </string-array>
  
@@ -2030,10 +2030,10 @@ index a63327858c..43cd634395 100644
 +
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index b01009421c..90eec948fa 100644
+index bd25eb30c3..fb39472eec 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -6935,4 +6935,23 @@ The result is the average of all the measurements.</string>
+@@ -6946,4 +6946,23 @@ The result is the average of all the measurements.</string>
      <string name="magic_touch_head_init_title">Massage head init</string>
      <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
      <string name="magic_touch_turn_on_first">Turn the massager on first</string>

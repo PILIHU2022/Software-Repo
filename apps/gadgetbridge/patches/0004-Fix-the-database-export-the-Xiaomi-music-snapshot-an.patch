@@ -1355,7 +1355,7 @@ index 0f1f62565e..7f95a2385b 100644
 +    <string name="sleep_score_details_hint">點按圓環查看分數構成</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 90eec948fa..d236a439c0 100644
+index fb39472eec..620bdf4f8a 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1346,6 +1346,8 @@
@@ -1367,7 +1367,7 @@ index 90eec948fa..d236a439c0 100644
      <string name="sleep_score_estimated_for_age">Age-adjusted estimate for age %1$d</string>
      <string name="sleep_score_target_range">Recommended sleep for your age: %1$s – %2$s</string>
      <string name="sleep_score_breakdown_duration">Sleep duration</string>
-@@ -6954,4 +6956,7 @@ The result is the average of all the measurements.</string>
+@@ -6965,4 +6967,7 @@ The result is the average of all the measurements.</string>
      <string name="backup_on_open_retention_7_days">7 days</string>
      <string name="backup_on_open_retention_14_days">14 days</string>
      <string name="backup_on_open_retention_30_days">30 days</string>

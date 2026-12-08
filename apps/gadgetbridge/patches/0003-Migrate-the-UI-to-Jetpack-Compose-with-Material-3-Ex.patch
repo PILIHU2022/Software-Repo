@@ -1843,7 +1843,7 @@ index be06b8b714..0000000000
 -    }
 -}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java
-index 2246d66fe8..d1a84f2ef6 100644
+index c0729d457e..97c5472674 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java
 @@ -74,6 +74,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.MinMaxFloatWatcher;

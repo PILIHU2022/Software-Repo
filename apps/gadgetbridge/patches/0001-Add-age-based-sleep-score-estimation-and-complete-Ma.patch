@@ -42,10 +42,10 @@ Material 3:
  create mode 100644 app/src/test/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/AgeSleepScoreCalculatorTest.java
 
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index 160485cbad..9ded9abd11 100644
+index 2ef19cc967..8d93228d14 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -1125,7 +1125,7 @@
+@@ -1127,7 +1127,7 @@
              android:name=".activities.WidgetAlarmsActivity"
              android:excludeFromRecents="true"
              android:launchMode="singleInstance"
@@ -54,7 +54,7 @@ index 160485cbad..9ded9abd11 100644
  
          <activity android:name=".activities.WidgetConfigurationActivity"
              android:exported="false">
-@@ -1484,7 +1484,7 @@
+@@ -1486,7 +1486,7 @@
              android:name=".activities.quicksettings.QuickSettingsTilesActivity"
              android:exported="false"
              android:label="@string/qs_tile_activity_title"
@@ -1768,7 +1768,7 @@ index c7550ed0e1..c50ffda9eb 100644
  
          <LinearLayout
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index d128bca5eb..b01009421c 100644
+index 9096a9d37f..bd25eb30c3 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1344,6 +1344,17 @@
