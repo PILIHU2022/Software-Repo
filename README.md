@@ -54,7 +54,7 @@ code.
 | ScreenTime | [Atharok/ScreenTime](https://gitlab.com/Atharok/ScreenTime) (`main`) | `ec95b22` | 11 | `1.4.2-patchwork` (1405, arm64-v8a) |
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `0f4ef1d5` | 18 | `0.1.3-patchwork` (11209, arm64-v8a) |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `9111cae` | 5 | `3.30-patchwork` (25807204, arm64-v8a) |
-| Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `87c7c32` | 9 | `2026.11.1-patchwork` (25710, arm64-v8a) |
+| Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `5bbc9c3` | 9 | `2026.11.1-patchwork` (25711, arm64-v8a) |
 | BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `3a45260` | 80 | `0.10.0.80` — upstream `0.10.0` + 80 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
 | BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `3a45260` | 80 | `0.8.4-patchwork.<n>` (80480<n> — base 804 × 100 + 80 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
