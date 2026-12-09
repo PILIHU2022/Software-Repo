@@ -121,7 +121,7 @@ index d3bdc1e636..c24d6506c8 100644
      }
  
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
-index 219a29a14f..e0f918ead3 100644
+index 1bf4fc9108..ffbb9a2ef3 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 @@ -331,7 +331,7 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart

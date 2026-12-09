@@ -150,7 +150,7 @@ index 0d3b3a74f0..c4cfcba529 100644
                          "$score • $sleepTime"
                      } else {
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
-index 4a52f0cd9d..219a29a14f 100644
+index a446d53b6e..1bf4fc9108 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 @@ -83,6 +83,8 @@ import nodomain.freeyourgadget.gadgetbridge.util.Accumulator;
@@ -356,10 +356,10 @@ index 513b23fcb5..fe11694562 100644
 -
  }
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java
-index 9ca790768e..3d7c5f465d 100644
+index e632d5bf53..9d7b68c8f7 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java
-@@ -61,6 +61,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.SleepSession;
+@@ -62,6 +62,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.SleepSession;
  import nodomain.freeyourgadget.gadgetbridge.util.Accumulator;
  import nodomain.freeyourgadget.gadgetbridge.util.DateTimeUtils;
  import nodomain.freeyourgadget.gadgetbridge.util.SleepRangeUtils;
@@ -1063,7 +1063,7 @@ index 0000000000..04816ccf70
 +    }
 +}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt
-index 2d0cdf6561..02da2927dc 100644
+index 44c4b25f54..5388077cf4 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt
 @@ -13,6 +13,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.ActivityKind

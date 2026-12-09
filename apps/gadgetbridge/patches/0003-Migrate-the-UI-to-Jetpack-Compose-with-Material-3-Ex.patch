@@ -1265,10 +1265,10 @@ index 8c76a68978..71041e06ff 100644
              }
          }
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-index b1a905af5c..577f6bbe86 100644
+index a61cf6c305..42fae6d099 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-@@ -128,6 +128,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
+@@ -127,6 +127,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
  import nodomain.freeyourgadget.gadgetbridge.util.preferences.SubtitleListPreference;
  
  public class DeviceSpecificSettingsFragment extends AbstractPreferenceFragment implements DeviceSpecificSettingsHandler {

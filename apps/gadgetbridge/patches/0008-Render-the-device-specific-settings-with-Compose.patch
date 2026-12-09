@@ -25,10 +25,10 @@ listeners, validation and dependencies stay in charge.
  3 files changed, 161 insertions(+), 34 deletions(-)
 
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-index 577f6bbe86..b1a905af5c 100644
+index 42fae6d099..a61cf6c305 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-@@ -128,15 +128,6 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
+@@ -127,15 +127,6 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
  import nodomain.freeyourgadget.gadgetbridge.util.preferences.SubtitleListPreference;
  
  public class DeviceSpecificSettingsFragment extends AbstractPreferenceFragment implements DeviceSpecificSettingsHandler {
