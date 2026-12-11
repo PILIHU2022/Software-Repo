@@ -565,10 +565,10 @@ index 310fe9e..511a44c 100644
 +	}
 +}
 diff --git a/app/session.go b/app/session.go
-index a1770e6..cb433c3 100644
+index 86832f0..bdc6653 100644
 --- a/app/session.go
 +++ b/app/session.go
-@@ -265,6 +265,12 @@ func (a *App) onSignedOut() {
+@@ -268,6 +268,12 @@ func (a *App) onSignedOut() {
  	}
  	a.stopTransfers()
  	a.stopReloads()
@@ -582,10 +582,10 @@ index a1770e6..cb433c3 100644
  	a.listings = nil
  }
 diff --git a/app/shell.go b/app/shell.go
-index 4a81c68..f17c581 100644
+index 182b19f..38e9e2a 100644
 --- a/app/shell.go
 +++ b/app/shell.go
-@@ -321,6 +321,14 @@ func (a *App) subtitle() string {
+@@ -324,6 +324,14 @@ func (a *App) subtitle() string {
  		if a.offline.loaded {
  			return itoa(len(a.offline.items)) + " 个任务 · 网盘替你在云端下载"
  		}

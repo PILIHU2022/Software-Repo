@@ -215,7 +215,8 @@ echo "==> Building the Go core for Android ($CORE_ABIS)"
     if ! "$FLUTTER_BIN" pub get --offline; then
         "$FLUTTER_BIN" pub get
     fi
-    "$FLUTTER_BIN" build apk --release --target-platform android-arm64
+    "$FLUTTER_BIN" build apk --release --target-platform android-arm64 \
+        --dart-define=BNG_VERSION="$NEW_NAME"
 )
 
 APK="$FLUTTER/build/app/outputs/flutter-apk/app-release.apk"
@@ -315,7 +316,7 @@ if [[ "$BUILD_LINUX" == 1 ]]; then
     (cd "$WORK" && bash tools/build-bngcore-desktop.sh "$WORK/build")
     (
         cd "$FLUTTER"
-        "$FLUTTER_BIN" build linux --release
+        "$FLUTTER_BIN" build linux --release --dart-define=BNG_VERSION="$NEW_NAME"
     )
     BUNDLE="$FLUTTER/build/linux/x64/release/bundle"
     [[ -d "$BUNDLE" ]] || die "desktop bundle not found: $BUNDLE"

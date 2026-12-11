@@ -1,0 +1,1296 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Fri, 11 Dec 2026 23:15:40 +0800
+Subject: [PATCH] =?UTF-8?q?Show=20upload=20progress=20and=20network=20spee?=
+ =?UTF-8?q?d=20where=20people=20work=20and=20run=20the=20two=20directions?=
+ =?UTF-8?q?=20under=20separate=20concurrency=20limits:=20the=20files=20pag?=
+ =?UTF-8?q?e=20lists=20every=20in-flight=20upload=20into=20the=20open=20fo?=
+ =?UTF-8?q?lder=20with=20its=20speed,=20done/total=20and=20progress=20bar,?=
+ =?UTF-8?q?=20a=20shell-wide=20pill=20shows=20the=20=E2=86=93=20download?=
+ =?UTF-8?q?=20and=20=E2=86=91=20upload=20speeds=20with=20the=20active=20co?=
+ =?UTF-8?q?unt=20and=20opens=20the=20transfers=20page,=20the=20transfers?=
+ =?UTF-8?q?=20page=20splits=20the=20two=20speeds,=20adds=20remaining=20tim?=
+ =?UTF-8?q?e=20per=20task=20and=20prints=20the=20connections=20and=20tasks?=
+ =?UTF-8?q?=20in=20force,=20and=20internal/transfer=20gains=20per-kind=20l?=
+ =?UTF-8?q?imits=20(parallel=5Fdownload=20/=20parallel=5Fupload,=20falling?=
+ =?UTF-8?q?=20back=20to=20the=20desktop's=20shared=20parallel)=20so=20a=20?=
+ =?UTF-8?q?saturated=20download=20queue=20no=20longer=20holds=20uploads=20?=
+ =?UTF-8?q?behind=20it=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                             |  10 ++
+ docs/FLUTTER.md                          |  24 ++-
+ flutter/lib/core/models.dart             |  39 +++++
+ flutter/lib/design/shell.dart            |  92 ++++++++++++
+ flutter/lib/screens/files.dart           | 112 ++++++++++++++
+ flutter/lib/screens/settings.dart        |  13 +-
+ flutter/lib/screens/transfers.dart       |  77 ++++++++--
+ flutter/test/models_test.dart            |  18 +++
+ flutter/test/transfer_progress_test.dart | 178 +++++++++++++++++++++++
+ internal/service/service.go              |   8 +-
+ internal/service/service_test.go         |  18 ++-
+ internal/service/settings.go             |  32 +++-
+ internal/service/transfers.go            |  15 ++
+ internal/transfer/transfer.go            |  91 ++++++++++--
+ internal/transfer/transfer_test.go       | 159 ++++++++++++++++++++
+ 15 files changed, 840 insertions(+), 46 deletions(-)
+ create mode 100644 flutter/test/transfer_progress_test.dart
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b355cc6..5d17bca 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,16 @@
+ 
+ ### 新增
+ 
++- 传输的进度与网速不再只藏在传输页：往当前文件夹上传时，文件页顶部直接列出
++  正在上传的文件、已传 / 总量、单个文件的速度与进度条（最多 3 条，其余点卡片
++  进传输页看）；有传输在跑时，侧栏底部（手机为底部导航上方）浮出一枚网速
++  胶囊，分开显示 ↓ 下载与 ↑ 上传的速度和进行中的项数，点一下打开传输页。
++  传输页也把两个方向的速度拆成两枚标签，逐条任务多写「剩余 N 分钟」，并标出
++  生效中的「下载 4 连接 × 2 个 / 上传 4 连接 × 2 个」。设置里的「同时下载数」
++  与新增的「同时上传数」各管各的（`parallel_download` / `parallel_upload`），
++  后端把下载与上传的并发分开调度，满载的下载队列不再把上传堵在排队里；单文
++  件的多连接分块下载、分片上传仍是「下载连接数」与「上传连接数」，旧设置只有
++  `parallel` 时两个方向都回落到它，桌面版的共用上限行为不变。
+ - 文件页列表行的长按手势按 `DragSelectRecyclerView` 的语义拆成两级：按住 **0.5 秒**进入拖拽框选（轻震动提示，随后上下滑动从锚点行连续选中、贴边自动滚动），按住 **1 秒**（中间没滑动）直接弹出该条目的「详细信息与操作」对话框，不必等松手；0.5～1 秒之间没滑就松手只算「激活又放弃」，选择不变也不弹菜单。短按与快速上下滑动仍照常打开文件、滚动列表。
+ - 图片预览支持更多格式：新增 `heif`、`jpe`/`jfif`/`pjp`、`tif`/`tiff`、`svg`（原有 `jpg/jpeg/png/gif/webp/bmp/avif/heic` 照旧），Go 侧的 MIME 与回环流服务器的 Content-Type 一并补齐，不再回落到 `application/octet-stream`。应用内解码器（Skia）读不了 HEIC / TIFF / SVG 时，错误卡片会说明是格式问题，Android 上还能「用其他应用打开」：先把原图存进应用缓存，再交给系统里能解码的应用。
+ - 内置视频播放器补上点击手势：**单击画面**显示/隐藏控制层（进度条、时间、画质），**双击画面**暂停/继续；平台视图的触摸由 `IgnorePointer` + 一层透明手势层接管。**全屏**按钮从顶栏移到进度条右侧，顶栏只留返回、文件名与画质菜单。
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index aca24ae..72f7035 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -109,7 +109,7 @@ GET/HEAD 也接受 `?token=<api token>`（常量时间比较）；写操作仍
+ | POST | `/upload` | `{locals:[绝对路径],dir}` |
+ | POST | `/upload/fd?dir=&name=&size=` | 请求体是文件内容（Android SAF/相册用 /proc/self/fd） |
+ | POST | `/download` | `{paths,dir}` |
+-| GET | `/transfers` | `{tasks,down,up,queued,speed}` |
++| GET | `/transfers` | `{tasks,down,up,queued,speed,down_speed,up_speed,threads,upload_conns,parallel_down,parallel_up}` |
+ | POST | `/transfers/pause\|resume\|cancel\|retry\|remove` | `{ids}` |
+ | POST | `/transfers/clear` | 清已完成 |
+ | GET | `/detail?path=` | `{file}` |
+@@ -154,7 +154,9 @@ SSE 事件（`data:` 一行 JSON）：
+ 
+ ```
+ event: status      {"phase":"ready"}
+-event: transfers   {"tasks":[…],"down":1,"up":0,"queued":2,"speed":12345.6}
++event: transfers   {"tasks":[…],"down":1,"up":0,"queued":2,"speed":12345.6,
++                    "down_speed":12345.6,"up_speed":0,"threads":4,
++                    "upload_conns":4,"parallel_down":2,"parallel_up":2}
+ event: backup      {"running":true,"progress":{…}}
+ event: dedup       {"running":true,"progress":{…}}
+ event: index       {"running":true,"complete":false,"stale":false,"dirs":12,"files":345,"crawledAt":"","truncated":false,"error":""}
+@@ -187,11 +189,15 @@ WebView 的 Cookie 是 Android 系统 WebView 的共享存储：设备上其他
+ ## 4. 设置对象
+ 
+ 与 `app/settings.go` 的 JSON 字段一致（`download_dir`、`threads`、`parallel`、
+-`upload`、`preview_mb`、`down_limit`、`up_limit`、`manual_transfer`、`tune`、
++`parallel_download`、`parallel_upload`、`upload`、`preview_mb`、`down_limit`、`up_limit`、`manual_transfer`、`tune`、
+ `skip_pcs_import`、`share_dest`、`follow_system_font`、`auto_update`、
+ `update_url`、`update_channel`、`accent_color`、`backup`）。Flutter 的设置页
+ 读写它；`backup` 子对象里 `dest`、`interval`、`encrypt`、`encrypt_mode`、
+ `sign`、`folders`、`auto`、`album_encrypt`、`album_dest` 的语义与桌面版相同。
++`parallel_download` / `parallel_upload` 是下载、上传各自同时跑几个任务；缺省
++（0 或旧设置里只有 `parallel`）回落到 `parallel`，再缺省是 2。桌面版只读
++`parallel`，所以两边共用一个上限的行为不变；Flutter 端把两个方向分开，一个
++满载的下载队列不会再把上传堵在排队里。
+ `album_encrypt` 是相册 bucket id（字符串）到是否加密的映射，缺省跟随
+ `encrypt`；`album_dest` 是 bucket id 到网盘上传目录的映射，缺省跟随 `dest`。
+ Flutter 备份页每行文件夹/相册右侧的「更改」对话框同时写这两项（以及文件夹
+@@ -276,7 +282,8 @@ CMake 会把它装进 bundle 的 `lib/`。
+ 
+ 已可用：登录（扫码 / 手机号网页 / Cookie）、文件浏览（列表/网格、排序、面包屑、
+ 搜索、多选、新建文件夹、上传、下载、重命名、复制/移动、删除、详情、图片/文本/
+-视频预览、分享链接）、传输（队列、进度、速度、暂停/继续/取消/重试、清空）、
++视频预览、分享链接）、传输（队列、进度、单任务与分方向的实时速度、剩余时间、
++暂停/继续/取消/重试、清空）、
+ 备份（文件夹、相册、自动/间隔、加密密码/收件人/签名、进度、冲突询问、上次
+ 结果）、查重（扫描、按组/按文件夹、默认选择、移入回收站）、设置（账户与容量、
+ 传输并发/限速/下载目录、主题与强调色、更新地址与检查/下载/安装更新、备份入口、
+@@ -285,6 +292,15 @@ CMake 会把它装进 bundle 的 `lib/`。
+ 
+ 界面细节（v1 之后补充）：
+ 
++- **上传进度与网速直接显示在文件页和外壳上**：往当前文件夹上传时，文件页顶部
++  出现「正在上传 N 个文件」的卡片，逐条写着文件名、已传 / 总量、单个文件的
++  速度和进度条（最多 3 条，其余在传输页看），点卡片打开传输页；有传输在跑时
++  侧栏底部（手机是底部导航上方）浮出一枚网速胶囊，分开显示 ↓ 下载与 ↑ 上传
++  的速度和进行中的项数，点它同样进传输页。传输页自己的标题栏也把两个方向的
++  速度分成两枚标签，并写出生效中的「下载 4 连接 × 2 个 / 上传 4 连接 × 2 个」。
++  设置页的传输分组新增「同时上传数」，与「同时下载数」各管各的（对应
++  `parallel_download` / `parallel_upload`），单文件多连接仍是「下载连接数」
++  （`threads`）与「上传连接数」（`upload`）。
+ - 手机端**长按文件/文件夹 1 秒**直接打开「详细信息」对话框（不必松手，到点
+   就弹）：名称、位置、大小、修改/创建时间、MD5、类型，外加打开/预览/下载/
+   分享/重命名/复制路径/删除。信息过长时（长路径、MD5）整行换到标签下方显示，
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index 193d789..e999f7e 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -312,8 +312,11 @@ class TransferTask {
+ 
+   bool get isDone => state == 'done';
+   bool get isActive => state == 'running';
++  bool get isQueued => state == 'queued';
+   bool get isPaused => state == 'paused';
+   bool get isFailed => state == 'failed';
++  /// 还在队列里或正在跑：界面把它当"进行中的传输"。
++  bool get isPending => isActive || isQueued || isPaused;
+   double get progress => size <= 0 ? 0 : (done / size).clamp(0, 1);
+ }
+ 
+@@ -324,6 +327,14 @@ class TransferState {
+   final int up;
+   final int queued;
+   final double speed;
++  /// 两个方向各自的速度；同时有下载和上传时界面分开显示。
++  final double downSpeed;
++  final double upSpeed;
++  /// 生效中的传输设置：单任务连接数与两个方向的同时任务数。
++  final int threads;
++  final int uploadConns;
++  final int parallelDown;
++  final int parallelUp;
+ 
+   const TransferState({
+     this.tasks = const [],
+@@ -331,6 +342,12 @@ class TransferState {
+     this.up = 0,
+     this.queued = 0,
+     this.speed = 0,
++    this.downSpeed = 0,
++    this.upSpeed = 0,
++    this.threads = 0,
++    this.uploadConns = 0,
++    this.parallelDown = 0,
++    this.parallelUp = 0,
+   });
+ 
+   factory TransferState.fromJson(Map<String, dynamic> j) => TransferState(
+@@ -339,6 +356,12 @@ class TransferState {
+     up: asInt(j['up']),
+     queued: asInt(j['queued']),
+     speed: asDouble(j['speed']),
++    downSpeed: asDouble(j['down_speed']),
++    upSpeed: asDouble(j['up_speed']),
++    threads: asInt(j['threads']),
++    uploadConns: asInt(j['upload_conns']),
++    parallelDown: asInt(j['parallel_down']),
++    parallelUp: asInt(j['parallel_up']),
+   );
+ 
+   int get active => down + up;
+@@ -379,6 +402,22 @@ class AppSettings {
+   String get downloadTreeName => asString(raw['download_tree_name']);
+   int get threads => asInt(raw['threads']);
+   int get parallel => asInt(raw['parallel']);
++  /// 同时下载 / 上传的任务数：各自优先，旧设置里只有 `parallel` 时回落到它，
++  /// 都没有时是后端的默认值 2。
++  int get parallelDown {
++    final own = asInt(raw['parallel_download']);
++    if (own > 0) return own;
++    final shared = asInt(raw['parallel']);
++    return shared > 0 ? shared : 2;
++  }
++
++  int get parallelUp {
++    final own = asInt(raw['parallel_upload']);
++    if (own > 0) return own;
++    final shared = asInt(raw['parallel']);
++    return shared > 0 ? shared : 2;
++  }
++
+   int get upload => asInt(raw['upload']);
+   int get previewMb => asInt(raw['preview_mb']);
+   int get downLimit => asInt(raw['down_limit']);
+diff --git a/flutter/lib/design/shell.dart b/flutter/lib/design/shell.dart
+index 1968843..7010805 100644
+--- a/flutter/lib/design/shell.dart
++++ b/flutter/lib/design/shell.dart
+@@ -125,6 +125,12 @@ class _AppShellState extends State<AppShell> {
+                 bottom: 0,
+                 child: _BottomNav(store: store),
+               ),
++            if (!wide)
++              Positioned(
++                right: 14,
++                bottom: 88,
++                child: TransferSpeedPill(store: store, compact: true),
++              ),
+             ToastHost(store: store),
+             if (store.conflictRequest != null)
+               _ConflictDialog(store: store),
+@@ -219,6 +225,12 @@ class _Sidebar extends StatelessWidget {
+             onTap: () => _select(store, _tabs.length - 1),
+           ),
+           const Spacer(),
++          // 矮窗口里侧栏本来就紧：胶囊只在还有地方时出现，免得把账户卡挤出窗口。
++          if (MediaQuery.sizeOf(context).height >= 600)
++            Padding(
++              padding: const EdgeInsets.only(bottom: BngSpace.md),
++              child: TransferSpeedPill(store: store),
++            ),
+           _AccountCard(store: store),
+         ],
+       ),
+@@ -554,3 +566,83 @@ class _ConflictDialogState extends State<_ConflictDialog> {
+     );
+   }
+ }
++
++/// 全局网速胶囊：有传输在跑时浮在外壳上，显示下载 / 上传的速度与任务数；
++/// 点一下跳到传输页。没有传输时什么都不画。
++class TransferSpeedPill extends StatelessWidget {
++  const TransferSpeedPill({
++    super.key,
++    required this.store,
++    this.compact = false,
++  });
++
++  final AppStore store;
++
++  /// 手机上的浮层用更窄的内边距，桌面侧栏里稍宽。
++  final bool compact;
++
++  @override
++  Widget build(BuildContext context) {
++    final t = store.transfers;
++    if (!t.anyActive) return const SizedBox.shrink();
++    final chip = BngType.tiny.copyWith(
++      color: c.text,
++      fontWeight: FontWeight.w600,
++    );
++    final speeds = <Widget>[];
++    Widget speed(IconData icon, double bytes, Color color) => Row(
++      mainAxisSize: MainAxisSize.min,
++      children: [
++        Icon(icon, size: 13, color: color),
++        const SizedBox(width: 3),
++        Text(formatSpeedText(bytes), style: chip),
++      ],
++    );
++    if (t.downSpeed > 0) speeds.add(speed(Icons.download_rounded, t.downSpeed, c.success));
++    if (t.upSpeed > 0) speeds.add(speed(Icons.upload_rounded, t.upSpeed, c.accent));
++    if (speeds.isEmpty) {
++      speeds.add(Text(
++        t.queued > 0 ? '排队 ${t.queued}' : '连接中…',
++        style: chip.copyWith(color: c.muted),
++      ));
++    }
++    speeds.add(Container(
++      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
++      decoration: BoxDecoration(
++        color: c.accent.withValues(alpha: 0.18),
++        borderRadius: BorderRadius.circular(BngSpace.radiusPill),
++      ),
++      child: Text('${t.active} 项',
++          style: BngType.tiny.copyWith(
++              color: c.accent, fontWeight: FontWeight.w700)),
++    ));
++    return Material(
++      color: c.surfaceHigh.withValues(alpha: 0.96),
++      borderRadius: BorderRadius.circular(BngSpace.radiusPill),
++      elevation: 2,
++      child: InkWell(
++        borderRadius: BorderRadius.circular(BngSpace.radiusPill),
++        onTap: () => store.selectTab(1),
++        child: ConstrainedBox(
++          constraints: BoxConstraints(
++            maxWidth: compact
++                ? MediaQuery.sizeOf(context).width * 0.82
++                : BngSpace.sidebar,
++          ),
++          child: Padding(
++            padding: EdgeInsets.symmetric(
++              horizontal: compact ? 12 : 14,
++              vertical: 8,
++            ),
++            child: Wrap(
++              spacing: 10,
++              runSpacing: 4,
++              crossAxisAlignment: WrapCrossAlignment.center,
++              children: speeds,
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/flutter/lib/screens/files.dart b/flutter/lib/screens/files.dart
+index a81a26f..c173707 100644
+--- a/flutter/lib/screens/files.dart
++++ b/flutter/lib/screens/files.dart
+@@ -825,6 +825,7 @@ class _FilesScreenState extends State<FilesScreen> {
+         child: Column(
+           children: [
+             _header(wide),
++            _UploadStrip(store: store, dir: store.listing.dir),
+             // 框选期间先不显示选择条：它插进来会把列表往下挤，手指下面的行
+             // 跟着变，选中的区间就错位了。松手后 _dragSelect 归 false，正常显示。
+             // 反过来，开始框选时本来就有选择条（_dragBase 非空）就不能藏：
+@@ -1836,3 +1837,114 @@ class _SearchMoreFooter extends StatelessWidget {
+     );
+   }
+ }
++
++/// 当前目录里正在上传的文件：每个文件一条进度、速度与已传 / 总量。
++///
++/// 传输页仍能看全部队列，这一条让"点完上传、页面里什么都没有"不再发生：
++/// 上传一开始就出现在目标文件夹的顶部，点它打开传输页。目录为根时覆盖
++/// 整个网盘的上传，其它目录只看本目录子树里的任务。
++class _UploadStrip extends StatelessWidget {
++  const _UploadStrip({required this.store, required this.dir});
++
++  final AppStore store;
++  final String dir;
++
++  List<TransferTask> tasks() => store.transfers.tasks
++      .where((t) =>
++          t.kind == 'upload' &&
++          t.isPending &&
++          (dir == '/' || t.remote.startsWith('$dir/')))
++      .toList();
++
++  @override
++  Widget build(BuildContext context) {
++    final list = tasks();
++    if (list.isEmpty) return const SizedBox.shrink();
++    final speed =
++        list.where((t) => t.isActive).fold<double>(0, (a, t) => a + t.speed);
++    final shown = list.take(3).toList();
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(
++          BngSpace.md, 0, BngSpace.md, BngSpace.xs),
++      child: BngCard(
++        onTap: () => store.selectTab(1),
++        padding: const EdgeInsets.fromLTRB(
++            BngSpace.md, 10, BngSpace.md, 10),
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            Row(
++              children: [
++                Icon(Icons.upload_rounded, size: 16, color: c.accent),
++                const SizedBox(width: 6),
++                Expanded(
++                  child: Text(
++                    '正在上传 ${list.length} 个文件',
++                    maxLines: 1,
++                    overflow: TextOverflow.ellipsis,
++                    style: BngType.small
++                        .copyWith(color: c.text, fontWeight: FontWeight.w600),
++                  ),
++                ),
++                const SizedBox(width: 8),
++                if (speed > 0)
++                  ConstrainedBox(
++                    constraints: const BoxConstraints(maxWidth: 110),
++                    child: Text(
++                      formatSpeedText(speed),
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      style: BngType.tiny.copyWith(color: c.accent),
++                    ),
++                  ),
++                const SizedBox(width: 8),
++                Text('查看', style: BngType.tiny.copyWith(color: c.accent)),
++                Icon(Icons.chevron_right_rounded, size: 16, color: c.accent),
++              ],
++            ),
++            for (final t in shown) ...[
++              const SizedBox(height: 8),
++              Row(
++                children: [
++                  Expanded(
++                    child: Text(
++                      t.name,
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      style: BngType.tiny.copyWith(color: c.text),
++                    ),
++                  ),
++                  const SizedBox(width: 8),
++                  Flexible(
++                    child: Text(
++                      [
++                        if (t.isPaused) '已暂停',
++                        if (t.isQueued) '排队中',
++                        if (t.isActive && t.speed > 0) formatSpeedText(t.speed),
++                        '${formatBytesText(t.done)} / ${formatBytesText(t.size)}',
++                      ].join(' · '),
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      textAlign: TextAlign.end,
++                      style: BngType.tiny.copyWith(color: c.muted),
++                    ),
++                  ),
++                ],
++              ),
++              const SizedBox(height: 4),
++              BngProgress(value: t.progress, height: 4),
++            ],
++            if (list.length > shown.length)
++              Padding(
++                padding: const EdgeInsets.only(top: 6),
++                child: Text(
++                  '还有 ${list.length - shown.length} 个文件，在传输页查看',
++                  style: BngType.tiny.copyWith(color: c.muted),
++                ),
++              ),
++          ],
++        ),
++      ),
++    );
++  }
++}
+diff --git a/flutter/lib/screens/settings.dart b/flutter/lib/screens/settings.dart
+index 2166f06..e097e32 100644
+--- a/flutter/lib/screens/settings.dart
++++ b/flutter/lib/screens/settings.dart
+@@ -44,9 +44,16 @@ class SettingsScreen extends StatelessWidget {
+               const Divider(height: 1),
+               _numberRow(
+                 '同时下载数',
+-                '一次跑几个下载任务',
+-                store.settings.parallel,
+-                (v) => store.patchSettings({'parallel': v}),
++                '一次跑几个下载任务，和上传分开算',
++                store.settings.parallelDown,
++                (v) => store.patchSettings({'parallel_download': v}),
++              ),
++              const Divider(height: 1),
++              _numberRow(
++                '同时上传数',
++                '一次跑几个上传任务，下载再多也不占它的名额',
++                store.settings.parallelUp,
++                (v) => store.patchSettings({'parallel_upload': v}),
+               ),
+               const Divider(height: 1),
+               _numberRow(
+diff --git a/flutter/lib/screens/transfers.dart b/flutter/lib/screens/transfers.dart
+index 8f81965..6b0d72d 100644
+--- a/flutter/lib/screens/transfers.dart
++++ b/flutter/lib/screens/transfers.dart
+@@ -40,6 +40,22 @@ class _TransfersScreenState extends State<TransfersScreen> {
+   @override
+   Widget build(BuildContext context) {
+     final wide = MediaQuery.of(context).size.width >= 820;
++    final t = store.transfers;
++    // 两个方向各一枚标签；手机宽度放不进标题行，就换到下一行。
++    final speedChips = <Widget>[
++      if (t.downSpeed > 0)
++        BngChip(
++          label: formatSpeedText(t.downSpeed),
++          icon: Icons.download_rounded,
++        ),
++      if (t.upSpeed > 0)
++        BngChip(
++          label: formatSpeedText(t.upSpeed),
++          icon: Icons.upload_rounded,
++        ),
++      if (t.anyActive && t.downSpeed <= 0 && t.upSpeed <= 0)
++        const BngChip(label: '连接中…', icon: Icons.speed_rounded),
++    ];
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
+@@ -52,11 +68,11 @@ class _TransfersScreenState extends State<TransfersScreen> {
+                 children: [
+                   Text('传输', style: BngType.display.copyWith(color: c.text)),
+                   const Spacer(),
+-                  if (store.transfers.anyActive)
+-                    BngChip(
+-                      label: store.formatSpeed(store.transfers.speed),
+-                      icon: Icons.speed_rounded,
+-                    ),
++                  if (wide)
++                    for (var i = 0; i < speedChips.length; i++) ...[
++                      if (i > 0) const SizedBox(width: BngSpace.sm),
++                      speedChips[i],
++                    ],
+                   const SizedBox(width: BngSpace.sm),
+                   BngIconButton(Icons.pause_circle_outline_rounded,
+                       tooltip: '全部暂停', onPressed: store.pauseAll),
+@@ -68,6 +84,15 @@ class _TransfersScreenState extends State<TransfersScreen> {
+                       tooltip: '清空已完成', onPressed: store.clearFinished),
+                 ],
+               ),
++              if (!wide && speedChips.isNotEmpty)
++                Padding(
++                  padding: const EdgeInsets.only(top: BngSpace.sm),
++                  child: Wrap(
++                    spacing: BngSpace.sm,
++                    runSpacing: BngSpace.sm,
++                    children: speedChips,
++                  ),
++                ),
+               const SizedBox(height: BngSpace.md),
+               BngSegmented(
+                 labels: const ['全部', '进行中', '已完成', '失败'],
+@@ -76,18 +101,23 @@ class _TransfersScreenState extends State<TransfersScreen> {
+               ),
+               const SizedBox(height: BngSpace.sm),
+               if (wide)
+-                Row(
++                Wrap(
++                  spacing: BngSpace.lg,
++                  runSpacing: 4,
+                   children: [
+-                    for (final item in [
+-                      (store.transfers.down, '下载中'),
+-                      (store.transfers.up, '上传中'),
+-                      (store.transfers.queued, '排队'),
++                    for (final text in [
++                      '下载中 ${store.transfers.down}',
++                      '上传中 ${store.transfers.up}',
++                      '排队 ${store.transfers.queued}',
++                      if (store.transfers.threads > 0)
++                        '下载 ${store.transfers.threads} 连接 × '
++                            '${store.transfers.parallelDown} 个',
++                      if (store.transfers.uploadConns > 0)
++                        '上传 ${store.transfers.uploadConns} 连接 × '
++                            '${store.transfers.parallelUp} 个',
+                     ])
+-                      Padding(
+-                        padding: const EdgeInsets.only(right: BngSpace.lg),
+-                        child: Text('${item.$2} ${item.$1}',
+-                            style: BngType.small.copyWith(color: c.muted)),
+-                      ),
++                      Text(text,
++                          style: BngType.small.copyWith(color: c.muted)),
+                   ],
+                 ),
+             ],
+@@ -170,7 +200,11 @@ class _TransferCard extends StatelessWidget {
+                         [
+                           stateLabel,
+                           if (task.isActive && task.speed > 0)
+-                            store.formatSpeed(task.speed),
++                            formatSpeedText(task.speed),
++                          if (task.isActive &&
++                              task.speed > 0 &&
++                              task.size > task.done)
++                            '剩余 ${_etaLabel(task.size - task.done, task.speed)}',
+                           if (task.isFailed && task.error.isNotEmpty) task.error,
+                           if (!task.isDone && !task.isFailed)
+                             '${store.formatSize(task.done)} / ${store.formatSize(task.size)}',
+@@ -219,3 +253,14 @@ class _TransferCard extends StatelessWidget {
+     );
+   }
+ }
++
++/// 剩余时间：`不到 1 分钟`、`3 分钟`、`1 小时 20 分`。速度未知时返回空串。
++String _etaLabel(int left, double speed) {
++  if (left <= 0 || speed <= 0) return '';
++  final secs = (left / speed).ceil();
++  if (secs < 60) return '不到 1 分钟';
++  if (secs < 3600) return '${(secs / 60).ceil()} 分钟';
++  final hours = secs ~/ 3600;
++  final mins = (secs % 3600) ~/ 60;
++  return mins == 0 ? '$hours 小时' : '$hours 小时 $mins 分';
++}
+diff --git a/flutter/test/models_test.dart b/flutter/test/models_test.dart
+index 2a8648f..8fe2132 100644
+--- a/flutter/test/models_test.dart
++++ b/flutter/test/models_test.dart
+@@ -61,11 +61,23 @@ void main() {
+       'up': 0,
+       'queued': 2,
+       'speed': 1024.0,
++      'down_speed': 1024.0,
++      'up_speed': 0.0,
++      'threads': 6,
++      'upload_conns': 3,
++      'parallel_down': 2,
++      'parallel_up': 1,
+     });
+     expect(s.tasks.single.progress, 0.25);
+     expect(s.active, 1);
+     expect(s.anyActive, isTrue);
+     expect(s.queued, 2);
++    expect(s.downSpeed, 1024.0);
++    expect(s.upSpeed, 0.0);
++    expect(s.threads, 6);
++    expect(s.uploadConns, 3);
++    expect(s.parallelDown, 2);
++    expect(s.parallelUp, 1);
+   });
+ 
+   test('设置读写与备份字段', () {
+@@ -84,6 +96,12 @@ void main() {
+     });
+     expect(s.threads, 8);
+     expect(s.parallel, 3);
++    // 旧设置只有 parallel 时，两个方向各自回落到它。
++    expect(s.parallelDown, 3);
++    expect(s.parallelUp, 3);
++    final own = s.withValue('parallel_download', 5);
++    expect(own.parallelDown, 5);
++    expect(own.parallelUp, 3);
+     expect(s.backupAuto, isTrue);
+     expect(s.backupInterval, 60);
+     expect(s.backupEncrypt, isTrue);
+diff --git a/flutter/test/transfer_progress_test.dart b/flutter/test/transfer_progress_test.dart
+new file mode 100644
+index 0000000..c8187a9
+--- /dev/null
++++ b/flutter/test/transfer_progress_test.dart
+@@ -0,0 +1,178 @@
++/// 传输进度与网速的可见性：
++///
++/// - 文件页顶部为当前目录的上传任务显示进度、速度与已传 / 总量；
++/// - 外壳上的全局网速胶囊在有传输时显示下载 / 上传各自的速度，点一下
++///   打开传输页；
++/// - 传输页把两个方向的速度分开显示，并写出生效中的连接数 / 同时数。
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/shell.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/files.dart';
++import 'package:baidunetgo/screens/transfers.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++AppStore makeStore({String dir = '/', List<BngFile> files = const []}) {
++  final store = AppStore()
++    ..booting = false
++    ..status = CoreStatus(phase: CorePhase.ready, version: 'test');
++  store.listing = ListingState(dir: dir, files: files);
++  return store;
++}
++
++Widget wrap(Widget child, {Size size = const Size(1200, 800)}) {
++  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
++  return MaterialApp(
++    theme: bngTheme.toThemeData(),
++    home: MediaQuery(
++      data: MediaQueryData(size: size),
++      child: Scaffold(body: child),
++    ),
++  );
++}
++
++Widget wrapFiles(AppStore store) => wrap(
++      ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => FilesScreen(store: store),
++      ),
++      size: const Size(430, 900),
++    );
++
++TransferTask upload({
++  String name = '报告.docx',
++  int done = 2 << 20,
++  int size = 10 << 20,
++}) =>
++    TransferTask(
++      id: 1,
++      kind: 'upload',
++      state: 'running',
++      name: name,
++      remote: '/文档/$name',
++      size: size,
++      done: done,
++      speed: (1 << 20).toDouble(),
++    );
++
++void main() {
++  testWidgets('文件页显示当前目录的上传进度与速度', (tester) async {
++    final store = makeStore(dir: '/文档');
++    store.transfers = TransferState(
++      tasks: [upload()],
++      up: 1,
++      upSpeed: (1 << 20).toDouble(),
++      threads: 4,
++      uploadConns: 4,
++      parallelDown: 2,
++      parallelUp: 2,
++    );
++    await tester.pumpWidget(wrapFiles(store));
++    await tester.pump();
++
++    expect(find.text('正在上传 1 个文件'), findsOneWidget);
++    expect(find.text('1.0 MB/s'), findsOneWidget);
++    expect(find.textContaining('2.0 MB / 10.0 MB'), findsOneWidget);
++
++    // 换个目录就不该再显示别的目录的上传。
++    store.listing = const ListingState(dir: '/照片');
++    store.notifyListeners();
++    await tester.pump();
++    expect(find.text('正在上传 1 个文件'), findsNothing);
++    store.dispose();
++  });
++
++  testWidgets('全局网速胶囊分开显示下载与上传速度，点一下打开传输页', (tester) async {
++    final store = makeStore();
++    store.transfers = const TransferState(
++      down: 1,
++      up: 1,
++      downSpeed: 1.5 * 1024 * 1024,
++      upSpeed: 300 * 1024,
++    );
++    await tester.pumpWidget(wrap(AppShell(store: store)));
++    await tester.pump();
++
++    expect(find.text('1.5 MB/s'), findsOneWidget);
++    expect(find.text('300 KB/s'), findsOneWidget);
++    expect(find.text('2 项'), findsOneWidget);
++
++    await tester.tap(find.byType(TransferSpeedPill));
++    await tester.pump();
++    expect(store.selectedTab, 1);
++    store.dispose();
++  });
++
++  testWidgets('没有传输时不显示网速胶囊', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(wrap(AppShell(store: store)));
++    await tester.pump();
++    // 胶囊始终挂在树上，但没有传输时它什么都不画（没有文字、没有项数）。
++    expect(
++      find.descendant(
++        of: find.byType(TransferSpeedPill),
++        matching: find.byType(Text),
++      ),
++      findsNothing,
++    );
++    store.dispose();
++  });
++
++  testWidgets('传输页分开显示两个方向的速度与连接数', (tester) async {
++    final store = makeStore();
++    store.transfers = const TransferState(
++      down: 1,
++      up: 1,
++      downSpeed: 8 * 1024 * 1024,
++      upSpeed: 512 * 1024,
++      threads: 8,
++      uploadConns: 4,
++      parallelDown: 3,
++      parallelUp: 1,
++    );
++    await tester.pumpWidget(wrap(TransfersScreen(store: store)));
++    await tester.pump();
++
++    expect(find.text('8.0 MB/s'), findsOneWidget);
++    expect(find.text('512 KB/s'), findsOneWidget);
++    expect(find.text('下载 8 连接 × 3 个'), findsOneWidget);
++    expect(find.text('上传 4 连接 × 1 个'), findsOneWidget);
++    store.dispose();
++  });
++
++  testWidgets('手机宽度：上传条与网速胶囊都不溢出', (tester) async {
++    tester.view.physicalSize = const Size(360, 800);
++    tester.view.devicePixelRatio = 1;
++    addTearDown(tester.view.reset);
++    final store = makeStore(dir: '/文档');
++    store.transfers = TransferState(
++      tasks: [
++        upload(name: '一个特别长的文件名-最终版本-2026-12-11.docx'),
++        upload(),
++        upload(),
++        upload(),
++      ],
++      up: 4,
++      upSpeed: 3.2 * 1024 * 1024,
++      threads: 4,
++      uploadConns: 4,
++      parallelDown: 2,
++      parallelUp: 2,
++    );
++    await tester.pumpWidget(wrapFiles(store));
++    await tester.pump();
++    expect(tester.takeException(), isNull);
++    expect(find.text('正在上传 4 个文件'), findsOneWidget);
++    expect(find.textContaining('还有 1 个文件'), findsOneWidget);
++
++    // 外壳上的胶囊同样按手机的 360 宽检查一次。
++    await tester.pumpWidget(wrap(
++      AppShell(store: store),
++      size: const Size(360, 800),
++    ));
++    await tester.pump();
++    expect(tester.takeException(), isNull);
++    store.dispose();
++  });
++}
+diff --git a/internal/service/service.go b/internal/service/service.go
+index 28da4c9..1e3b487 100644
+--- a/internal/service/service.go
++++ b/internal/service/service.go
+@@ -244,9 +244,7 @@ func (s *Service) applyTransferSettings(set Settings) {
+ 	if m == nil {
+ 		return
+ 	}
+-	m.Threads = set.ThreadsOrDefault()
+-	m.Parallel = set.ParallelOrDefault()
+-	m.Upload = set.UploadOrDefault()
++	m.Configure(set.ThreadsOrDefault(), set.UploadOrDefault(), set.ParallelDownloadOrDefault(), set.ParallelUploadOrDefault())
+ 	m.SetLimits(int64(set.DownLimit)*1<<20, int64(set.UpLimit)*1<<20)
+ }
+ 
+@@ -361,9 +359,7 @@ func (s *Service) attach(c *baidu.Client, u *baidu.User) {
+ 	set := s.settings
+ 	s.mu.Unlock()
+ 
+-	m.Threads = set.ThreadsOrDefault()
+-	m.Parallel = set.ParallelOrDefault()
+-	m.Upload = set.UploadOrDefault()
++	m.Configure(set.ThreadsOrDefault(), set.UploadOrDefault(), set.ParallelDownloadOrDefault(), set.ParallelUploadOrDefault())
+ 	m.SetLimits(int64(set.DownLimit)*1<<20, int64(set.UpLimit)*1<<20)
+ 
+ 	s.loadNetdiskGen()
+diff --git a/internal/service/service_test.go b/internal/service/service_test.go
+index 9caf6aa..cccc92d 100644
+--- a/internal/service/service_test.go
++++ b/internal/service/service_test.go
+@@ -25,7 +25,7 @@ func TestUniqueName(t *testing.T) {
+ 
+ func TestSettingsRoundTrip(t *testing.T) {
+ 	dir := t.TempDir()
+-	in := Settings{Threads: 8, Parallel: 3, Upload: 2, AccentColor: "#abcdef"}
++	in := Settings{Threads: 8, Parallel: 3, ParallelDownload: 5, ParallelUpload: 4, Upload: 2, AccentColor: "#abcdef"}
+ 	in.Backup = BackupSettings{Auto: true, Interval: 60, Encrypt: true, EncryptMode: BackupModeBoth}
+ 	in.Backup.Folders = append(in.Backup.Folders, backup.Folder{Local: filepath.Join(dir, "docs")})
+ 	in.Backup.AlbumEncrypt = map[string]bool{"42": false, "43": true}
+@@ -34,7 +34,8 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 		t.Fatalf("Save: %v", err)
+ 	}
+ 	got := LoadSettings(dir)
+-	if got.Threads != 8 || got.Parallel != 3 || got.Upload != 2 || got.AccentColor != "#abcdef" {
++	if got.Threads != 8 || got.Parallel != 3 || got.ParallelDownload != 5 || got.ParallelUpload != 4 ||
++		got.Upload != 2 || got.AccentColor != "#abcdef" {
+ 		t.Errorf("settings round trip = %+v", got)
+ 	}
+ 	if !got.Backup.Auto || got.Backup.Interval != 60 || !got.Backup.Encrypt || got.Backup.EncryptMode != BackupModeBoth {
+@@ -49,7 +50,8 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 	if got.Backup.AlbumDest["42"] != "/备份/相册" || got.Backup.AlbumDest["43"] != "/备份/旧照片" {
+ 		t.Errorf("per-album destinations did not round-trip: %+v", got.Backup.AlbumDest)
+ 	}
+-	if got.ThreadsOrDefault() != 8 || got.ParallelOrDefault() != 3 || got.UploadOrDefault() != 2 {
++	if got.ThreadsOrDefault() != 8 || got.ParallelOrDefault() != 3 || got.UploadOrDefault() != 2 ||
++		got.ParallelDownloadOrDefault() != 5 || got.ParallelUploadOrDefault() != 4 {
+ 		t.Errorf("defaults apply over set values")
+ 	}
+ 	// 缺省值。
+@@ -58,6 +60,16 @@ func TestSettingsRoundTrip(t *testing.T) {
+ 		zero.UploadOrDefault() != DefaultUpload || zero.PreviewMBOrDefault() != DefaultPreviewMB {
+ 		t.Errorf("defaults = %d/%d/%d/%d", zero.ThreadsOrDefault(), zero.ParallelOrDefault(), zero.UploadOrDefault(), zero.PreviewMBOrDefault())
+ 	}
++	// 旧配置只有 parallel：两个方向各自回落到它，而不是共用一份。
++	if legacy := (Settings{Parallel: 6}); legacy.ParallelDownloadOrDefault() != 6 ||
++		legacy.ParallelUploadOrDefault() != 6 {
++		t.Errorf("legacy parallel fallback = %d/%d",
++			legacy.ParallelDownloadOrDefault(), legacy.ParallelUploadOrDefault())
++	}
++	if zero.ParallelDownloadOrDefault() != DefaultParallel || zero.ParallelUploadOrDefault() != DefaultParallel {
++		t.Errorf("per-direction defaults = %d/%d",
++			zero.ParallelDownloadOrDefault(), zero.ParallelUploadOrDefault())
++	}
+ 	if got := (Settings{}).BackupDest(); got != DefaultBackupDest {
+ 		t.Errorf("BackupDest = %q, want %q", got, DefaultBackupDest)
+ 	}
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+index 2a8d5f6..e9b9380 100644
+--- a/internal/service/settings.go
++++ b/internal/service/settings.go
+@@ -30,10 +30,16 @@ type Settings struct {
+ 	// destination. Downloads still land in DownloadDir (the Go core cannot
+ 	// write a content:// tree), and the Flutter side copies each finished
+ 	// file into this tree; DownloadTreeName is what the settings row shows.
+-	DownloadTreeURI  string      `json:"download_tree_uri,omitempty"`
+-	DownloadTreeName string      `json:"download_tree_name,omitempty"`
+-	Threads          int         `json:"threads,omitempty"`
+-	Parallel         int         `json:"parallel,omitempty"`
++	DownloadTreeURI  string `json:"download_tree_uri,omitempty"`
++	DownloadTreeName string `json:"download_tree_name,omitempty"`
++	Threads          int    `json:"threads,omitempty"`
++	Parallel         int    `json:"parallel,omitempty"`
++	// ParallelDownload and ParallelUpload cap the running tasks of each
++	// direction. 0 follows Parallel, which the desktop app tunes; the
++	// Flutter settings set both so a queue of downloads does not hold
++	// uploads behind it.
++	ParallelDownload int         `json:"parallel_download,omitempty"`
++	ParallelUpload   int         `json:"parallel_upload,omitempty"`
+ 	Upload           int         `json:"upload,omitempty"`
+ 	PreviewMB        int         `json:"preview_mb,omitempty"`
+ 	DownLimit        int         `json:"down_limit,omitempty"`
+@@ -173,6 +179,24 @@ func (s Settings) ParallelOrDefault() int {
+ 	return s.Parallel
+ }
+ 
++// ParallelDownloadOrDefault is how many downloads run at once: its own
++// setting, else the shared Parallel, else the default.
++func (s Settings) ParallelDownloadOrDefault() int {
++	if s.ParallelDownload > 0 {
++		return s.ParallelDownload
++	}
++	return s.ParallelOrDefault()
++}
++
++// ParallelUploadOrDefault is how many uploads run at once, with the same
++// fallback chain.
++func (s Settings) ParallelUploadOrDefault() int {
++	if s.ParallelUpload > 0 {
++		return s.ParallelUpload
++	}
++	return s.ParallelOrDefault()
++}
++
+ // UploadOrDefault is the connections an upload uses.
+ func (s Settings) UploadOrDefault() int {
+ 	if s.Upload <= 0 {
+diff --git a/internal/service/transfers.go b/internal/service/transfers.go
+index 1023c21..aace555 100644
+--- a/internal/service/transfers.go
++++ b/internal/service/transfers.go
+@@ -37,6 +37,16 @@ type TransferState struct {
+ 	Up     int        `json:"up"`
+ 	Queued int        `json:"queued"`
+ 	Speed  float64    `json:"speed"`
++	// DownSpeed and UpSpeed are the two directions' own speeds, so the UI
++	// can show them apart even while both run.
++	DownSpeed float64 `json:"down_speed"`
++	UpSpeed   float64 `json:"up_speed"`
++	// The settings in force: connections per transfer and tasks of each
++	// kind at once.
++	Threads      int `json:"threads"`
++	UploadConns  int `json:"upload_conns"`
++	ParallelDown int `json:"parallel_down"`
++	ParallelUp   int `json:"parallel_up"`
+ }
+ 
+ // Transfers returns the queue.
+@@ -46,6 +56,9 @@ func (s *Service) Transfers() TransferState {
+ 	if m == nil {
+ 		return st
+ 	}
++	info := m.Info()
++	st.Threads, st.UploadConns = info.Threads, info.Upload
++	st.ParallelDown, st.ParallelUp = info.ParallelDown, info.ParallelUp
+ 	tasks := m.Tasks()
+ 	out := make([]Transfer, 0, len(tasks))
+ 	for _, t := range tasks {
+@@ -54,8 +67,10 @@ func (s *Service) Transfers() TransferState {
+ 		case transfer.Running:
+ 			if t.Kind == transfer.Download {
+ 				st.Down++
++				st.DownSpeed += t.Speed
+ 			} else {
+ 				st.Up++
++				st.UpSpeed += t.Speed
+ 			}
+ 			st.Speed += t.Speed
+ 		case transfer.Queued:
+diff --git a/internal/transfer/transfer.go b/internal/transfer/transfer.go
+index 1bbc7cd..3f06818 100644
+--- a/internal/transfer/transfer.go
++++ b/internal/transfer/transfer.go
+@@ -85,9 +85,15 @@ type Manager struct {
+ 	expired   func(error) bool
+ 	statePath string
+ 
+-	// Threads is connections per download, Upload per upload, Parallel
+-	// tasks at once.
+-	Threads, Upload, Parallel int
++	// Threads is connections per download, Upload per upload.
++	Threads, Upload int
++	// Parallel caps the tasks of both kinds together, for a caller that
++	// does not set the per-kind limits below (the desktop app tunes it).
++	Parallel int
++	// ParallelDownload and ParallelUpload cap the tasks of each kind at
++	// once; 0 falls back to Parallel, so a download queue no longer holds
++	// every upload behind it when the two are set.
++	ParallelDownload, ParallelUpload int
+ 	// Block is the bytes a download request asks for; downloads resumed
+ 	// keep the size they began with.
+ 	Block int64
+@@ -162,6 +168,17 @@ func New(nd Netdisk, expired func(error) bool, statePath string) *Manager {
+ 	return m
+ }
+ 
++// Configure sets the connections per transfer and the tasks of each kind
++// that may run at once, then starts whatever the new limits allow.
++func (m *Manager) Configure(threads, upload, parallelDown, parallelUp int) {
++	m.mu.Lock()
++	m.Threads, m.Upload = threads, upload
++	m.Parallel = 0
++	m.ParallelDownload, m.ParallelUpload = parallelDown, parallelUp
++	m.mu.Unlock()
++	m.schedule()
++}
++
+ // Tasks returns copies of the tasks, newest first.
+ func (m *Manager) Tasks() []Task {
+ 	m.mu.Lock()
+@@ -388,7 +405,43 @@ func (m *Manager) AddUploads(locals []string, remoteDir string, names map[string
+ 	}()
+ }
+ 
+-// schedule starts queued tasks while fewer than Parallel run.
++// limitsLocked reports how many downloads and uploads may run at once.
++// shared is true when only Parallel is set: the two kinds then share that
++// one cap, the behaviour the desktop app's tuning has always had.
++func (m *Manager) limitsLocked() (down, up int, shared bool) {
++	if m.ParallelDownload > 0 || m.ParallelUpload > 0 {
++		fallback := max(m.Parallel, 1)
++		down, up = m.ParallelDownload, m.ParallelUpload
++		if down <= 0 {
++			down = fallback
++		}
++		if up <= 0 {
++			up = fallback
++		}
++		return down, up, false
++	}
++	both := max(m.Parallel, 1)
++	return both, both, true
++}
++
++// Info is the manager's transfer settings as the UI shows them.
++type Info struct {
++	Threads, Upload          int
++	ParallelDown, ParallelUp int
++	Shared                   bool
++}
++
++// Info reports the settings in force.
++func (m *Manager) Info() Info {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	down, up, shared := m.limitsLocked()
++	return Info{Threads: m.Threads, Upload: m.Upload, ParallelDown: down, ParallelUp: up, Shared: shared}
++}
++
++// schedule starts queued tasks while their kind's limit allows. A manager
++// with only Parallel set keeps the old behaviour: downloads and uploads
++// share that one cap.
+ func (m *Manager) schedule() {
+ 	m.mu.Lock()
+ 	if m.closed {
+@@ -400,22 +453,40 @@ func (m *Manager) schedule() {
+ 		m.changed() // tasks added wait, queued
+ 		return
+ 	}
+-	running := 0
++	downLimit, upLimit, shared := m.limitsLocked()
++	runningDown, runningUp := 0, 0
+ 	for _, t := range m.tasks {
+-		if t.State == Running {
+-			running++
++		if t.State != Running {
++			continue
++		}
++		if t.Kind == Download {
++			runningDown++
++		} else {
++			runningUp++
+ 		}
+ 	}
+ 	for _, t := range m.tasks {
+-		if running >= max(m.Parallel, 1) {
+-			break
++		if shared {
++			if runningDown+runningUp >= downLimit {
++				break
++			}
++		} else if t.Kind == Download {
++			if runningDown >= downLimit {
++				continue
++			}
++		} else if runningUp >= upLimit {
++			continue
+ 		}
+ 		// A task still winding down from a pause starts again as its
+ 		// run ends, not beside it on the same file.
+ 		if t.State != Queued || t.cancel != nil || t.RetryAt.After(time.Now()) {
+ 			continue
+ 		}
+-		running++
++		if t.Kind == Download {
++			runningDown++
++		} else {
++			runningUp++
++		}
+ 		ctx, cancel := context.WithCancel(context.Background())
+ 		t.State, t.Err, t.cancel = Running, "", cancel
+ 		go m.run(ctx, t)
+diff --git a/internal/transfer/transfer_test.go b/internal/transfer/transfer_test.go
+index 754c2a0..49f7d65 100644
+--- a/internal/transfer/transfer_test.go
++++ b/internal/transfer/transfer_test.go
+@@ -5,6 +5,8 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
++	"io"
+ 	"math/rand"
+ 	"net/http"
+ 	"os"
+@@ -475,3 +477,160 @@ func TestUploadSpeedLimit(t *testing.T) {
+ 		t.Error("not uploaded")
+ 	}
+ }
++
++// limited is a netdisk whose downloads and uploads wait until their gate
++// opens, counting how many of each ran together.
++type limited struct {
++	downGate, upGate chan struct{}
++
++	mu             sync.Mutex
++	down, up       int
++	maxDown, maxUp int
++}
++
++func (n *limited) enter(upload bool) {
++	n.mu.Lock()
++	defer n.mu.Unlock()
++	if upload {
++		n.up++
++		n.maxUp = max(n.maxUp, n.up)
++		return
++	}
++	n.down++
++	n.maxDown = max(n.maxDown, n.down)
++}
++
++func (n *limited) leave(upload bool) {
++	n.mu.Lock()
++	defer n.mu.Unlock()
++	if upload {
++		n.up--
++	} else {
++		n.down--
++	}
++}
++
++func (n *limited) DownloadURL(ctx context.Context, p string) (string, error) {
++	return "http://example.invalid" + p, nil
++}
++
++func (n *limited) Fetch(ctx context.Context, u string, off, size int64) (*http.Response, error) {
++	n.enter(false)
++	defer n.leave(false)
++	select {
++	case <-n.downGate:
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	}
++	return &http.Response{
++		StatusCode: http.StatusOK,
++		Body:       io.NopCloser(bytes.NewReader(make([]byte, size))),
++		Header:     http.Header{},
++	}, nil
++}
++
++func (n *limited) List(ctx context.Context, dir string, o baidu.Order) ([]baidu.File, error) {
++	return nil, nil
++}
++
++func (n *limited) Upload(ctx context.Context, local, remote string, parallel int, progress func(done, total int64), from *baidu.UploadState, note func(baidu.UploadState)) error {
++	n.enter(true)
++	defer n.leave(true)
++	select {
++	case <-n.upGate:
++	case <-ctx.Done():
++		return ctx.Err()
++	}
++	st, err := os.Stat(local)
++	if err != nil {
++		return err
++	}
++	progress(st.Size(), st.Size())
++	return nil
++}
++
++// TestParallelLimitsByKind holds downloads and uploads of their own limits:
++// two downloads and one upload run together while the rest wait, and the
++// downloads' saturation never holds the upload back.
++func TestParallelLimitsByKind(t *testing.T) {
++	dir := t.TempDir()
++	n := &limited{downGate: make(chan struct{}), upGate: make(chan struct{})}
++	m := New(n, baidu.Expired, "")
++	defer m.Close()
++	m.Configure(1, 1, 2, 1)
++	if info := m.Info(); info.Threads != 1 || info.Upload != 1 ||
++		info.ParallelDown != 2 || info.ParallelUp != 1 || info.Shared {
++		t.Fatalf("Info = %+v", info)
++	}
++
++	var files []baidu.File
++	for i := range 4 {
++		name := fmt.Sprintf("d%d.bin", i)
++		files = append(files, baidu.File{Path: "/" + name, Name: name, Size: 1024})
++	}
++	m.AddDownloads(files, dir)
++	var locals []string
++	for i := range 3 {
++		p := filepath.Join(dir, fmt.Sprintf("u%d.bin", i))
++		if err := os.WriteFile(p, make([]byte, 2048), 0o644); err != nil {
++			t.Fatal(err)
++		}
++		locals = append(locals, p)
++	}
++	m.AddUploads(locals, "/上传", nil)
++
++	// Two downloads and one upload run; the other tasks wait in the queue.
++	deadline := time.Now().Add(5 * time.Second)
++	for time.Now().Before(deadline) {
++		down, up := 0, 0
++		for _, x := range m.Tasks() {
++			if x.State == Running {
++				if x.Kind == Download {
++					down++
++				} else {
++					up++
++				}
++			}
++		}
++		if down == 2 && up == 1 {
++			break
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	down, up := 0, 0
++	for _, x := range m.Tasks() {
++		if x.State == Running {
++			if x.Kind == Download {
++				down++
++			} else {
++				up++
++			}
++		}
++	}
++	if down != 2 || up != 1 {
++		t.Fatalf("%d downloads and %d uploads run, want 2 and 1", down, up)
++	}
++	n.mu.Lock()
++	maxDown, maxUp := n.maxDown, n.maxUp
++	n.mu.Unlock()
++	if maxDown > 2 || maxUp > 1 {
++		t.Fatalf("ran %d downloads and %d uploads at once, over the limits", maxDown, maxUp)
++	}
++
++	close(n.downGate)
++	close(n.upGate)
++	wait(t, m, Done)
++}
++
++// TestInfoSharesParallel keeps the desktop app's one shared cap: with only
++// Parallel set, Info reports both directions at that number and shared.
++func TestInfoSharesParallel(t *testing.T) {
++	m := New(&limited{}, baidu.Expired, "")
++	defer m.Close()
++	m.mu.Lock()
++	m.Parallel, m.ParallelDownload, m.ParallelUpload = 3, 0, 0
++	m.mu.Unlock()
++	if info := m.Info(); !info.Shared || info.ParallelDown != 3 || info.ParallelUp != 3 {
++		t.Fatalf("Info = %+v", info)
++	}
++}

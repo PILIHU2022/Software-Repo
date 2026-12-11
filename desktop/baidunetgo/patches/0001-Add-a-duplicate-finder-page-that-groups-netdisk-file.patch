@@ -5,10 +5,10 @@ Subject: [PATCH] Add a duplicate finder page that groups netdisk files by size
  and MD5 and moves copies to the recycle bin #minor
 
 ---
- AGENTS.md                    |   4 +-
+ AGENTS.md                    |  21 +-
  CHANGELOG.md                 |   4 +
- CLAUDE.md                    |   4 +-
- README.md                    |   2 +
+ CLAUDE.md                    |  27 +-
+ README.md                    |  24 +-
  app/app.go                   |   1 +
  app/dedup.go                 | 574 +++++++++++++++++++++++++++++++++++
  app/dedup_test.go            | 163 ++++++++++
@@ -17,17 +17,35 @@ Subject: [PATCH] Add a duplicate finder page that groups netdisk files by size
  internal/dedup/dedup.go      | 240 +++++++++++++++
  internal/dedup/dedup_test.go | 333 ++++++++++++++++++++
  internal/fakepan/fakepan.go  |  12 +-
- 12 files changed, 1349 insertions(+), 3 deletions(-)
+ 12 files changed, 1376 insertions(+), 38 deletions(-)
  create mode 100644 app/dedup.go
  create mode 100644 app/dedup_test.go
  create mode 100644 internal/dedup/dedup.go
  create mode 100644 internal/dedup/dedup_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
-index ebe2da3..5e195e0 100644
+index 4eac093..5e195e0 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
-@@ -40,7 +40,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -17,14 +17,13 @@ go test -tags live ./internal/baidu -run Live -v   # real netdisk: QR endpoint,
+ BAIDUNETGO_SHARE='https://pan.baidu.com/s/1…?pwd=abcd' go test -tags live ./internal/baidu -run LiveShare -v   # open someone's share, save an item into a folder deleted after
+ BAIDUNETGO_SELFTEST=report.json BAIDUNETGO_PROBE=1 go run .   # self-test every feature against the real account, plus a speed probe
+ go vet ./... && gofmt -l .
+-GOFLAGS=-tags=mygo_nowebview go tool mygo build   # native UI package; no WebView2 on Windows
+-GOFLAGS=-tags=mygo_nowebview go tool mygo build -sign "BaiduNetGo Dev"   # signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
++go tool mygo build                    # package for this platform into build/
++go tool mygo build -sign "BaiduNetGo Dev"   # same, signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
+ CGO_ENABLED=0 GOOS=windows go build -o /dev/null .   # cross-compile check
+-BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # drive the fake-netdisk window
+ go run ./tools/appicon                # redraw the app icon, resources/icon.png, which mygo build packages
+ ```
+ 
+-**Releases.** A push with code changes to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. Markdown-only and docs-only pushes are ignored by the release workflow. Run `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
++**Releases.** Every push to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. So `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
+ 
+ **Commit and release as you go, without being asked.** Once a task is done and checked (`go test ./...`, `go vet ./...`, `gofmt -l .`), commit it to main yourself, one commit per task in this repo's style (one sentence saying what changed and why), then `git pull --rebase` and push. The push is what bumps the version: the release workflow tags the next patch, so don't edit the version in `mygo.json` by hand; put `#minor` in the commit message for a feature-sized change. Never leave finished work uncommitted.
+ 
+@@ -40,7 +39,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **UI threading model.** `app.App` holds all state. The view (`App.View`) runs on the main thread every frame and only reads state. Network work runs on goroutines and writes results back through `a.update(fn)`, which is `Window.Update` in the real app. With no window (tests), it queues `fn` and `runQueued` drains the queue at the start of the next frame. Never mutate `App` state directly from a goroutine. Toasts and clipboard writes need a `*ui.Context`, so code outside the view queues them (`a.toast`, `a.pendingToasts`, `a.copy`) and the view flushes them.
  
@@ -36,17 +54,44 @@ index ebe2da3..5e195e0 100644
  
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
-@@ -62,6 +62,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -52,7 +51,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ 
+ `baidu.OpenAt(creds, base)` points the client at a fake server. `c.fake()` swaps in fake-friendly behavior in the few library-bound paths (download URL, upload). Errno -6/-4/111 maps to `ErrNotLoggedIn`, which signs the user out.
+ 
+-**Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule. In `internal/player`, `--force-window=yes` waits for media before opening the mpv window to avoid Wayland color-surface conflicts. `--demuxer-seekable-cache=no` makes seeks re-read the media to preserve PGS subtitles on replay, with forward buffering still enabled.
++**Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule.
+ 
+ **Membership and auto-tuning.** loginStatus's `vip_type` uses its own scheme (22 for an annual SVIP). The membership level comes from `/rest/2.0/xpan/nas?method=uinfo` (0/1/2), and the expiry from `/rest/2.0/membership/user`. `internal/tune` probes one setting after another, each with the best of those before it: the download host (`DownloadURLs` returns every host LocateDownload offers, `Client.SetHosts` ranks them for `DownloadURL`), connections per file, request (block) size, files at once (a second large file alongside), and upload connections (`ProbeUpload`: random parts to a precreated upload that is never joined, so nothing is kept). `Recommend` picks the fewest within 90% of the fastest (never-refused samples only), the block size nearest 4 MB within 5%, and derives how many connections players and previews read with (`Ahead`, enough for 8 MB/s). Defaults by level come from `ForVIP`. The app measures once per membership level per week (`app/tuning.go`, stored in `settings.Tune`; a result whose `Version` is older than `tune.Version` is measured again). `settings.Manual` overrides only the counts (threads, files, upload); host, block and read-ahead stay measured. `useSettings` pushes the result into the transfer manager (`Threads`, `Upload`, `Parallel`, `Block`; a resumed download keeps the block size in its `.bngdl.json`), the client's host ranking, `remote.Parallel` and the stream server. fakepan serves downloads on two hosts (a mirror port, listed by `/locatedownload`) and discards `/upload?probe`.
+ 
+@@ -62,7 +61,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Fake netdisk (`internal/fakepan`).** An `httptest` server that emulates every web endpoint the client uses, over an in-memory tree with generated images, a PDF and a WAV. App UI tests (`app/*_test.go`, helper `signedIn` in `app/app_test.go`) drive real views with `ui.Tester` against it. When adding a new API call, add its endpoint to fakepan too.
  
+-**No-disk previews.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms like the image viewer (pinch, Cmd with the wheel, Cmd +/-/0, the buttons) keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures. Video, and audio formats MyGo's `audio` package can't decode, go to mpv via `internal/player`. The app passes a loopback URL to mpv, and `internal/stream` supplies the headers needed for upstream requests.
 +**Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. The web `filemetas` endpoint is not used to fill in missing hashes.
 +
- **No-disk previews.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms like the image viewer (pinch, Cmd with the wheel, Cmd +/-/0, the buttons) keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures. Video, and audio formats MyGo's `audio` package can't decode, go to mpv via `internal/player`. The app passes a loopback URL to mpv, and `internal/stream` supplies the headers needed for upstream requests.
++**No-disk previews.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms like the image viewer (pinch, Cmd with the wheel, Cmd +/-/0, the buttons) keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures. Video, and audio formats MyGo's `audio` package can't decode, go to mpv via `internal/player` with `--user-agent` and `--http-header-fields-append=Cookie: …`.
  
  **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
+ 
+@@ -74,14 +75,10 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ - `ui.List` row selection paints the accent color itself (`Selected()`). The browser covers it with an opaque `selectionFill`.
+ - Dialogs focus their first focusable element. A focused button keeps Enter, so main buttons use `AutoFocus` (only in dialogs without a text field).
+ - Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `ObserveInput` watches presses without becoming their target.
+-- The action row at the end of the file list or the last grid tile (`app/newfolder.go`) offers folder creation and upload. Dragging local files over the browser brings the action row or tile into view and highlights it. Cmd-Shift-N starts a new folder draft at the top of the listing. The browser uploads dropped files into the current directory.
+-- `app/landing.go` draws a card over the browser while a new folder draft or an incoming upload moves into place. The row or tile is revealed when the card lands. The file list uses `ListState.MoveAnimation` to make room.
+ - Virtualized `List` rows get no enter/exit transitions. Staggered entrances use `Keyframes` inside the row (`entering` in `browser.go`).
+ - The grid view is not `ui.GridView`: GridView builds each line as an element, so a tile that a resize moves to another line is built anew and jumps. `app/grid.go` positions tiles itself, all under one parent keyed by fsid (percent `Left`/`Width`, so the width never lags), and on a cell change `Jump`s the slot's offset to where it showed and `AnimateTo`s it back to 0. Element `Transition`s don't help here: MyGo skips layout transitions on frames where the window resized.
+ - Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame. Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
+-- Shaders (`ui/shader`, sources in `app/shaders/*.kage`, wiring in `app/effects.go`): ordinary shader draws, effect layers and gradients with stops add GPU work. The specks effect uses `shader.DrawInstances` to draw captured content cells in bounded batches, with motion calculated once per cell in Go. Measure with `MYGO_FRAME_STATS=all` (it counts instances by class); draw many small things as plain fills, and keep shaders free of per-pixel neighborhood searches (`specks.kage` samples only the current instance's cell). Shaders and `Element.Effect` run interpreted on the CPU in `ui.Tester`, so the app uses them only when `a.gpu` (`p.Accelerated()`), with plain fallbacks the tests see.
++- Shaders (`ui/shader`, sources in `app/shaders/*.kage`, wiring in `app/effects.go`): each shader draw, effect layer or gradient with stops is a "general" GPU instance that the window does not batch, so dozens of them cost frames. Measure with `MYGO_FRAME_STATS=all` (it counts instances by class); draw many small things as plain fills, and keep a shader's per-pixel loop short (`specks.kage` searches only the cells whose specks can reach the pixel, from one hash each, and returns at once outside their reach). Shaders and `Element.Effect` run interpreted on the CPU in `ui.Tester`, so the app uses them only when `a.gpu` (`p.Accelerated()`), with plain fallbacks the tests see.
+ - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
+ - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
+ - Sidebar icons are drawn in code (`app/navicons.go`) so their parts can move; `navGlyph` takes the time into the gesture. A page's icon plays once when the page opens (`a.navRun`).
+-
+-- File and transfer lists use `ListState.MoveAnimation` with `motionPanel`. File rows still shrink while dissolving. Context and toolbar menus use the shared `contextMenu` / `menuButton` wrappers in `app/menus.go`; built-in editing menus also use `ui.PopoverMenus`.
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index bda180e..8944f1a 100644
+index 3d4ba43..493930a 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -2,6 +2,10 @@
@@ -59,12 +104,30 @@ index bda180e..8944f1a 100644
 +
  <!-- 写在这里的内容会成为下一个版本的更新说明；留空则按提交记录自动生成。 -->
  
- ## [0.8.3] - 2026-11-09
+ ## [0.10.0] - 2026-12-02
 diff --git a/CLAUDE.md b/CLAUDE.md
-index 06f15c2..9cd7371 100644
+index e00b05e..9cd7371 100644
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -40,7 +40,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -17,14 +17,13 @@ go test -tags live ./internal/baidu -run Live -v   # real netdisk: QR endpoint,
+ BAIDUNETGO_SHARE='https://pan.baidu.com/s/1…?pwd=abcd' go test -tags live ./internal/baidu -run LiveShare -v   # open someone's share, save an item into a folder deleted after
+ BAIDUNETGO_SELFTEST=report.json BAIDUNETGO_PROBE=1 go run .   # self-test every feature against the real account, plus a speed probe
+ go vet ./... && gofmt -l .
+-GOFLAGS=-tags=mygo_nowebview go tool mygo build   # native UI package; no WebView2 on Windows
+-GOFLAGS=-tags=mygo_nowebview go tool mygo build -sign "BaiduNetGo Dev"   # signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
++go tool mygo build                    # package for this platform into build/
++go tool mygo build -sign "BaiduNetGo Dev"   # same, signed with a fixed self-signed cert so the keychain's "Always Allow" survives rebuilds
+ CGO_ENABLED=0 GOOS=windows go build -o /dev/null .   # cross-compile check
+-BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # drive the fake-netdisk window
+ go run ./tools/appicon                # redraw the app icon, resources/icon.png, which mygo build packages
+ ```
+ 
+-**Releases.** A push with code changes to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. Markdown-only and docs-only pushes are ignored by the release workflow. Run `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
++**Releases.** Every push to `main` releases (`.github/workflows/release.yml`): tests, then `go run ./tools/release` picks the version (last tag + patch; `#minor`/`#major` in a commit, or a higher version set by hand in `mygo.json`) and writes its `CHANGELOG.md` section (the `## Unreleased` notes if any, else the commits grouped 新增/修复/改进), then the workflow pushes a `Release vX.Y.Z [skip ci]` commit and tag to main, builds Linux/Windows on Ubuntu and `darwin/universal` on macOS, uploads to the release and publishes it. So `git pull --rebase` before pushing. The repo is private, so MyGo's self-updater (`updates` in `mygo.json`, which needs a public repo) is not set up.
+ 
+ **Commit and release as you go, without being asked.** Once a task is done and checked (`go test ./...`, `go vet ./...`, `gofmt -l .`), commit it to main yourself, one commit per task in this repo's style (one sentence saying what changed and why), then `git pull --rebase` and push. The push is what bumps the version: the release workflow tags the next patch, so don't edit the version in `mygo.json` by hand; put `#minor` in the commit message for a feature-sized change. Never leave finished work uncommitted.
+ 
+@@ -40,7 +39,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **UI threading model.** `app.App` holds all state. The view (`App.View`) runs on the main thread every frame and only reads state. Network work runs on goroutines and writes results back through `a.update(fn)`, which is `Window.Update` in the real app. With no window (tests), it queues `fn` and `runQueued` drains the queue at the start of the next frame. Never mutate `App` state directly from a goroutine. Toasts and clipboard writes need a `*ui.Context`, so code outside the view queues them (`a.toast`, `a.pendingToasts`, `a.copy`) and the view flushes them.
  
@@ -73,27 +136,112 @@ index 06f15c2..9cd7371 100644
  
  **Overlays.** One `a.dlg` (`dialog` with a `dialogKind`) drives every modal through `a.dialogs`. The file preview is a separate overlay (`a.pv`, `previewOverlay`). The image preview and the grid/list thumbnails share `ui.ElementTransition{Match: thumbMatch{fsid}}`. The source thumbnail is skipped while `a.previewing(f)`, so the image grows out of it and shrinks back.
  
-@@ -62,6 +62,8 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+@@ -52,7 +51,7 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ 
+ `baidu.OpenAt(creds, base)` points the client at a fake server. `c.fake()` swaps in fake-friendly behavior in the few library-bound paths (download URL, upload). Errno -6/-4/111 maps to `ErrNotLoggedIn`, which signs the user out.
+ 
+-**Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule. In `internal/player`, `--force-window=yes` waits for media before opening the mpv window to avoid Wayland color-surface conflicts. `--demuxer-seekable-cache=no` makes seeks re-read the media to preserve PGS subtitles on replay, with forward buffering still enabled.
++**Download hosts only serve bounded ranges.** `bytes=a-b` works. No Range header, or an open-ended `bytes=a-`, returns 403 (small files sometimes slip through). Every content read must therefore be bounded: `remote` (chunked, `remote.Parallel` at once), `transfer`, `tune`. mpv, whose ffmpeg sends open-ended ranges, reads through `internal/stream`, a loopback HTTP server with a random token per file. It splits requests into bounded chunks fetched `Ahead` at a time and re-requests the link when it expires. fakepan's `/file` enforces the same rule.
+ 
+ **Membership and auto-tuning.** loginStatus's `vip_type` uses its own scheme (22 for an annual SVIP). The membership level comes from `/rest/2.0/xpan/nas?method=uinfo` (0/1/2), and the expiry from `/rest/2.0/membership/user`. `internal/tune` probes one setting after another, each with the best of those before it: the download host (`DownloadURLs` returns every host LocateDownload offers, `Client.SetHosts` ranks them for `DownloadURL`), connections per file, request (block) size, files at once (a second large file alongside), and upload connections (`ProbeUpload`: random parts to a precreated upload that is never joined, so nothing is kept). `Recommend` picks the fewest within 90% of the fastest (never-refused samples only), the block size nearest 4 MB within 5%, and derives how many connections players and previews read with (`Ahead`, enough for 8 MB/s). Defaults by level come from `ForVIP`. The app measures once per membership level per week (`app/tuning.go`, stored in `settings.Tune`; a result whose `Version` is older than `tune.Version` is measured again). `settings.Manual` overrides only the counts (threads, files, upload); host, block and read-ahead stay measured. `useSettings` pushes the result into the transfer manager (`Threads`, `Upload`, `Parallel`, `Block`; a resumed download keeps the block size in its `.bngdl.json`), the client's host ranking, `remote.Parallel` and the stream server. fakepan serves downloads on two hosts (a mirror port, listed by `/locatedownload`) and discards `/upload?probe`.
+ 
+@@ -62,7 +61,9 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
  
  **Fake netdisk (`internal/fakepan`).** An `httptest` server that emulates every web endpoint the client uses, over an in-memory tree with generated images, a PDF and a WAV. App UI tests (`app/*_test.go`, helper `signedIn` in `app/app_test.go`) drive real views with `ui.Tester` against it. When adding a new API call, add its endpoint to fakepan too.
  
+-**No-disk previews.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms like the image viewer (pinch, Cmd with the wheel, Cmd +/-/0, the buttons) keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures. Video, and audio formats MyGo's `audio` package can't decode, go to mpv via `internal/player`. The app passes a loopback URL to mpv, and `internal/stream` supplies the headers needed for upstream requests.
 +**Duplicate files (`internal/dedup`).** The dedup page reads no file content: `dedup.Scan` walks the folders under a root four at a time (capped at 50,000 files and 5,000 folders, cancelable, reporting progress), and `dedup.Groups` groups what it found by size and MD5, the hash the list API already returns (scrambled there, decrypted in `internal/baidu/list.go` with `baidupcs.DecryptMD5`). Entries with no MD5 are counted and skipped as `缺少哈希，已跳过`; 0-byte files and single files are no group. Groups come by the space freeing all but one copy would free. `app/dedup.go` runs the scan on a goroutine and writes back through `a.update`, throttling progress to about every 180 ms; it keeps the earliest modified copy of each group by default (its path breaking a tie), and `Client.Delete` moves the chosen copies to the recycle bin. The web `filemetas` endpoint is not used to fill in missing hashes.
 +
- **No-disk previews.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms like the image viewer (pinch, Cmd with the wheel, Cmd +/-/0, the buttons) keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures. Video, and audio formats MyGo's `audio` package can't decode, go to mpv via `internal/player`. The app passes a loopback URL to mpv, and `internal/stream` supplies the headers needed for upstream requests.
++**No-disk previews.** `internal/remote` reads files into memory via Range requests (`ReadAll` with size limits, or a seekable `File` with a chunk cache for streaming audio) and re-requests the link on 403. PDFs render through `internal/pdf`: PDFium compiled to WebAssembly, run in wazero, pool started lazily by `pdf.Warm`. The PDF viewer lays its pages out itself in a `ScrollBoth` (`layoutPDF`), zooms like the image viewer (pinch, Cmd with the wheel, Cmd +/-/0, the buttons) keeping the point under the pointer on its page, and draws each page whole at 2 px per DIP up to `pdfPixels`; zoomed in further, the part in view (plus `pdfAround`) is drawn over it with `RenderPart`, snapped to the whole page's pixels so the two line up. Pages far from view drop their pictures. Video, and audio formats MyGo's `audio` package can't decode, go to mpv via `internal/player` with `--user-agent` and `--http-header-fields-append=Cookie: …`.
  
  **Transfers (`internal/transfer`).** `Manager` is a queue run by `Parallel`. Downloads fetch 4 MB blocks over `Threads` connections into `<file>.bngdl`, with a `.bngdl.json` sidecar of finished blocks for resume. Task state persists to `transfers.json` in the user data dir. `OnChange`/`OnFinish` are called outside the manager's lock and read tasks back through `Tasks()`. Don't call them while holding `m.mu`: that deadlocked once.
+ 
+@@ -73,15 +74,13 @@ Dev-only environment variables (see `capture.go`, `app/app.go`, `app/session.go`
+ - Absolutely positioned elements paint above their in-flow siblings. To draw something *under* content (segmented thumbs), paint it in the parent's `Draw` callback. To layer content over absolute decorations, make the content absolute too.
+ - `ui.List` row selection paints the accent color itself (`Selected()`). The browser covers it with an opaque `selectionFill`.
+ - Dialogs focus their first focusable element. A focused button keeps Enter, so main buttons use `AutoFocus` (only in dialogs without a text field).
+-- Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `ObserveInput` watches presses without becoming their target.
+-- The action row at the end of the file list or the last grid tile (`app/newfolder.go`) offers folder creation and upload. Dragging local files over the browser brings the action row or tile into view and highlights it. Cmd-Shift-N starts a new folder draft at the top of the listing. The browser uploads dropped files into the current directory.
+-- `app/landing.go` draws a card over the browser while a new folder draft or an incoming upload moves into place. The row or tile is revealed when the card lands. The file list uses `ListState.MoveAnimation` to make room.
++- Names are renamed in place (`app/rename.go`), not with `ui.EditableText`: in a `List` it takes the row a click chooses for one chosen before the click, so a plain click on a row starts editing it half a second later. Asking a row's text `Clicked()` (or `Pressed`/`DoubleClicked`) makes it the click's target and the list stops choosing the row; `HandleInput` returning false watches presses without taking them.
++- There is no new-folder button or dialog: the maker (`app/newfolder.go`), an accent row after the list's files (a `Header` row, so it is never chosen) or the grid's last tile (`makerID`), makes folders and picks uploads, and lights up while files are dragged over the window (`listing.over`, which scrolls it into view). A new folder is named in a draft row at the top (`draftID`, put back each frame by `placeDraft`); a click away with its name untouched gives up. Cmd-Shift-N starts it.
++- Things coming into a folder fly in (`app/landing.go`): rows glide to make room (`glideRow`, the listing holding the glide: `AnimateTo`/`Jump` on a list row take its name's clicks), then a card over the page (`flight`) goes from where the thing was put (drop point, button, draft row) to the row, which stays hidden until it lands. A `Transition` `Match` cannot do it: a list clips its rows to their slots, so a row coming from elsewhere shows only once it is there. A row the list chooses paints the accent under itself even while hidden, so the folder made is chosen once it lands (`chooseLanded`).
+ - Virtualized `List` rows get no enter/exit transitions. Staggered entrances use `Keyframes` inside the row (`entering` in `browser.go`).
+ - The grid view is not `ui.GridView`: GridView builds each line as an element, so a tile that a resize moves to another line is built anew and jumps. `app/grid.go` positions tiles itself, all under one parent keyed by fsid (percent `Left`/`Width`, so the width never lags), and on a cell change `Jump`s the slot's offset to where it showed and `AnimateTo`s it back to 0. Element `Transition`s don't help here: MyGo skips layout transitions on frames where the window resized.
+-- Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame. Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
+-- Shaders (`ui/shader`, sources in `app/shaders/*.kage`, wiring in `app/effects.go`): ordinary shader draws, effect layers and gradients with stops add GPU work. The specks effect uses `shader.DrawInstances` to draw captured content cells in bounded batches, with motion calculated once per cell in Go. Measure with `MYGO_FRAME_STATS=all` (it counts instances by class); draw many small things as plain fills, and keep shaders free of per-pixel neighborhood searches (`specks.kage` samples only the current instance's cell). Shaders and `Element.Effect` run interpreted on the CPU in `ui.Tester`, so the app uses them only when `a.gpu` (`p.Accelerated()`), with plain fallbacks the tests see.
++- Theme: the look is a native macOS app's, modeled on Pulse (egoist's MyGo app): the sidebar draws no background so the window's `VibrancySidebar` material shows (`main.go`: `TitleBarHiddenInset`, 52 px title bar), pages marked by white glyphs on colored tiles, the chosen one on a solid accent backdrop, a value at each row's end (`navValue`); the pane is white with a title over a subtitle (`pageTitle`), round gray tool buttons (`toolButton`), capsule segmented controls (`segmented`/`segmentedOf`), which fold into pop-up buttons (`choice`/`popUp`) when the title bar is narrower than `compactBar` (`a.compact`, from its last width; in a folder the tools fold instead whenever its whole path would not fit beside them open, `foldTools`, so the path never folds while they could give way, and the folder's title bar has no subtitle, the status bar counting its items), striped 28 px list rows (`stripe`), rounded gray `group` panels for settings and summaries, and the system typeface (no embedded fonts; `figure` sets tabular digits). Waits that fill a page or stand for a task use `plugins/loading` (a folder's `Ring`, the speed test's `Radar`; the boot screen shows no wait, only the bare window); small ones in buttons, rows and dialogs keep AppKit's `ui.Spinner`. `applyTheme` swaps in the app's light/dark `ui.Theme` each frame. Extra colors are in `palette`. Motion is one curve and three lengths (`motionHover` 120 ms, `motionFade` 160 ms, `motionPanel` 180 ms), plus `motionLand` (420 ms after a 180 ms wait, for things flying into a folder), `popIn` and `rowEnter`, all in `app/theme.go`; no springs or bounce.
++- Shaders (`ui/shader`, sources in `app/shaders/*.kage`, wiring in `app/effects.go`): each shader draw, effect layer or gradient with stops is a "general" GPU instance that the window does not batch, so dozens of them cost frames. Measure with `MYGO_FRAME_STATS=all` (it counts instances by class); draw many small things as plain fills, and keep a shader's per-pixel loop short (`specks.kage` searches only the cells whose specks can reach the pixel, from one hash each, and returns at once outside their reach). Shaders and `Element.Effect` run interpreted on the CPU in `ui.Tester`, so the app uses them only when `a.gpu` (`p.Accelerated()`), with plain fallbacks the tests see.
+ - `Painter.AnimationFrame` (and `After`) only paints the window again: the view is not built, so anything computed while building (an element's size, an effect's uniforms, state moved on in `View`) stands still in those frames. Read the time as you paint (`p.Now()` in a `Draw` callback, or in an effect's `PaintEffect`, as `specksFx` does), and call `c.Invalidate()` while something built must move (`a.moving()`). Stamp an animation's start in the first frame that shows it, not from the last frame built, which may be long past.
+ - Files come and go through specks (`app/arrivals.go`): a deleted file stays in its listing while it dissolves (`a.dying`, kept through reloads by `keepDying`), and an upload shows in its folder at once as a row with a negative FsID that gathers as its bytes go up (`a.gathers`, by the path of the entry it makes); rows with a negative FsID or dissolving are never chosen or opened.
+ - Sidebar icons are drawn in code (`app/navicons.go`) so their parts can move; `navGlyph` takes the time into the gesture. A page's icon plays once when the page opens (`a.navRun`).
+-
+-- File and transfer lists use `ListState.MoveAnimation` with `motionPanel`. File rows still shrink while dissolving. Context and toolbar menus use the shared `contextMenu` / `menuButton` wrappers in `app/menus.go`; built-in editing menus also use `ui.PopoverMenus`.
 diff --git a/README.md b/README.md
-index 74e77ac..a893c5c 100644
+index 06d18cd..a893c5c 100644
 --- a/README.md
 +++ b/README.md
-@@ -20,6 +20,7 @@
+@@ -12,20 +12,21 @@
+ ## 特性
+ 
+ - **登录**：百度网盘 App 扫码，或粘贴 Cookie / BDUSS+STOKEN；也能直接沿用本机百度网盘 Linux 客户端或 BaiduPCS-Go 的登录。凭据用 AES-GCM 加密保存，密钥放在系统钥匙串
+-- **浏览**：列表 / 网格两种视图，按名称（拼音）、大小、日期排序，面包屑、前进后退、全盘搜索（`Ctrl/⌘F` 选中已有搜索词，输入即可替换）；文件详情（`⌘I`）显示类型、字节数、位置、时间和 MD5；窗口变窄时标题栏的分段控件收成弹出菜单
++- **浏览**：列表 / 网格两种视图，按名称（拼音）、大小、日期排序，面包屑、前进后退、全盘搜索；文件详情（`⌘I`）显示类型、字节数、位置、时间和 MD5；窗口变窄时标题栏的分段控件收成弹出菜单
+ - **不落盘预览**：文件只读进内存
+   - 图片：支持 SVG 矢量和 GIF 动画，从缩略图"长"出来的共享元素动画，滚轮缩放、拖拽平移、←/→ 切换；可复制图片（按 EXIF 方向摆正，SVG 转 PNG，GIF 取首帧）
+   - 文本与代码（语法高亮，UTF-8 / GB18030 自动识别）、Markdown 渲染，可一键复制全文
+-  - PDF：PDFium 编译成 WebAssembly 在 wazero 中运行，逐页渲染，高倍缩放时重绘视口内的页面区域以保持清晰，全平台无外部运行时依赖
++  - PDF：PDFium 编译成 WebAssembly 在 wazero 中运行，逐页渲染，全平台无依赖
    - 音频：MP3 / OGG / WAV 边下边播
-   - 视频（及其它音频）：交给 **mpv**，经本地回环服务按块读取网盘直链
- - **文件操作**：列表末尾或网格最后一格可新建文件夹，新文件夹在顶部直接输入名称；支持原地重命名、移动 / 复制（文件夹选择器）、删除（无需确认，提示条里可撤销）、回收站
+-  - 视频（及其它音频）：交给 **mpv**，经本地回环服务按块读取网盘直链。跳转进度时重新读取数据，避免回看时漏掉已播过的 PGS 字幕
+-- **文件操作**：列表末尾或网格最后一格可新建文件夹，新文件夹在顶部直接输入名称；支持原地重命名、移动 / 复制（文件夹选择器）、删除（无需确认，提示条里可撤销）、回收站
+-- **传输**：多连接分块下载、断点续传、过期链接自动刷新；上传支持秒传与分片；从文件管理器拖文件到浏览页即可上传到当前目录，列表末尾或网格最后一格也可选择上传
++  - 视频（及其它音频）：交给 **mpv**，经本地回环服务按块读取网盘直链
++- **文件操作**：新建文件夹、重命名、移动 / 复制（文件夹选择器）、删除（无需确认，提示条里可撤销）、回收站
 +- **查重**：按网盘列表里的 MD5 与文件大小，在整个网盘或选定的文件夹里递归找出重复文件；按可释放空间分组，默认每组保留修改时间最早的一份，可全选 / 全不选后批量移入回收站
- - **传输**：多连接分块下载、断点续传、过期链接自动刷新；上传支持秒传与分片；从文件管理器拖文件到浏览页即可上传到当前目录，列表末尾或网格最后一格也可选择上传
++- **传输**：多连接分块下载、断点续传、过期链接自动刷新；上传支持秒传与分片；拖文件进窗口即上传
  - **自动调优**：按实测依次选出下载线路、每个文件的连接数、块大小、同时传输的文件数和上传连接数，每种会员等级每周测一次；连接数也可以手动指定
  - **跟系统配合**：只运行一个实例，Dock 图标显示传输数和进度，传输时不让电脑休眠，完成后发通知（点开定位到文件），断网或睡眠时传输排队，恢复后接着传；网盘请求和扫码登录跟随系统代理与 PAC
+-- **分享**：创建带提取码与有效期的链接、管理我的分享、粘贴整段分享文字打开预览，可浏览目录并勾选转存
++- **分享**：创建带提取码与有效期的链接、管理我的分享、粘贴整段分享文字一键转存
+ - **离线下载**：HTTP / 磁力链接交给网盘云端下载
+-- **动效**：跟随系统深浅色；文件夹打开时文件依次浮现，文件和传输列表中的行平滑移位。删除的文件碎成光点飘散，上传中的文件由光点聚拢成行。拖入文件时，上传入口会滚入视野并高亮
++- **动效**：跟随系统深浅色；文件夹打开时文件依次浮现，删除的文件碎成光点飘散，上传中的文件由光点聚拢成行，拖文件进来时窗口亮起一圈流动的光
+ 
+ ![深色设置](docs/screenshots/settings-dark.png)
+ 
+@@ -37,11 +38,11 @@ BAIDUNETGO_FAKE=1 go run .           # 连接内置的假网盘，不需要账
+ BAIDUNETGO_FAKE=1 MYGO_AUTOMATION=/tmp/baidunetgo.sock go run -tags e2e .   # 用 socket 驱动真实窗口
+ go test ./...
+ go vet ./... && gofmt -l .
+-GOFLAGS=-tags=mygo_nowebview go tool mygo build   # 纯原生界面打包，Windows 无需 WebView2
++go tool mygo build                   # 打包当前平台到 build/
+ go tool mygo build -sign "BaiduNetGo Dev"   # macOS：用固定的自签名证书签名，钥匙串的“始终允许”不会每次重新询问
+ ```
+ 
+-依赖：Go 1.27.3+、MyGo v0.10.0；Linux 需要 GTK 3；播放视频需要安装 mpv（或在设置中指定路径）。代码不使用 cgo，可以从任意平台交叉编译到 Windows / macOS / Linux。
++依赖：Go 1.27+；Linux 需要 GTK 3；播放视频需要安装 mpv（或在设置中指定路径）。代码不使用 cgo，可以从任意平台交叉编译到 Windows / macOS / Linux。
+ 
+ 调试用的环境变量：
+ 
+@@ -55,7 +56,7 @@ go tool mygo build -sign "BaiduNetGo Dev"   # macOS：用固定的自签名证
+ | `BAIDUNETGO_SNAPSHOTS=dir` | 配合 `go test ./app`，把界面测试的画面存成 PNG |
+ | `MYGO_AUTOMATION=/tmp/baidunetgo.sock` | 配合 `go run -tags e2e .`，开放仅当前用户可访问的窗口自动化 socket；正式版不包含此入口 |
+ 
+-窗口自动化可读取控件、点击、输入、选择菜单并截图，协议见 [MyGo automation](https://github.com/egoist/mygo/blob/v0.10.0/docs/plugins/automation.md)。例如列出窗口：
++窗口自动化可读取控件、点击、输入、选择菜单并截图，协议见 [MyGo automation](https://github.com/egoist/mygo/blob/v0.7.2/docs/plugins/automation.md)。例如列出窗口：
+ 
+ ```bash
+ echo '{"id":1,"method":"windows"}' | socat - UNIX-CONNECT:/tmp/baidunetgo.sock
+@@ -65,7 +66,7 @@ echo '{"id":1,"method":"windows"}' | socat - UNIX-CONNECT:/tmp/baidunetgo.sock
+ 
+ ### 发布
+ 
+-推送代码变更到 `main` 会触发自动发版（`.github/workflows/release.yml`）：跑测试 → 版本号自动加一 → 把更新说明写进 [CHANGELOG.md](CHANGELOG.md) 并提交、打 tag → 在 GitHub 上打包 Linux（amd64 / arm64 的 .deb 与 tar.gz）、Windows（amd64 / arm64 安装包与免安装 zip）、macOS（通用版 .dmg）→ 发布 Release。
++每次推送到 `main` 都会自动发版（`.github/workflows/release.yml`）：跑测试 → 版本号自动加一 → 把更新说明写进 [CHANGELOG.md](CHANGELOG.md) 并提交、打 tag → 在 GitHub 上打包 Linux（amd64 / arm64 的 .deb 与 tar.gz）、Windows（amd64 / arm64 安装包与免安装 zip）、macOS（通用版 .dmg）→ 发布 Release。
+ 
+ - 默认升补丁位（0.1.0 → 0.1.1）；提交信息里写 `#minor` / `#major` 升次版本 / 主版本，或在 Actions 里手动 Run workflow 选择；直接改 `mygo.json` 的 `version` 则用你写的版本。
+ - 更新说明：`CHANGELOG.md` 的 `## Unreleased` 下写了内容就用它，否则按提交记录自动分成「新增 / 修复 / 改进」。
 @@ -80,6 +81,7 @@ echo '{"id":1,"method":"windows"}' | socat - UNIX-CONNECT:/tmp/baidunetgo.sock
  | `internal/baidu` | 网盘客户端：登录（含二维码）、列表、直链、文件操作、分享、离线 |
  | `internal/auth` | 加密保存登录状态，密钥放在系统钥匙串 |
@@ -103,10 +251,10 @@ index 74e77ac..a893c5c 100644
  | `internal/stream` | 给 mpv 用的本地回环服务，把请求拆成有界的分块 |
  | `internal/pdf` | PDFium（WebAssembly）渲染 |
 diff --git a/app/app.go b/app/app.go
-index e9b785b..0be68c7 100644
+index 3141868..5869314 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -72,6 +72,7 @@ type App struct {
+@@ -76,6 +76,7 @@ type App struct {
  	shares        sharesState
  	sharesDirty   bool
  	offline       offlineState
@@ -886,7 +1034,7 @@ index 2db5e16..7039981 100644
  		// The lid lifts from its left end and drops back.
  		b := bump(local(ms, 0))
 diff --git a/app/shell.go b/app/shell.go
-index 45b7dcb..4a81c68 100644
+index 9366c7d..182b19f 100644
 --- a/app/shell.go
 +++ b/app/shell.go
 @@ -19,6 +19,7 @@ var navItems = []navItem{
@@ -897,7 +1045,7 @@ index 45b7dcb..4a81c68 100644
  	{"/recycle", "回收站", ui.Hex("#8e8e93")},
  }
  
-@@ -87,6 +88,9 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -90,6 +91,9 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
  				case r.Match("/offline"):
  					r.Title("离线下载")
  					a.offlinePage(c, t, p)

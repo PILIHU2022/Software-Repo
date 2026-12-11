@@ -1,0 +1,424 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Fri, 20 Nov 2026 22:56:23 +0800
+Subject: [PATCH] =?UTF-8?q?Animate=20the=20desktop=20client's=20remaining?=
+ =?UTF-8?q?=20pages=20=E2=80=94=20staggered=20row=20entrances=20on=20trans?=
+ =?UTF-8?q?fers,=20shares,=20offline,=20recycle,=20search=20and=20dedup,?=
+ =?UTF-8?q?=20smooth=20AnimateTo=20progress=20on=20transfers,=20offline=20?=
+ =?UTF-8?q?and=20settings=20plus=20a=20new=20backup-run=20bar,=20and=20Ani?=
+ =?UTF-8?q?mateColor=20hover=20on=20iconButton=20and=20the=20sidebar=20tog?=
+ =?UTF-8?q?gle.=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ app/backup_page.go   | 19 +++++++++++++++++++
+ app/dedup.go         |  8 +++++++-
+ app/offline.go       | 20 +++++++++++++++++---
+ app/recycle.go       |  6 ++++++
+ app/search.go        |  9 ++++++++-
+ app/settings_page.go |  5 +++--
+ app/shares.go        |  5 +++++
+ app/shell.go         |  6 ++++--
+ app/transfers.go     | 18 +++++++++++++++---
+ app/widgets.go       | 28 +++++++++++++++++++++++++---
+ 10 files changed, 109 insertions(+), 15 deletions(-)
+
+diff --git a/app/backup_page.go b/app/backup_page.go
+index 73e2bdc..58e15c6 100644
+--- a/app/backup_page.go
++++ b/app/backup_page.go
+@@ -265,6 +265,25 @@ func (a *App) backupRunRow(c *ui.Context, t *ui.Theme, p *palette, s *settings,
+ 			}
+ 		}
+ 	})
++	// A run reports the bytes of its current file as it sends them: a slim bar
++	// under the row follows them smoothly rather than the status jumping.
++	if b.running && b.progress.Files > 0 {
++		pr := b.progress
++		frac := float32(0)
++		if pr.Total > 0 {
++			frac = float32(float64(pr.Done) / float64(pr.Total))
++		}
++		ui.Row(c).Padding(8, 0, 8).Gap(10).AlignItems(ui.Center).Children(func() {
++			bar := ui.Box(c).Grow(1).Height(4).Radius(2).Background(p.Hairline)
++			shown := bar.AnimateTo("p", min(frac, 1), motionPanel)
++			bar.Draw(func(pt *ui.Painter, r ui.Rect) {
++				if w := r.W * shown; w > 0 {
++					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(w, r.H), H: r.H}, t.Accent, r.H/2)
++				}
++			})
++			figure(c, itoa(int(shown*100+0.5))+"%").FontSize(11).TextColor(t.TextMuted).Width(34).TextAlign(ui.End)
++		})
++	}
+ }
+ 
+ // backupDialogs are the section's own dialogs: the netdisk folder chooser of
+diff --git a/app/dedup.go b/app/dedup.go
+index d4fe55d..5f1ccb0 100644
+--- a/app/dedup.go
++++ b/app/dedup.go
+@@ -99,7 +99,8 @@ type dedupState struct {
+ 	cached     bool
+ 	stale      bool
+ 	resultsGen uint64
+-	shown      uint64 // the frame that showed the page last, to notice its entry
++	shown      uint64    // the frame that showed the page last, to notice its entry
++	shownAt    time.Time // when the results first showed, for the rows' entrance
+ 
+ 	chosen   map[string]bool // files to move to the recycle bin, by path
+ 	selCount int
+@@ -134,6 +135,7 @@ func (a *App) startDedupScan(dir string) {
+ 	d.skipped, d.failed, d.totalReclaim = 0, 0, 0
+ 	d.scannedDirs, d.scannedFiles, d.truncated = 0, 0, false
+ 	d.cached, d.stale, d.scannedAt = false, false, time.Time{}
++	d.shownAt = time.Time{} // new results, and a fresh entrance for their rows
+ 	d.curDir = dir
+ 	d.chosen = map[string]bool{}
+ 	d.selCount, d.selBytes = 0, 0
+@@ -1218,6 +1220,9 @@ func (a *App) dedupResults(c *ui.Context, t *ui.Theme, p *palette) {
+ 		}
+ 	}
+ 	now := c.Now()
++	if d.shownAt.IsZero() {
++		d.shownAt = now
++	}
+ 	ui.List(c, &d.list, len(d.rows), func(i int) {
+ 		r := d.rows[i]
+ 		switch {
+@@ -1349,6 +1354,7 @@ func (a *App) dedupFileRow(c *ui.Context, t *ui.Theme, p *palette, r dedupRow, i
+ 		}
+ 		d.recount()
+ 	}
++	row = enterRow(row, d.shownAt, now, i)
+ 	a.dedupFileMenu(row, g, r.file)
+ }
+ 
+diff --git a/app/offline.go b/app/offline.go
+index ed529f9..5315373 100644
+--- a/app/offline.go
++++ b/app/offline.go
+@@ -22,6 +22,7 @@ type offlineState struct {
+ 	list    ui.ListState
+ 	url     string
+ 	picker  picker
++	shown   time.Time // when the list first showed its items, for the rows' entrance
+ }
+ 
+ func (a *App) loadOffline() {
+@@ -75,6 +76,10 @@ func (a *App) offlinePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 		case len(o.items) == 0:
+ 			emptyState(c, t, p, "cloud-download", "没有离线下载", "把 HTTP 或磁力链接交给网盘，它会替你下载", nil)
+ 		default:
++			now := c.Now()
++			if o.shown.IsZero() {
++				o.shown = now
++			}
+ 			ui.List(c, &o.list, len(o.items), func(i int) {
+ 				it := o.items[i]
+ 				row := stripe(ui.Row(c.Key(it.ID)).MinHeight(48).Padding(8, 10).Gap(10).AlignItems(ui.Center), p, i)
+@@ -82,7 +87,10 @@ func (a *App) offlinePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 				row.Children(func() {
+ 					a.fileIcon(c, t, p, &f, 28)
+ 					ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
+-						wholeOnHover(ui.Text(c, it.Name).SingleLine(), it.Name)
++						wholeOnHover(c, ui.Text(c, it.Name).SingleLine(), it.Name, 0)
++						// A running task's bar and its percent come from one
++						// animated fraction, so neither jumps between frames.
++						pct := float32(-1)
+ 						if it.Status == 1 {
+ 							frac := float32(0)
+ 							if it.Size > 0 {
+@@ -90,10 +98,15 @@ func (a *App) offlinePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 							}
+ 							ui.Box(c).Height(5).Radius(3).Background(p.Control).Clip().Children(func() {
+ 								bar := ui.Box(c).Height(5).Radius(3).Background(t.Accent)
+-								bar.WidthPercent(bar.AnimateTo("p", frac*100, motionPanel))
++								pct = bar.AnimateTo("p", frac*100, motionPanel)
++								bar.WidthPercent(pct)
+ 							})
+ 						}
+-						detail := it.StatusText() + " · " + humanSize(it.Size) + " · 保存到 " + dirLabel(it.SavePath)
++						detail := it.StatusText()
++						if pct >= 0 {
++							detail += " " + itoa(int(pct+0.5)) + "%"
++						}
++						detail += " · " + humanSize(it.Size) + " · 保存到 " + dirLabel(it.SavePath)
+ 						figure(c, detail).FontSize(11).TextColor(t.TextMuted)
+ 					})
+ 					switch it.Status {
+@@ -110,6 +123,7 @@ func (a *App) offlinePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 						a.offlineAct(it, true)
+ 					}
+ 				})
++				row = enterRow(row, o.shown, now, i)
+ 			}).Grow(1).Padding(4, 10, 20)
+ 		}
+ 	})
+diff --git a/app/recycle.go b/app/recycle.go
+index d753c45..026794e 100644
+--- a/app/recycle.go
++++ b/app/recycle.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"path"
+ 	"slices"
++	"time"
+ 
+ 	"github.com/egoist/mygo/ui"
+ 
+@@ -19,6 +20,7 @@ type recycleState struct {
+ 	list    ui.ListState
+ 	confirm bool // asking to empty it
+ 	busy    map[int64]bool
++	shown   time.Time // when the list first showed its items, for the rows' entrance
+ }
+ 
+ func (a *App) loadRecycle() {
+@@ -60,6 +62,9 @@ func (a *App) recyclePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 			emptyState(c, t, p, "trash-2", "回收站是空的", "删除的文件会在这里保留一段时间", nil)
+ 		default:
+ 			now := c.Now()
++			if r.shown.IsZero() {
++				r.shown = now
++			}
+ 			ui.List(c, &r.list, len(r.items), func(i int) {
+ 				it := r.items[i]
+ 				row := stripe(ui.Row(c.Key(it.FsID)).Height(44).PaddingX(10).Gap(10).AlignItems(ui.Center), p, i)
+@@ -91,6 +96,7 @@ func (a *App) recyclePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 						a.recycleAct(it, true)
+ 					}
+ 				})
++				row = enterRow(row, r.shown, now, i)
+ 			}).Grow(1).Padding(4, 10, 20)
+ 		}
+ 	})
+diff --git a/app/search.go b/app/search.go
+index df7fa5f..559b92d 100644
+--- a/app/search.go
++++ b/app/search.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"net/url"
+ 	"path"
++	"time"
+ 
+ 	"github.com/egoist/mygo/ui"
+ 
+@@ -19,7 +20,8 @@ type searchState struct {
+ 	loading bool
+ 	err     string
+ 	list    ui.ListState
+-	scope   int // what the scope switch shows: the whole netdisk, or the folder
++	scope   int       // what the scope switch shows: the whole netdisk, or the folder
++	shown   time.Time // when the results first showed, for the rows' entrance
+ }
+ 
+ // search finds files across the netdisk. Searched from a folder, it can
+@@ -50,6 +52,7 @@ func (a *App) searchPage(c *ui.Context, t *ui.Theme, p *palette, q string) {
+ 	}
+ 	if (s.query != q || s.in != in) && a.sess != nil {
+ 		s.query, s.in, s.results, s.more, s.loading, s.err = q, in, nil, false, true, ""
++		s.shown = time.Time{} // new results, and a fresh entrance for their rows
+ 		client := a.sess.client
+ 		go func() {
+ 			res, more, err := client.Search(context.Background(), in, q)
+@@ -94,6 +97,9 @@ func (a *App) searchPage(c *ui.Context, t *ui.Theme, p *palette, q string) {
+ 			emptyState(c, t, p, "search", "没有找到「"+q+"」", "换个关键词试试", nil)
+ 		default:
+ 			now := c.Now()
++			if s.shown.IsZero() {
++				s.shown = now
++			}
+ 			list := ui.List(c, &s.list, len(s.results), func(i int) {
+ 				f := s.results[i]
+ 				row := stripe(ui.Row(c.Key(f.FsID)).Height(44).PaddingX(10).Gap(10).AlignItems(ui.Center), p, i)
+@@ -129,6 +135,7 @@ func (a *App) searchPage(c *ui.Context, t *ui.Theme, p *palette, q string) {
+ 						a.copyImage(f, nil)
+ 					}
+ 				})
++				row = enterRow(row, s.shown, now, i)
+ 			})
+ 			list.Grow(1).Padding(4, 10, 20)
+ 		}
+diff --git a/app/settings_page.go b/app/settings_page.go
+index 2a1131b..c68bb74 100644
+--- a/app/settings_page.go
++++ b/app/settings_page.go
+@@ -644,12 +644,13 @@ func (a *App) accountSection(c *ui.Context, t *ui.Theme, p *palette) {
+ 					fill = t.Danger
+ 				}
+ 				bar := ui.Box(c).Size(140, 6).Radius(3).Background(p.Hairline)
++				shown := bar.AnimateTo("p", min(frac, 1), motionPanel)
+ 				bar.Draw(func(pt *ui.Painter, r ui.Rect) {
+-					if w := r.W * min(frac, 1); w > 0 {
++					if w := r.W * shown; w > 0 {
+ 						pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(w, r.H), H: r.H}, fill, r.H/2)
+ 					}
+ 				})
+-				figure(c, itoa(int(math.Round(float64(frac)*100)))+"%").FontSize(12).TextColor(t.TextMuted).Width(34).TextAlign(ui.End)
++				figure(c, itoa(int(math.Round(float64(shown)*100)))+"%").FontSize(12).TextColor(t.TextMuted).Width(34).TextAlign(ui.End)
+ 			})
+ 		}
+ 	})
+diff --git a/app/shares.go b/app/shares.go
+index 1de8f26..5094609 100644
+--- a/app/shares.go
++++ b/app/shares.go
+@@ -142,6 +142,7 @@ type sharesState struct {
+ 	err     string
+ 	list    ui.ListState
+ 	busy    map[int64]bool
++	shown   time.Time // when the list first showed its items, for the rows' entrance
+ }
+ 
+ func (a *App) loadShares() {
+@@ -183,6 +184,9 @@ func (a *App) sharesPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 			emptyState(c, t, p, "share-2", "还没有分享", "在文件上右键选择「分享」即可创建链接", nil)
+ 		default:
+ 			now := c.Now()
++			if s.shown.IsZero() {
++				s.shown = now
++			}
+ 			ui.List(c, &s.list, len(s.items), func(i int) {
+ 				it := s.items[i]
+ 				row := stripe(ui.Row(c.Key(it.ID)).Height(44).PaddingX(10).Gap(10).AlignItems(ui.Center), p, i)
+@@ -225,6 +229,7 @@ func (a *App) sharesPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 						a.cancelShare(it)
+ 					}
+ 				})
++				row = enterRow(row, s.shown, now, i)
+ 			}).Grow(1).Padding(4, 10, 20)
+ 		}
+ 	})
+diff --git a/app/shell.go b/app/shell.go
+index 5927b52..e3674c6 100644
+--- a/app/shell.go
++++ b/app/shell.go
+@@ -121,10 +121,12 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
+ 	label := map[bool]string{true: "显示侧栏", false: "隐藏侧栏"}[a.sidebarCollapsed]
+ 	left := max(bar.Left, 0) + 4 + shown*(sidebarWidth-max(bar.Left, 0)-44)
+ 	toggle := ui.ButtonBase(c.Key("sidebar-toggle")).Absolute().Left(left).Top((barHeight(c)-28)/2).
+-		Size(32, 28).Radius(6).Center().TextColor(t.TextMuted).Label(label).Tooltip(label)
++		Size(32, 28).Radius(6).Center().Label(label).Tooltip(label)
++	bg, fg := ui.Transparent, t.TextMuted
+ 	if toggle.Hovered() {
+-		toggle.Background(p.Hover).TextColor(t.Text)
++		bg, fg = p.Hover, t.Text
+ 	}
++	toggle.Background(toggle.AnimateColor("bg", bg, motionHover)).TextColor(toggle.AnimateColor("fg", fg, motionHover))
+ 	toggle.Children(func() { ui.Icon(c, icon("panel-left")).FontSize(16) })
+ 	if toggle.Clicked() {
+ 		// The user's choice is kept over later resizes: it is what the
+diff --git a/app/transfers.go b/app/transfers.go
+index 74e377d..ce1e5bc 100644
+--- a/app/transfers.go
++++ b/app/transfers.go
+@@ -25,6 +25,11 @@ type transfersState struct {
+ 	speeds  []float64 // the total speed each second, the latest last
+ 	sampled time.Time // when speeds last took a sample
+ 	notice  finishedNotice
++	// shown is when the list first showed its tasks, for the rows' staggered
++	// entrance; shownTab is the tab it was stamped for, so switching between
++	// going and done plays the entrance again.
++	shown    time.Time
++	shownTab int
+ 	// going and done are the tasks split as the two tabs show them, with
+ 	// the counts the page and its toolbar read: all made once for each
+ 	// change of the tasks (gen), not split and walked again every frame.
+@@ -393,6 +398,12 @@ func (a *App) transfersPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 	if x.tab == 1 {
+ 		shown = x.done
+ 	}
++	now := c.Now()
++	// The rows come in staggered when the list first shows, and again when
++	// the tab changes, as the folder's files do.
++	if len(shown) > 0 && (x.shownTab != x.tab || x.shown.IsZero()) {
++		x.shownTab, x.shown = x.tab, now
++	}
+ 	reading := a.xfer != nil && a.xfer.Reading() > 0 && x.tab == 0
+ 	if len(shown) == 0 && reading {
+ 		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Label("正在读取文件夹") })
+@@ -419,7 +430,7 @@ func (a *App) transfersPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 			})
+ 		}
+ 		ui.List(c, &x.list, len(shown), func(i int) {
+-			a.transferRow(c, t, p, shown[i], i)
++			a.transferRow(c, t, p, shown[i], i, x.shown, now)
+ 		}).Grow(1).Padding(4, 10, 20)
+ 	})
+ }
+@@ -517,7 +528,7 @@ func dotChart(pt *ui.Painter, r ui.Rect, values []float64, color ui.Color) {
+ 
+ // transferRow is one task, as the rows of Pulse's lists of apps: its name
+ // and how it goes on a line, a slim bar of its progress under them.
+-func (a *App) transferRow(c *ui.Context, t *ui.Theme, p *palette, task transfer.Task, i int) {
++func (a *App) transferRow(c *ui.Context, t *ui.Theme, p *palette, task transfer.Task, i int, shownAt, now time.Time) {
+ 	col := ui.Column(c.Key(task.ID)).Padding(8, 10).Gap(6).Radius(8)
+ 	if col.Hovered() {
+ 		col.Background(p.Hover)
+@@ -571,10 +582,11 @@ func (a *App) transferRow(c *ui.Context, t *ui.Theme, p *palette, task transfer.
+ 						pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(w, r.H), H: r.H}, fill, r.H/2)
+ 					}
+ 				})
+-				figure(c, itoa(int(frac*100))+"%").Width(34).FontSize(11).TextAlign(ui.End).TextColor(t.TextMuted)
++				figure(c, itoa(int(shown*100+0.5))+"%").Width(34).FontSize(11).TextAlign(ui.End).TextColor(t.TextMuted)
+ 			})
+ 		}
+ 	})
++	col = enterRow(col, shownAt, now, i)
+ 	if task.State == transfer.Done && col.DoubleClicked() && task.Kind == transfer.Download {
+ 		mygo.Shell.OpenPath(task.Local)
+ 	}
+diff --git a/app/widgets.go b/app/widgets.go
+index 2300d6d..936a05a 100644
+--- a/app/widgets.go
++++ b/app/widgets.go
+@@ -10,14 +10,19 @@ import (
+ // iconButton is a quiet round button showing an icon, named for assistive
+ // technology and its tip: a gray disc shows under it as the pointer rests.
+ func iconButton(c *ui.Context, t *ui.Theme, p *palette, ic, label string) ui.Element {
+-	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Radius(14).Center().TextColor(t.TextMuted)
++	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Radius(14).Center()
++	bg, fg := ui.Transparent, t.TextMuted
+ 	if b.IsDisabled() {
+ 		b.Opacity(0.35)
+ 	} else if b.Pressed() {
+-		b.Background(t.SurfacePressed).TextColor(t.Text)
++		bg, fg = t.SurfacePressed, t.Text
+ 	} else if b.Hovered() {
+-		b.Background(p.Hover).TextColor(t.Text)
++		bg, fg = p.Hover, t.Text
+ 	}
++	// The disc and the glyph ease in and out, as the title bar's tools do,
++	// rather than snapping under the pointer.
++	b.Background(b.AnimateColor("bg", bg, motionHover))
++	b.TextColor(b.AnimateColor("fg", fg, motionHover))
+ 	b.Children(func() { ui.Icon(c, icon(ic)).FontSize(15) })
+ 	return b
+ }
+@@ -234,6 +239,23 @@ func stripe(r ui.Element, p *palette, i int) ui.Element {
+ 	return r
+ }
+ 
++// enterRow fades a list row in from a little below, a rowStagger after the
++// one before it, as the folder's files come in (browser.go's entering): for
++// the pages whose lists are not the folder's. shownAt is when the list first
++// showed its items; past the entrance window a row built by scrolling in
++// appears as it is, without a late animation.
++func enterRow(el ui.Element, shownAt, now time.Time, i int) ui.Element {
++	if shownAt.IsZero() || now.Sub(shownAt) > entranceMax*rowStagger+entranceFor {
++		return el
++	}
++	in := el.Keyframes("in", []ui.Keyframe{{At: 0, Value: 0}, {At: entranceFor, Value: 1, Ease: easeStandard}},
++		ui.KeyframeOptions{Delay: time.Duration(min(i, entranceMax)) * rowStagger})
++	if in >= 1 {
++		return el
++	}
++	return el.Opacity(in).Translate(0, (1-in)*8)
++}
++
+ // group is a rounded gray panel on the content, holding a summary or a
+ // set of rows.
+ func group(c *ui.Context, p *palette) ui.Element {

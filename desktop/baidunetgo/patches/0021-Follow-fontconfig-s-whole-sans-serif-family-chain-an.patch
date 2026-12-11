@@ -313,10 +313,10 @@ index 58a7af4..aa27aa2 100644
 +	save(t, tt, "font-chain")
  }
 diff --git a/app/settings_page.go b/app/settings_page.go
-index 0f9d25f..2670296 100644
+index 16e716b..b2ee552 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
-@@ -296,14 +296,20 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -307,14 +307,20 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
  				follow := s.followSystemFont()
  				detail := ""
  				if follow {
@@ -341,7 +341,7 @@ index 0f9d25f..2670296 100644
  					if ui.Switch(c, &follow).Label("跟随系统字体").Changed() {
  						v := follow
  						s.FollowSystemFont = &v
-@@ -368,6 +374,17 @@ func section(c *ui.Context, t *ui.Theme, p *palette, title string, rows func())
+@@ -379,6 +385,17 @@ func section(c *ui.Context, t *ui.Theme, p *palette, title string, rows func())
  // settingRow is one setting: what it is, in what unit when it is a number,
  // with a line more under it when needed, and its control at the end.
  func settingRow(c *ui.Context, t *ui.Theme, p *palette, title, unit, detail string, control func()) {
@@ -359,7 +359,7 @@ index 0f9d25f..2670296 100644
  	ui.Row(c).MinHeight(48).Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
  		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
  			ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
-@@ -377,7 +394,10 @@ func settingRow(c *ui.Context, t *ui.Theme, p *palette, title, unit, detail stri
+@@ -388,7 +405,10 @@ func settingRow(c *ui.Context, t *ui.Theme, p *palette, title, unit, detail stri
  				}
  			})
  			if detail != "" {

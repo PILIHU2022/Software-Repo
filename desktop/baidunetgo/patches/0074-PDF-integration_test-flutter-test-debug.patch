@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 18:01:34 +0800
+Subject: [PATCH] =?UTF-8?q?=E7=9C=9F=E6=9C=BA=E8=87=AA=E5=8A=A8=E5=8C=96?=
+ =?UTF-8?q?=EF=BC=9A=E6=8A=8A=20PDF=20=E9=98=85=E8=AF=BB=E7=9A=84=20integr?=
+ =?UTF-8?q?ation=5Ftest=20=E5=8A=A0=E8=BF=9B=E4=BB=93=E5=BA=93=EF=BC=8C?=
+ =?UTF-8?q?=E5=B9=B6=E8=AE=B0=E4=B8=8B=20flutter=20test=20=E5=9C=A8?=
+ =?UTF-8?q?=E8=AE=BE=E5=A4=87=E4=B8=8A=E7=9A=84=E4=B8=A4=E4=B8=AA=E5=9D=91?=
+ =?UTF-8?q?=EF=BC=88=E7=89=88=E6=9C=AC=E5=8F=B7=E9=99=8D=E7=BA=A7=E4=B8=8E?=
+ =?UTF-8?q?=20debug=20=E7=AD=BE=E5=90=8D=E9=83=BD=E4=BC=9A=E8=AE=A9?=
+ =?UTF-8?q?=E5=AE=83=E5=8D=B8=E8=BD=BD=E9=87=8D=E8=A3=85=E3=80=81=E6=B8=85?=
+ =?UTF-8?q?=E6=8E=89=E6=95=B0=E6=8D=AE=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/FLUTTER.md                               | 16 +++++
+ .../integration_test/pdf_ondevice_test.dart   | 64 +++++++++++++++++++
+ flutter/pubspec.yaml                          |  4 ++
+ 3 files changed, 84 insertions(+)
+ create mode 100644 flutter/integration_test/pdf_ondevice_test.dart
+
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index fb3e403..d1d0de3 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -381,6 +381,7 @@ keystore），`adb install -r` 直接装上。
+ | 文件列表滚动 | 修好后正常（见下面「真机才看得见的问题」） |
+ | PDF 阅读 | 修好 WASI 目录挂载后待复测；之后又发现并修好了逐页 403（见下） |
+ | **无损更新** | 正常：`versionCode 80358 → 80358002` 覆盖安装（`adb install -r`，不解包重装），启动后直接是已登录的文件页（还弹了「已登录」提示），会话、设置都在；`dumpsys package` 里 `versionName=0.8.3-patchwork.2` |
++| **PDF 阅读（真机）** | 通过：`flutter test integration_test/pdf_ondevice_test.dart -d <设备> --dart-define=BNG_FAKE=true` 在 PJF110 上打开假网盘的 `/文档/年度报告.pdf`，读到「共 4 页」，页图正常渲染（没有「第 N 页渲染失败」）——这两件事分别依赖下面两个 Android 专属修复 |
+ | 应用内更新入口 | 「设置 → 更新」新增「更新地址」（可编辑的 feed URL）和 Android 上的「安装更新」按钮；安装走 `PackageInstaller` 会话并 `setAppPackageName(本包)`，系统按更新处理；4 条 widget 测试覆盖（`test/update_install_test.dart`），Kotlin 用 `./gradlew :app:compileDebugKotlin` 编译通过 |
+ 
+ ### 真机才看得见的问题
+@@ -548,6 +549,21 @@ CI 里漏传 `BNG_BUILD_NUMBER` 会直接失败：干净的 runner 上没有本
+ 序号 0/1000/非数字被拒、CI 漏传构建号直接失败、上游 2.10.0 这种放不进三位的版本
+ 被拒。CI 的 `baidunetgo-flutter.yml` 的 test job 会跑它，改动版本逻辑时先红后绿。
+ 
++### 9.9 真机自动化测试（integration_test）的两个坑
++
++`flutter test integration_test/<x>.dart -d <serial>` 会**自己构建并安装一个
++debug 变体**。踩过的坑：
++
++1. **版本号必须 ≥ 已装的包**，否则 adb 报 `INSTALL_FAILED_VERSION_DOWNGRADE`，
++   flutter 工具会接着 **`Uninstalling old version...`** —— 应用数据（登录会话、
++   设置）当场清空。跑之前先把当前树的 `pubspec.yaml` 版本号抬到比已装的大
++   （或 `BNG_BUILD_NUMBER` 造一个更大的号先装上），或者干脆在一台测试机上跑。
++2. **debug 变体默认用 `~/.android/debug.keystore` 签名**，和已装的 patchwork
++   签名不一致 → `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，flutter 同样会卸载重装。
++   本地跑之前把 `flutter/android/app/build.gradle.kts` 的 `signingConfigs.debug`
++   指到 `signing/patchwork-test.jks`（密码见 `signing/README.md`，别名
++   `patchwork`），这样 debug 包也是同一把钥匙，覆盖安装不动数据。
++
+ ### 9.8 桌面版不受影响
+ 
+ 桌面 x86 的版本仍是 `scripts/build-baidunetgo.sh` 的 `0.9.1.<补丁数>`（MyGo
+diff --git a/flutter/integration_test/pdf_ondevice_test.dart b/flutter/integration_test/pdf_ondevice_test.dart
+new file mode 100644
+index 0000000..639b16e
+--- /dev/null
++++ b/flutter/integration_test/pdf_ondevice_test.dart
+@@ -0,0 +1,64 @@
++/// 真机上的 PDF 阅读回归：假网盘里有一份 4 页的 /文档/年度报告.pdf，打开后
++/// 阅读页应当显示“共 4 页”，而不是“无法预览 PDF”。
++///
++/// 为什么要有它：PDF 走 PDFium（wazero）在 Go 核心里渲染，桌面一直正常，但
++/// Android 上应用进程不能给 WASI 挂宿主根目录，`pdf.Open` 会以 fd_prestat_get
++/// permission denied 失败——这个问题只有真机跑得出来。widget 测试跑在 Dart
++/// 上碰不到 Go 核心，所以放到 integration_test 里，在设备上驱动真实应用。
++///
++/// 跑法（需要已装的同签名包，否则会先卸载重装、数据会丢）：
++///   flutter test integration_test/pdf_ondevice_test.dart -d <serial> \
++///     --dart-define=BNG_FAKE=true
++library;
++
++import 'package:baidunetgo/main.dart' as app;
++import 'package:flutter_test/flutter_test.dart';
++import 'package:integration_test/integration_test.dart';
++
++void main() {
++  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
++
++  testWidgets('打开网盘里的 PDF 能出页', (tester) async {
++    app.main();
++    // 核心启动 + 假网盘登录 + 首屏目录，慢的机器给足时间。
++    await tester.pumpAndSettle(const Duration(milliseconds: 200));
++    for (var i = 0; i < 60; i++) {
++      if (find.text('文档').evaluate().isNotEmpty) break;
++      await tester.pump(const Duration(milliseconds: 500));
++    }
++    expect(find.text('文档'), findsWidgets, reason: '首屏没有出现假网盘的「文档」目录');
++    await tester.tap(find.text('文档').first);
++    await tester.pumpAndSettle(const Duration(milliseconds: 300));
++    for (var i = 0; i < 40; i++) {
++      if (find.text('年度报告.pdf').evaluate().isNotEmpty) break;
++      await tester.pump(const Duration(milliseconds: 500));
++    }
++    expect(find.text('年度报告.pdf'), findsWidgets, reason: '没有进到「文档」目录');
++    await tester.tap(find.text('年度报告.pdf').first);
++    await tester.pumpAndSettle(const Duration(milliseconds: 300));
++
++    // Go 侧要下载 + 用 wazero 起 PDFium 渲染第一页，放宽到 60 秒。
++    var ok = false;
++    for (var i = 0; i < 120; i++) {
++      await tester.pump(const Duration(milliseconds: 500));
++      if (find.textContaining('共 ').evaluate().isNotEmpty) {
++        ok = true;
++        break;
++      }
++      if (find.text('无法预览 PDF').evaluate().isNotEmpty) break;
++    }
++    expect(find.text('无法预览 PDF'), findsNothing,
++        reason: 'PDF 打不开（Go 侧的 PDFium 在这台设备上起不来）');
++    expect(ok, isTrue, reason: '等不到「共 N 页」');
++    expect(find.textContaining('共 '), findsWidgets);
++
++    // 页图要真的渲染出来：Go 侧返回的 PNG 由 Image.network 带 token 取回。
++    // 失败时界面会写「第 N 页渲染失败」，等 15 秒再判一次。
++    for (var i = 0; i < 30; i++) {
++      await tester.pump(const Duration(milliseconds: 500));
++      if (find.textContaining('渲染失败').evaluate().isNotEmpty) break;
++    }
++    expect(find.textContaining('渲染失败'), findsNothing,
++        reason: '页图没有渲染出来（token 或渲染管线的问题）');
++  });
++}
+diff --git a/flutter/pubspec.yaml b/flutter/pubspec.yaml
+index 6325125..990b455 100644
+--- a/flutter/pubspec.yaml
++++ b/flutter/pubspec.yaml
+@@ -16,6 +16,10 @@ dependencies:
+ dev_dependencies:
+   flutter_test:
+     sdk: flutter
++  # 真机上的 PDF/视频等只有 Android 才暴露的问题用 integration_test 跑
++  # （flutter test integration_test/... -d <serial>），见 docs/FLUTTER.md 第 8 节。
++  integration_test:
++    sdk: flutter
+ 
+ flutter:
+   uses-material-design: true

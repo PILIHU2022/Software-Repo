@@ -1,11 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 15:01:40 +0800
-Subject: [PATCH 44/47] =?UTF-8?q?Add=20the=20Android=20client's=20duplicat?=
- =?UTF-8?q?e-file=20engine=20to=20:core=20=E2=80=94=20size+MD5=20grouping,?=
- =?UTF-8?q?=20a=20bounded=20concurrent=20scan=20and=20regroup-after-delete?=
- =?UTF-8?q?=20mirroring=20internal/dedup,=20tested=20against=20cmd/fakepan?=
- =?UTF-8?q?d.?=
+Subject: [PATCH] =?UTF-8?q?Add=20the=20Android=20client's=20duplicate-file?=
+ =?UTF-8?q?=20engine=20to=20:core=20=E2=80=94=20size+MD5=20grouping,=20a?=
+ =?UTF-8?q?=20bounded=20concurrent=20scan=20and=20regroup-after-delete=20m?=
+ =?UTF-8?q?irroring=20internal/dedup,=20tested=20against=20cmd/fakepand.?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

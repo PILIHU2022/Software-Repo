@@ -66,7 +66,7 @@ index b7f67e6..039ea22 100644
    - 图片：支持 SVG 矢量和 GIF 动画，从缩略图"长"出来的共享元素动画，滚轮缩放、拖拽平移、←/→ 切换；可复制图片（按 EXIF 方向摆正，SVG 转 PNG，GIF 取首帧）
    - 文本与代码（语法高亮，UTF-8 / GB18030 自动识别）、Markdown 渲染，可一键复制全文
 diff --git a/app/browser.go b/app/browser.go
-index bbc9001..1d4c3f6 100644
+index bd90108..7986cfe 100644
 --- a/app/browser.go
 +++ b/app/browser.go
 @@ -54,7 +54,8 @@ func (a *App) filesPage(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -114,13 +114,15 @@ index bbc9001..1d4c3f6 100644
  	// Files dragged over the window light the maker, brought into view.
  	if over := page.FileDragOver(); over != l.over {
  		if l.over = over; over && l.loaded {
-@@ -173,4 +173,5 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
- 	a.bindListState(l)
- 	now := c.Now()
+@@ -175,6 +181,7 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+ 	tops := a.rowTops(l, now)
+ 	l.rowsBuilt = map[int64]float32{}
  	l.rowRects = map[int64]ui.Rect{}
 +	l.contentBottom, l.contentRight = 0, 0
- 	a.listHeader(c, t, p, cols)
-@@ -185,6 +192,7 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+ 	if l.glides == nil {
+ 		l.glides = map[int64]rowGlide{}
+ 	}
+@@ -186,6 +193,7 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  		rows++
  	}
  	list := ui.List(c, &l.list, rows).Grow(1).Padding(0, 10, 16)
@@ -128,7 +130,7 @@ index bbc9001..1d4c3f6 100644
  	outer, enter := c, false
  	list.Rows(func(row ui.ListRow) {
  		if enterRenames && !enter {
-@@ -278,7 +286,11 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -276,7 +284,11 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  			}
  		})
  		if !draft {
@@ -141,7 +143,7 @@ index bbc9001..1d4c3f6 100644
  		}
  		if !passing && !draft {
  			a.fileMenu(r, l, row.Index)
-@@ -328,6 +340,7 @@ func (a *App) endDrag(l *listing) {
+@@ -326,6 +338,7 @@ func (a *App) endDrag(l *listing) {
  	l.dragRect = ui.Rect{}
  	l.dragBase = nil
  	l.dragInView = false
@@ -149,7 +151,7 @@ index bbc9001..1d4c3f6 100644
  }
  
  // blankClick reports whether the release of a press was a click on the
-@@ -365,9 +378,7 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, p *palette, l *listing, page u
+@@ -363,9 +376,7 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, p *palette, l *listing, page u
  		}
  		return
  	}
@@ -160,7 +162,7 @@ index bbc9001..1d4c3f6 100644
  	if l.pressNew {
  		l.pressNew = false
  		a.pressBegin(l, at)
-@@ -384,7 +395,17 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, p *palette, l *listing, page u
+@@ -382,7 +393,17 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, p *palette, l *listing, page u
  	if !l.dragOn {
  		return
  	}
@@ -179,7 +181,7 @@ index bbc9001..1d4c3f6 100644
  	if rect.W < marqueeSlop && rect.H < marqueeSlop {
  		l.dragRect = ui.Rect{} // a click, not yet a drag
  		return
-@@ -413,6 +434,47 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, p *palette, l *listing, page u
+@@ -411,6 +432,47 @@ func (a *App) marquee(c *ui.Context, t *ui.Theme, p *palette, l *listing, page u
  	a.dragScroll(c, l, at)
  }
  
@@ -227,7 +229,7 @@ index bbc9001..1d4c3f6 100644
  // farApart reports whether a and b are more than d DIPs apart.
  func farApart(a, b ui.Point, d float32) bool {
  	dx, dy := a.X-b.X, a.Y-b.Y
-@@ -637,6 +699,7 @@ func (a *App) dragScroll(c *ui.Context, l *listing, at ui.Point) {
+@@ -635,6 +697,7 @@ func (a *App) dragScroll(c *ui.Context, l *listing, at ui.Point) {
  // listMarquee chooses the list's rows the box crosses: those it holds,
  // plus, with Cmd held at the press, those chosen before.
  func (a *App) listMarquee(l *listing, rect ui.Rect) {
@@ -235,7 +237,7 @@ index bbc9001..1d4c3f6 100644
  	if rect == l.dragLast {
  		return
  	}
-@@ -659,6 +722,7 @@ func (a *App) listMarquee(l *listing, rect ui.Rect) {
+@@ -657,6 +720,7 @@ func (a *App) listMarquee(l *listing, rect ui.Rect) {
  // gridMarquee chooses the grid's tiles the box crosses, as listMarquee the
  // rows.
  func (a *App) gridMarquee(l *listing, rect ui.Rect) {
@@ -243,7 +245,7 @@ index bbc9001..1d4c3f6 100644
  	if rect == l.dragLast {
  		return
  	}
-@@ -675,6 +739,36 @@ func (a *App) gridMarquee(l *listing, rect ui.Rect) {
+@@ -673,6 +737,36 @@ func (a *App) gridMarquee(l *listing, rect ui.Rect) {
  	l.selected = -1
  }
  
@@ -280,7 +282,7 @@ index bbc9001..1d4c3f6 100644
  // marqueeRect is the rectangle from a to b, clipped to area.
  func marqueeRect(a, b ui.Point, area ui.Rect) ui.Rect {
  	x0, x1 := min(a.X, b.X), max(a.X, b.X)
-@@ -1262,7 +1356,7 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -1260,7 +1354,7 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	bar := ui.Row(c).Grow(1).Gap(0).AlignItems(ui.Center)
  	// A release over the title bar does not reach the page's ObserveInput
  	// (the page is not under it), so a drag dropped on a breadcrumb, or let
@@ -290,10 +292,10 @@ index bbc9001..1d4c3f6 100644
  		if ev.Kind != ui.InputPointerUp || ev.Button != 0 {
  			return
 diff --git a/app/files.go b/app/files.go
-index fcdfe24..d98ed8b 100644
+index 7c40c4f..006f153 100644
 --- a/app/files.go
 +++ b/app/files.go
-@@ -64,6 +64,22 @@ type listing struct {
+@@ -70,6 +70,22 @@ type listing struct {
  	dragAdd  bool     // Cmd was held at the press: add to the choice
  	dragBase []int64  // the choice a Cmd drag adds to
  	dragLast ui.Rect  // the rectangle the choice was made by, to skip a repeat

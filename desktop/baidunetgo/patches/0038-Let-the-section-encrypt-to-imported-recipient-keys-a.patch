@@ -1705,10 +1705,10 @@ index 9771ab9..5314311 100644
 +	}
 +}
 diff --git a/app/settings.go b/app/settings.go
-index 250b4f8..bf49fd4 100644
+index 5ca5369..9552602 100644
 --- a/app/settings.go
 +++ b/app/settings.go
-@@ -63,11 +63,64 @@ type settings struct {
+@@ -66,11 +66,64 @@ type settings struct {
  // the settings page keeps them. The passphrase is not here: it lives in the
  // user data dir's backup-key.enc, sealed with a key of its own.
  type backupSettings struct {

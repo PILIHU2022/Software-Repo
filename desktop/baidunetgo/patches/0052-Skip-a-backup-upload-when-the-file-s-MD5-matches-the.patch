@@ -1,0 +1,694 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Fri, 20 Nov 2026 23:24:10 +0800
+Subject: [PATCH] Skip a backup upload when the file's MD5 matches the cloud
+ copy: each run lists the backup folder once to cache its MD5s (refreshing on
+ any change), comparing the cloud MD5 for plain files and the recorded
+ plaintext MD5 for encrypted ones. #minor
+
+---
+ app/backup.go                  |   6 +-
+ internal/backup/backup.go      | 248 ++++++++++++++++++++++++++++++---
+ internal/backup/backup_test.go | 235 ++++++++++++++++++++++++++++++-
+ internal/backup/state.go       |  16 ++-
+ 4 files changed, 482 insertions(+), 23 deletions(-)
+
+diff --git a/app/backup.go b/app/backup.go
+index b2346c5..f61b943 100644
+--- a/app/backup.go
++++ b/app/backup.go
+@@ -101,7 +101,7 @@ func (b backupClient) List(ctx context.Context, dir string) ([]backup.RemoteFile
+ 	}
+ 	out := make([]backup.RemoteFile, 0, len(files))
+ 	for _, f := range files {
+-		out = append(out, backup.RemoteFile{Name: f.Name, Size: f.Size, IsDir: f.IsDir})
++		out = append(out, backup.RemoteFile{Name: f.Name, Size: f.Size, MD5: f.MD5, IsDir: f.IsDir})
+ 	}
+ 	return out, nil
+ }
+@@ -647,6 +647,10 @@ func (a *App) saveBackupState() {
+ 		for local, e := range b.st.Entries {
+ 			st.Entries[local] = e
+ 		}
++		st.RemoteMD5 = make(map[string]string, len(b.st.RemoteMD5))
++		for remote, md5 := range b.st.RemoteMD5 {
++			st.RemoteMD5[remote] = md5
++		}
+ 	}
+ 	f := backupStateFile{
+ 		State:     *st,
+diff --git a/internal/backup/backup.go b/internal/backup/backup.go
+index 92efa27..6129b4a 100644
+--- a/internal/backup/backup.go
++++ b/internal/backup/backup.go
+@@ -7,6 +7,8 @@ package backup
+ 
+ import (
+ 	"context"
++	"crypto/md5"
++	"encoding/hex"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -54,8 +56,12 @@ func DefaultExcludes() []string {
+ 
+ // RemoteFile is a file or directory of the netdisk, as the engine sees it.
+ type RemoteFile struct {
+-	Name  string
+-	Size  int64
++	Name string
++	Size int64
++	// MD5 is the netdisk's MD5 of the file's content, lowercase hex, empty when
++	// the netdisk gives none. For an encrypted upload it is the MD5 of the
++	// .gpg ciphertext, so the engine uses it only to tell whether a file exists.
++	MD5   string
+ 	IsDir bool
+ }
+ 
+@@ -267,6 +273,15 @@ type pending struct {
+ 	remote  string // full netdisk path, ".gpg" suffix included when encrypting
+ 	size    int64
+ 	modNano int64
++	md5     string // lowercase hex MD5 of the local plaintext, set before upload
++}
++
++// remoteMeta is what a fresh listing says of one file under the backup
++// directories: its content MD5 and size. MD5 is empty when the netdisk gave
++// none.
++type remoteMeta struct {
++	md5  string
++	size int64
+ }
+ 
+ // runner is one run's state.
+@@ -289,14 +304,21 @@ type runner struct {
+ 	listings map[string]map[string]bool // known entries of a listed parent
+ 	made     map[string]bool            // netdisk directories the run knows exist
+ 	dirErr   map[string]error           // directories whose creation failed
++
++	// fresh is the netdisk backup directory's files, listed once at the start
++	// of the run, keyed by full netdisk path. It is read-only after the build.
++	fresh map[string]remoteMeta
+ }
+ 
+ // run walks and uploads every configured folder.
+ func (r *runner) run(ctx context.Context) (Result, error) {
++	type job struct {
++		local string // absolute local root
++		base  string // netdisk directory it mirrors into
++	}
++	var jobs []job
++	var bases []string
+ 	for _, f := range r.cfg.Folders {
+-		if ctx.Err() != nil {
+-			break
+-		}
+ 		local := strings.TrimSpace(f.Local)
+ 		if local == "" {
+ 			r.addError(FileError{Err: errors.New("backup: folder has no local path")})
+@@ -316,10 +338,29 @@ func (r *runner) run(ctx context.Context) (Result, error) {
+ 			r.addError(FileError{Local: abs, Err: errors.New("backup: folder has no remote name")})
+ 			continue
+ 		}
++		jobs = append(jobs, job{local: abs, base: base})
++		bases = append(bases, base)
++	}
++
++	// List the netdisk backup directories once, before anything is uploaded, so
++	// that every skip decision of the run (and a change made from another
++	// device) is judged against one consistent picture. A directory that does
++	// not exist counts as empty and never clears the cache on its own.
++	if ctx.Err() == nil {
++		r.fresh = r.buildFreshIndex(ctx, bases)
++		r.refreshRemoteCache()
++	} else {
++		r.fresh = map[string]remoteMeta{}
++	}
++
++	for _, j := range jobs {
++		if ctx.Err() != nil {
++			break
++		}
+ 		r.mu.Lock()
+ 		r.res.Folders++
+ 		r.mu.Unlock()
+-		if err := r.folder(ctx, abs, base); err != nil {
++		if err := r.folder(ctx, j.local, j.base); err != nil {
+ 			// Only cancellation stops the run; file and folder failures were
+ 			// collected as they happened.
+ 			break
+@@ -334,6 +375,83 @@ func (r *runner) run(ctx context.Context) (Result, error) {
+ 	return res, nil
+ }
+ 
++// buildFreshIndex lists every base directory and its subtree, returning the
++// files it holds by full netdisk path. A directory that cannot be listed (it
++// does not exist yet, or the netdisk refused) is treated as empty, but the
++// cache's entries under it are carried over, so a failed listing never wipes
++// what an earlier run learned.
++func (r *runner) buildFreshIndex(ctx context.Context, bases []string) map[string]remoteMeta {
++	out := make(map[string]remoteMeta)
++	for _, base := range bases {
++		if err := ctx.Err(); err != nil {
++			return out
++		}
++		r.listRemoteTree(ctx, base, out)
++	}
++	return out
++}
++
++// listRemoteTree adds the files under dir to out, recursing into its
++// subdirectories. On a listing error it keeps the cached MD5s under dir
++// instead of dropping them.
++func (r *runner) listRemoteTree(ctx context.Context, dir string, out map[string]remoteMeta) {
++	if err := ctx.Err(); err != nil {
++		return
++	}
++	files, err := r.cl.List(ctx, dir)
++	if err != nil {
++		r.mu.Lock()
++		cached := r.st.RemoteMD5
++		r.mu.Unlock()
++		prefix := dir + "/"
++		for p, md5 := range cached {
++			if p == dir || strings.HasPrefix(p, prefix) {
++				if _, ok := out[p]; !ok {
++					out[p] = remoteMeta{md5: md5}
++				}
++			}
++		}
++		return
++	}
++	for _, f := range files {
++		p := path.Join(dir, f.Name)
++		if f.IsDir {
++			r.listRemoteTree(ctx, p, out)
++			continue
++		}
++		out[p] = remoteMeta{md5: f.MD5, size: f.Size}
++	}
++}
++
++// refreshRemoteCache replaces the cached remote MD5s with this run's fresh
++// listing, but only when they differ: an added, removed or changed file on the
++// netdisk resets the cache to what the listing now shows.
++func (r *runner) refreshRemoteCache() {
++	fresh := make(map[string]string, len(r.fresh))
++	for p, meta := range r.fresh {
++		fresh[p] = meta.md5
++	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if remoteMD5Equal(r.st.RemoteMD5, fresh) {
++		return
++	}
++	r.st.RemoteMD5 = fresh
++}
++
++// remoteMD5Equal says whether two remote MD5 maps hold the same paths and MD5s.
++func remoteMD5Equal(a, b map[string]string) bool {
++	if len(a) != len(b) {
++		return false
++	}
++	for p, md5 := range a {
++		if other, ok := b[p]; !ok || other != md5 {
++			return false
++		}
++	}
++	return true
++}
++
+ // folder backs up one local directory into the netdisk directory base.
+ func (r *runner) folder(ctx context.Context, local, base string) error {
+ 	files, err := r.walk(ctx, local, base)
+@@ -435,13 +553,25 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 		r.mu.Lock()
+ 		r.files++
+ 		r.mu.Unlock()
+-		if r.unchanged(pd) {
++		skip, md5hex, cerr := r.checkFile(pd)
++		if cerr != nil {
++			if ctx.Err() != nil {
++				return ctx.Err()
++			}
++			// An unreadable local file: collect it and leave it out of the
++			// state, so the next run retries it.
++			r.addError(FileError{Local: p, Remote: remote, Err: cerr})
++			r.failedFile(pd)
++			return nil
++		}
++		if skip {
+ 			r.mu.Lock()
+ 			r.res.Skipped++
+ 			r.mu.Unlock()
+ 			r.emit(Progress{Folder: local, File: rel, Remote: remote, Done: pd.size, Total: pd.size, Encrypted: r.cfg.Encrypt})
+ 			return nil
+ 		}
++		pd.md5 = md5hex
+ 		out = append(out, pd)
+ 		return nil
+ 	})
+@@ -452,19 +582,91 @@ func (r *runner) walk(ctx context.Context, local, base string) ([]pending, error
+ 	return out, nil
+ }
+ 
+-// unchanged says whether the state has this file backed up as it is now. A file
+-// counts as unchanged when its size and modification time match the entry; an
+-// entry without a remote path (one made by hand) still matches, but a remote
+-// path that differs, as when encryption was turned on or off, does not: that
+-// file goes to another netdisk name and is uploaded again.
+-func (r *runner) unchanged(p pending) bool {
++// checkFile decides whether p is already backed up as it is, using the state
++// and the fresh netdisk listing. It returns skip true when the file needs no
++// upload, and the local plaintext MD5 of the file, which it computes only when
++// the cheap check cannot decide. On skip it also fills the entry's MD5 when
++// that was missing (a state written before MD5 dedup), so the next run takes
++// the cheap path.
++func (r *runner) checkFile(p pending) (skip bool, md5hex string, err error) {
+ 	r.mu.Lock()
+-	e, ok := r.st.Entries[p.local]
++	entry, hasEntry := r.st.Entries[p.local]
+ 	r.mu.Unlock()
+-	if !ok || e.Size != p.size || e.ModNano != p.modNano {
+-		return false
++
++	// Fast path: the state says the file is unchanged, and the netdisk agrees
++	// it still has what was uploaded. No MD5 is computed here. An entry for a
++	// different netdisk name (encryption turned on or off since) does not
++	// count: that file goes to another name and is uploaded again.
++	if hasEntry && entry.Size == p.size && entry.ModNano == p.modNano && entry.MD5 != "" &&
++		(entry.Remote == "" || entry.Remote == p.remote) {
++		meta, present := r.fresh[p.remote]
++		switch {
++		case !present:
++			// The netdisk gave no MD5 for this path at all, so trust the state.
++			return true, "", nil
++		case !r.cfg.Encrypt:
++			if meta.md5 == "" || meta.md5 == entry.MD5 {
++				return true, "", nil
++			}
++		default:
++			// Encrypted: the netdisk's MD5 is of the ciphertext, so its mere
++			// presence is what says the upload survived.
++			return true, "", nil
++		}
+ 	}
+-	return e.Remote == "" || e.Remote == p.remote
++
++	md5hex, err = fileMD5(p.local)
++	if err != nil {
++		return false, "", err
++	}
++	if !r.cfg.Encrypt {
++		// The netdisk already has exactly this content under the target name
++		// (another device uploaded it, or only the mtime changed locally).
++		if meta, present := r.fresh[p.remote]; present && meta.md5 != "" && meta.md5 == md5hex {
++			r.cacheSkip(p, md5hex)
++			return true, md5hex, nil
++		}
++	} else if hasEntry && entry.MD5 == md5hex {
++		// Same plaintext as the recorded upload, and the .gpg copy is there.
++		if _, present := r.fresh[p.remote]; present {
++			return true, md5hex, nil
++		}
++	}
++	return false, md5hex, nil
++}
++
++// cacheSkip records the MD5 of a file skipped by content comparison, so a state
++// written before MD5 dedup (or lost) takes the cheap path next time. It never
++// changes an MD5 already known.
++func (r *runner) cacheSkip(p pending, md5hex string) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	e, ok := r.st.Entries[p.local]
++	if !ok {
++		e = Entry{At: time.Now()}
++	}
++	if e.MD5 == "" {
++		e.MD5 = md5hex
++	}
++	e.Size = p.size
++	e.ModNano = p.modNano
++	e.Remote = p.remote
++	r.st.Entries[p.local] = e
++}
++
++// fileMD5 returns the lowercase hex MD5 of a file, streaming it rather than
++// reading it whole into memory.
++func fileMD5(p string) (string, error) {
++	f, err := os.Open(p)
++	if err != nil {
++		return "", err
++	}
++	defer f.Close()
++	h := md5.New()
++	if _, err := io.Copy(h, f); err != nil {
++		return "", err
++	}
++	return hex.EncodeToString(h.Sum(nil)), nil
+ }
+ 
+ // ensureDir makes the netdisk directory dir exist, creating each missing level
+@@ -621,7 +823,17 @@ func (r *runner) upload(ctx context.Context, p pending) {
+ 		return
+ 	}
+ 	r.mu.Lock()
+-	r.st.Entries[p.local] = Entry{Size: p.size, ModNano: p.modNano, Remote: p.remote, At: time.Now()}
++	r.st.Entries[p.local] = Entry{Size: p.size, ModNano: p.modNano, MD5: p.md5, Remote: p.remote, At: time.Now()}
++	if r.st.RemoteMD5 == nil {
++		r.st.RemoteMD5 = map[string]string{}
++	}
++	if r.cfg.Encrypt {
++		// The netdisk MD5 is of the ciphertext, which this run cannot know:
++		// remember a placeholder and let the next listing fill it in.
++		r.st.RemoteMD5[p.remote] = ""
++	} else {
++		r.st.RemoteMD5[p.remote] = p.md5
++	}
+ 	r.res.Uploaded++
+ 	r.res.Bytes += p.size
+ 	r.mu.Unlock()
+diff --git a/internal/backup/backup_test.go b/internal/backup/backup_test.go
+index 100bc0c..47f7012 100644
+--- a/internal/backup/backup_test.go
++++ b/internal/backup/backup_test.go
+@@ -2,6 +2,8 @@ package backup
+ 
+ import (
+ 	"context"
++	"crypto/md5"
++	"encoding/hex"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -160,13 +162,23 @@ func (f *fakeClient) List(ctx context.Context, dir string) ([]RemoteFile, error)
+ 	var out []RemoteFile
+ 	for p, node := range f.tree {
+ 		if p != "/" && path.Dir(p) == dir {
+-			out = append(out, RemoteFile{Name: path.Base(p), Size: int64(len(node.data)), IsDir: node.isDir})
++			rf := RemoteFile{Name: path.Base(p), Size: int64(len(node.data)), IsDir: node.isDir}
++			if !node.isDir {
++				rf.MD5 = md5Hex(node.data)
++			}
++			out = append(out, rf)
+ 		}
+ 	}
+ 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+ 	return out, nil
+ }
+ 
++// md5Hex is the lowercase hex MD5 of data, the netdisk's MD5 of a file.
++func md5Hex(data []byte) string {
++	sum := md5.Sum(data)
++	return hex.EncodeToString(sum[:])
++}
++
+ func (f *fakeClient) Mkdir(ctx context.Context, dir string) error {
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+@@ -438,9 +450,16 @@ func TestSecondRunSkips(t *testing.T) {
+ 	if res.Uploaded != 0 || res.Skipped != 2 || res.Failed != 0 || res.Bytes != 0 {
+ 		t.Errorf("result = %+v, want 2 skipped, nothing else", res)
+ 	}
++	// A run lists the backup tree to check the netdisk, but an unchanged second
++	// run must not make or upload anything.
+ 	lists, mkdirs, uploads := cl.calls()
+-	if len(lists)+len(mkdirs)+len(uploads) != 0 {
+-		t.Errorf("second run touched the netdisk: lists %v, mkdirs %v, uploads %d", lists, mkdirs, len(uploads))
++	if len(mkdirs) != 0 || len(uploads) != 0 {
++		t.Errorf("second run changed the netdisk: mkdirs %v, uploads %d", mkdirs, len(uploads))
++	}
++	for _, dir := range lists {
++		if dir != "/备份/照片" && !strings.HasPrefix(dir, "/备份/照片/") {
++			t.Errorf("second run listed %q, want only the backup tree", dir)
++		}
+ 	}
+ 	if got, ok := cl.file("/备份/照片/a.txt"); !ok || got != "hello" {
+ 		t.Errorf("a.txt = %q, %v; the first run's copy should still be there", got, ok)
+@@ -1180,3 +1199,213 @@ func TestDefaultExcludes(t *testing.T) {
+ 		t.Error("DefaultExcludes() returns a slice the caller can change under it")
+ 	}
+ }
++
++// TestTouchSameContentSkipsMD5 checks that a file whose mtime changed but whose
++// content did not is skipped by MD5 on the second run, without an upload.
++func TestTouchSameContentSkipsMD5(t *testing.T) {
++	dir := t.TempDir()
++	a := write(t, dir, "a.txt", "hello")
++	write(t, dir, "b.txt", "world!")
++	ctx := context.Background()
++	cfg := Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++
++	cl := newFake()
++	st := NewState()
++	if _, err := Run(ctx, cl, cfg, st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	// Same content, new mtime: the fast path no longer applies, MD5 must.
++	later := time.Now().Add(2 * time.Hour)
++	if err := os.Chtimes(a, later, later); err != nil {
++		t.Fatal(err)
++	}
++	cl.reset()
++	res, err := Run(ctx, cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	if res.Uploaded != 0 || res.Skipped != 2 || res.Failed != 0 {
++		t.Errorf("result = %+v, want 2 skipped after a touch", res)
++	}
++	if ups := cl.uploadedRemotes(); len(ups) != 0 {
++		t.Errorf("uploaded %v, want nothing on a touch", ups)
++	}
++}
++
++// TestSameSizeChangedContentReuploadsMD5 checks that a file of the same size
++// but other content is uploaded even though its state entry exists.
++func TestSameSizeChangedContentReuploadsMD5(t *testing.T) {
++	dir := t.TempDir()
++	a := write(t, dir, "a.txt", "hello")
++	write(t, dir, "b.txt", "world!")
++	ctx := context.Background()
++	cfg := Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++
++	cl := newFake()
++	st := NewState()
++	if _, err := Run(ctx, cl, cfg, st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	rewrite(t, a, "HELLO", time.Now().Add(time.Hour)) // same length
++	cl.reset()
++	res, err := Run(ctx, cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	if res.Uploaded != 1 || res.Skipped != 1 {
++		t.Fatalf("result = %+v, want 1 uploaded, 1 skipped", res)
++	}
++	if ups := cl.uploadedRemotes(); len(ups) != 1 || ups[0] != "/备份/照片/a.txt" {
++		t.Errorf("uploaded %v, want only a.txt", ups)
++	}
++	if got, _ := cl.file("/备份/照片/a.txt"); got != "HELLO" {
++		t.Errorf("a.txt = %q, want HELLO", got)
++	}
++}
++
++// TestEncryptedMD5Dedupe checks that an encrypted run skips a touched file with
++// the same plaintext, and uploads it again once the plaintext changes.
++func TestEncryptedMD5Dedupe(t *testing.T) {
++	dir := t.TempDir()
++	a := write(t, dir, "a.txt", "hello")
++	ctx := context.Background()
++	cfg := Config{
++		Dest:          "/备份",
++		Folders:       []Folder{{Local: dir, Remote: "照片"}},
++		Encrypt:       true,
++		EncryptStream: markerEncrypt,
++	}
++	remote := "/备份/照片/a.txt.gpg"
++
++	cl := newFake()
++	st := NewState()
++	if _, err := Run(ctx, cl, cfg, st, "pw", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++
++	// Same plaintext, new mtime: skipped by the plaintext MD5.
++	later := time.Now().Add(2 * time.Hour)
++	if err := os.Chtimes(a, later, later); err != nil {
++		t.Fatal(err)
++	}
++	cl.reset()
++	res, err := Run(ctx, cl, cfg, st, "pw", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	if res.Uploaded != 0 || res.Skipped != 1 {
++		t.Fatalf("second result = %+v, want 1 skipped", res)
++	}
++
++	// Other plaintext with a new mtime: uploaded again.
++	rewrite(t, a, "HELLO", time.Now().Add(3*time.Hour))
++	cl.reset()
++	res, err = Run(ctx, cl, cfg, st, "pw", nil)
++	if err != nil {
++		t.Fatalf("third Run: %v", err)
++	}
++	if res.Uploaded != 1 || res.Skipped != 0 {
++		t.Fatalf("third result = %+v, want 1 uploaded", res)
++	}
++	if ups := cl.uploadedRemotes(); len(ups) != 1 || ups[0] != remote {
++		t.Errorf("uploaded %v, want %s", ups, remote)
++	}
++	if got, _ := cl.file(remote); got != "ENCRYPTED:pw:HELLO" {
++		t.Errorf("%s = %q, want the new plaintext", remote, got)
++	}
++}
++
++// TestRemoteMD5PersistedAndRefreshed checks that the remote MD5 cache survives
++// the state file and is refreshed when the netdisk changes from elsewhere.
++func TestRemoteMD5PersistedAndRefreshed(t *testing.T) {
++	dir := t.TempDir()
++	write(t, dir, "a.txt", "hello")
++	ctx := context.Background()
++	remote := "/备份/照片/a.txt"
++	cfg := Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++
++	cl := newFake()
++	st := NewState()
++	if _, err := Run(ctx, cl, cfg, st, "", nil); err != nil {
++		t.Fatalf("first Run: %v", err)
++	}
++	if got := st.RemoteMD5[remote]; got != md5Hex([]byte("hello")) {
++		t.Fatalf("RemoteMD5[%s] = %q after upload, want %q", remote, got, md5Hex([]byte("hello")))
++	}
++
++	// The cache round-trips through the state file.
++	statePath := filepath.Join(t.TempDir(), "backup-state.json")
++	if err := st.Save(statePath); err != nil {
++		t.Fatalf("Save: %v", err)
++	}
++	loaded := LoadState(statePath)
++	if got := loaded.RemoteMD5[remote]; got != md5Hex([]byte("hello")) {
++		t.Fatalf("loaded RemoteMD5[%s] = %q, want it persisted", remote, got)
++	}
++
++	// Another device overwrote a.txt and added a file this run does not know.
++	cl.putFile(remote, "HELLO") // same size, other MD5
++	cl.putFile("/备份/照片/other.txt", "from another device")
++	cl.reset()
++	res, err := Run(ctx, cl, cfg, loaded, "", nil)
++	if err != nil {
++		t.Fatalf("second Run: %v", err)
++	}
++	// The local copy of a.txt is restored, and the added remote file shows up
++	// in the refreshed cache.
++	if res.Uploaded != 1 {
++		t.Errorf("result = %+v, want a.txt uploaded back", res)
++	}
++	if got, _ := cl.file(remote); got != "hello" {
++		t.Errorf("%s = %q, want the local plaintext restored", remote, got)
++	}
++	if got := loaded.RemoteMD5[remote]; got != md5Hex([]byte("hello")) {
++		t.Errorf("RemoteMD5[%s] = %q, want it refreshed to the uploaded MD5", remote, got)
++	}
++	if _, ok := loaded.RemoteMD5["/备份/照片/other.txt"]; !ok {
++		t.Errorf("RemoteMD5 was not refreshed with the file from another device: %v", loaded.RemoteMD5)
++	}
++}
++
++// TestOldStateWithoutMD5Backfilled checks that a version-1 state written before
++// MD5 dedup loads, is skipped by content on the next run, and gains the MD5.
++func TestOldStateWithoutMD5Backfilled(t *testing.T) {
++	dir := t.TempDir()
++	p := write(t, dir, "a.txt", "hello")
++	info, err := os.Stat(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	remote := "/备份/照片/a.txt"
++	statePath := filepath.Join(t.TempDir(), "backup-state.json")
++	old := fmt.Sprintf(`{"version":1,"entries":{%q:{"size":%d,"mod_nano":%d,"remote":%q,"at":"2026-01-01T00:00:00Z"}}}`,
++		p, info.Size(), info.ModTime().UnixNano(), remote)
++	if err := os.WriteFile(statePath, []byte(old), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	st := LoadState(statePath)
++	if len(st.Entries) != 1 {
++		t.Fatalf("old state loaded with %d entries, want 1", len(st.Entries))
++	}
++	if e := st.Entries[p]; e.MD5 != "" {
++		t.Fatalf("old entry has MD5 %q, want it empty", e.MD5)
++	}
++
++	// The netdisk already has the same content.
++	cl := newFake()
++	cl.putFile(remote, "hello")
++	cfg := Config{Dest: "/备份", Folders: []Folder{{Local: dir, Remote: "照片"}}}
++	res, err := Run(context.Background(), cl, cfg, st, "", nil)
++	if err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	if res.Uploaded != 0 || res.Skipped != 1 {
++		t.Fatalf("result = %+v, want 1 skipped", res)
++	}
++	if ups := cl.uploadedRemotes(); len(ups) != 0 {
++		t.Errorf("uploaded %v, want nothing for the file already on the netdisk", ups)
++	}
++	if got := st.Entries[p].MD5; got != md5Hex([]byte("hello")) {
++		t.Errorf("entry MD5 = %q after the run, want it backfilled", got)
++	}
++}
+diff --git a/internal/backup/state.go b/internal/backup/state.go
+index fd2d20f..5839862 100644
+--- a/internal/backup/state.go
++++ b/internal/backup/state.go
+@@ -20,6 +20,10 @@ type Entry struct {
+ 	ModNano int64     `json:"mod_nano"` // modification time, UnixNano
+ 	Remote  string    `json:"remote"`   // netdisk path uploaded to, .gpg suffix included
+ 	At      time.Time `json:"at"`       // when it was uploaded
++	// MD5 is the lowercase hex MD5 of the local plaintext file (never of the
++	// encrypted .gpg copy). Empty means a state written before MD5 dedup; the
++	// next run fills it in.
++	MD5 string `json:"md5,omitempty"`
+ }
+ 
+ // State is the record of a run, keyed by absolute local path. It is a cache,
+@@ -28,11 +32,15 @@ type Entry struct {
+ type State struct {
+ 	Version int              `json:"version"`
+ 	Entries map[string]Entry `json:"entries"`
++	// RemoteMD5 caches the MD5 of every file under the netdisk backup
++	// directories, keyed by its full netdisk path. A run refreshes it from a
++	// fresh listing, so a change made from another device is noticed.
++	RemoteMD5 map[string]string `json:"remote_md5,omitempty"`
+ }
+ 
+ // NewState returns an empty state.
+ func NewState() *State {
+-	return &State{Version: StateVersion, Entries: map[string]Entry{}}
++	return &State{Version: StateVersion, Entries: map[string]Entry{}, RemoteMD5: map[string]string{}}
+ }
+ 
+ // LoadState reads a state file. A missing, unreadable, corrupt or
+@@ -55,6 +63,9 @@ func LoadState(path string) *State {
+ 		// Copy, so that a caller holding the decoded struct cannot share the map.
+ 		s.Entries = loaded.Entries
+ 	}
++	if loaded.RemoteMD5 != nil {
++		s.RemoteMD5 = loaded.RemoteMD5
++	}
+ 	return s
+ }
+ 
+@@ -72,6 +83,9 @@ func (s *State) Save(path string) error {
+ 	if s.Entries == nil {
+ 		s.Entries = map[string]Entry{}
+ 	}
++	if s.RemoteMD5 == nil {
++		s.RemoteMD5 = map[string]string{}
++	}
+ 	data, err := json.MarshalIndent(s, "", "  ")
+ 	if err != nil {
+ 		return err

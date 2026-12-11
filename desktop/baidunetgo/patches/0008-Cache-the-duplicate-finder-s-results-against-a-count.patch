@@ -109,10 +109,10 @@ index 5abeb7c..6143681 100644
  | `internal/stream` | 给 mpv 用的本地回环服务，把请求拆成有界的分块 |
  | `internal/pdf` | PDFium（WebAssembly）渲染 |
 diff --git a/app/app.go b/app/app.go
-index d31e863..9242559 100644
+index c609978..e898dc7 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -74,10 +74,18 @@ type App struct {
+@@ -78,10 +78,18 @@ type App struct {
  	sharesDirty  bool
  	offline      offlineState
  	dedup        dedupState
@@ -135,7 +135,7 @@ index d31e863..9242559 100644
  	// clipRead reads the clipboard on an explicit command (Cmd-V or the
  	// toolbar's link button). Tests swap it to count the reads.
  	clipRead func(*ui.Context) string
-@@ -212,6 +220,7 @@ func (a *App) runQueued(c *ui.Context) {
+@@ -217,6 +225,7 @@ func (a *App) runQueued(c *ui.Context) {
  
  // View builds the window's interface.
  func (a *App) View(c *ui.Context) {
@@ -1109,7 +1109,7 @@ index 227b1bc..9229701 100644
  			a.reload(dir)
  		})
 diff --git a/app/offline.go b/app/offline.go
-index 1f614a9..6652d80 100644
+index f327fb4..ed529f9 100644
 --- a/app/offline.go
 +++ b/app/offline.go
 @@ -42,6 +42,9 @@ func (a *App) loadOffline() {
@@ -1160,7 +1160,7 @@ index 5ac5cff..7211729 100644
  				},
  			})
 diff --git a/app/preview.go b/app/preview.go
-index ad063fa..4a35b8b 100644
+index ff2fa9c..d900251 100644
 --- a/app/preview.go
 +++ b/app/preview.go
 @@ -89,6 +89,15 @@ func (pv *previewState) close() {
@@ -1276,7 +1276,7 @@ index ad063fa..4a35b8b 100644
 +	return false
 +}
 diff --git a/app/recycle.go b/app/recycle.go
-index 26d2822..483e923 100644
+index 2bcb9bd..eae3128 100644
 --- a/app/recycle.go
 +++ b/app/recycle.go
 @@ -130,6 +130,7 @@ func (a *App) recycleAct(it baidu.Recycled, purge bool) {
@@ -1309,7 +1309,7 @@ index a73ffe6..eba7597 100644
  			a.reload(dir)
  		})
 diff --git a/app/session.go b/app/session.go
-index 6f906ed..2241cc6 100644
+index 8b737b1..a5e8c53 100644
 --- a/app/session.go
 +++ b/app/session.go
 @@ -164,6 +164,9 @@ func (a *App) signedIn(c *baidu.Client, u *baidu.User, fresh bool) {
@@ -1323,7 +1323,7 @@ index 6f906ed..2241cc6 100644
  	})
  	go a.loadProfile(c, u)
 diff --git a/app/transfers.go b/app/transfers.go
-index 48a831f..ccbc77d 100644
+index f0d08c6..2f6d2d9 100644
 --- a/app/transfers.go
 +++ b/app/transfers.go
 @@ -131,6 +131,10 @@ func (a *App) finished(t transfer.Task) {

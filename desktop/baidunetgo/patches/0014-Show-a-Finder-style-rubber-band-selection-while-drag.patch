@@ -10,11 +10,11 @@ Subject: [PATCH] Show a Finder-style rubber-band selection while dragging over
  CHANGELOG.md        |   1 +
  CLAUDE.md           |   1 +
  README.md           |   2 +-
- app/browser.go      | 139 +++++++++++++++++++++++++++++++-
- app/files.go        |  21 +++++
+ app/browser.go      | 140 ++++++++++++++++++++++++++++++++-
+ app/files.go        |  31 ++++++++
  app/grid.go         |  16 +++-
  app/marquee_test.go | 187 ++++++++++++++++++++++++++++++++++++++++++++
- 8 files changed, 363 insertions(+), 5 deletions(-)
+ 8 files changed, 374 insertions(+), 5 deletions(-)
  create mode 100644 app/marquee_test.go
 
 diff --git a/AGENTS.md b/AGENTS.md
@@ -61,7 +61,7 @@ index b623055..a1d65bf 100644
    - 图片：支持 SVG 矢量和 GIF 动画，从缩略图"长"出来的共享元素动画，滚轮缩放、拖拽平移、←/→ 切换；可复制图片（按 EXIF 方向摆正，SVG 转 PNG，GIF 取首帧）
    - 文本与代码（语法高亮，UTF-8 / GB18030 自动识别）、Markdown 渲染，可一键复制全文
 diff --git a/app/browser.go b/app/browser.go
-index 2613279..98a84e6 100644
+index ca0ef25..42e748d 100644
 --- a/app/browser.go
 +++ b/app/browser.go
 @@ -45,7 +45,29 @@ func (a *App) filesPage(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -104,14 +104,16 @@ index 2613279..98a84e6 100644
  	l.sole = 0
  	if files := l.chosen(); len(files) == 1 {
  		l.sole = files[0].FsID
-@@ -241,5 +241,6 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -243,6 +267,8 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+ 			a.fileMenu(r, l, row.Index)
  		}
  	})
++	l.rowsShown = l.rowsBuilt
 +	l.dragArea = list.Bounds() // the rubber band clips to the rows' viewport
  	if l.refocus {
  		l.refocus = false
  		l.list.Focus(c)
-@@ -255,6 +280,118 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -252,6 +278,118 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  	}
  }
  
@@ -231,13 +233,16 @@ index 2613279..98a84e6 100644
  const (
  	colType = 84
 diff --git a/app/files.go b/app/files.go
-index fb25d3d..3f9b7fa 100644
+index 410a825..68dab2f 100644
 --- a/app/files.go
 +++ b/app/files.go
-@@ -38,6 +38,27 @@ type listing struct {
- 	sole     int64   // the file chosen alone in the last frame, else 0
- 	refocus  bool    // the files take the focus back, from a name edited
- 	over     bool    // files dragged over the window, which light the maker
+@@ -41,6 +41,37 @@ type listing struct {
+ 	makerAt  ui.Rect // where the maker showed, in the window
+ 	draftAt  ui.Rect // where the folder being named showed
+ 	landing  string  // the path of the folder made, chosen once it lands
++	sole     int64 // the file chosen alone in the last frame, else 0
++	refocus  bool  // the files take the focus back, from a name edited
++	over     bool  // files dragged over the window, which light the maker
 +	// The rubber band: pressing the primary button in the list or the grid
 +	// and dragging shows a rectangle from the press point to the pointer.
 +	// The press comes from ObserveInput (so a drag from the rows' blank
@@ -259,9 +264,16 @@ index fb25d3d..3f9b7fa 100644
 +	dragGrid    bool
 +	dragTileHit bool
 +	dragLast    ui.Rect
- 	makerAt  ui.Rect // where the maker showed, in the window
- 	draftAt  ui.Rect // where the folder being named showed
- 	landing  string  // the path of the folder made, chosen once it lands
++	// rowsShown are where the list's rows of the last frame showed, by
++	// file, and rowsBuilt those of this frame (glideRow).
++	rowsShown, rowsBuilt map[int64]float32
++	glides               map[int64]rowGlide
++	makerAt              ui.Rect // where the maker showed, in the window
++	draftAt              ui.Rect // where the folder being named showed
++	landing              string  // the path of the folder made, chosen once it lands
+ 
+ 	loads       int      // counts the reads that came back
+ 	ghosts      []string // the uploads it shows that it does not list yet
 diff --git a/app/grid.go b/app/grid.go
 index a16176e..701f41b 100644
 --- a/app/grid.go

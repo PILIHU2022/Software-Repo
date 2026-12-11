@@ -32,7 +32,7 @@ index 79dba51..cfb7875 100644
  - 文件操作撤销：`Cmd+Z`（macOS 为 ⌘Z、其它平台为 Ctrl+Z）撤销上一步文件操作——移动（含剪切粘贴、拖拽移动）把文件移回原处和原名，复制删除这次复制出的副本，重命名改回原名，新建文件夹移入回收站，删除到回收站则从回收站还原，回收站的还原会再次删除；替换过的同名文件在撤销时一并恢复。撤销栈只在内存里、按会话保留（最多 50 步，重启不保留、注销清空），只撤最后一步；撤销失败（如原处已有同名项目）会报错并保留该步以便重试，上传完成与清空回收站 / 彻底删除不记入撤销。
  - 界面字体族与字号跟随本机 fontconfig：按 `fc-match -s sans-serif` 取完整 family 链（含用户 fonts.conf 的 fallback）与 pt 字号，可在设置「外观」里查看实际生效的链、重新检测或关闭改用内置字体；`BAIDUNETGO_FONT` / `BAIDUNETGO_FONT_SIZE` 可临时覆盖。
 diff --git a/app/settings_page.go b/app/settings_page.go
-index 2670296..fa5ee61 100644
+index b2ee552..a40e9ac 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
 @@ -15,11 +15,13 @@ import (

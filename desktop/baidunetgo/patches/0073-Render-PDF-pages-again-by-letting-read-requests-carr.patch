@@ -1,0 +1,1990 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 17:39:45 +0800
+Subject: [PATCH] Render PDF pages again by letting read requests carry the API
+ token in the query string (Image.network cannot set headers, so every page
+ URL 403'd), add fullscreen and a staged quality-fallback watchdog to the
+ in-app video player, and open pictures in a full-screen viewer with a 60%
+ scrim, zoom and a move/delete/details toolbar #minor
+
+---
+ docs/FLUTTER.md                               |  43 +-
+ .../com/pengstem/baidunetgo/BngVideoView.kt   |  50 +-
+ flutter/lib/core/store.dart                   |  32 +-
+ flutter/lib/screens/files.dart                |   8 +
+ flutter/lib/screens/image_viewer_page.dart    | 542 ++++++++++++++++++
+ flutter/lib/screens/pdf_viewer.dart           | 167 ++++--
+ flutter/lib/screens/video_player_page.dart    | 397 ++++++++++---
+ flutter/test/back_and_video_test.dart         |  49 ++
+ flutter/test/image_viewer_test.dart           | 151 +++++
+ flutter/test/pdf_retry_test.dart              |  79 +++
+ internal/service/service.go                   |   5 +
+ internal/webapi/server.go                     |  12 +-
+ internal/webapi/server_test.go                |  66 +++
+ 13 files changed, 1457 insertions(+), 144 deletions(-)
+ create mode 100644 flutter/lib/screens/image_viewer_page.dart
+ create mode 100644 flutter/test/image_viewer_test.dart
+ create mode 100644 flutter/test/pdf_retry_test.dart
+
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index 4c5e1b9..fb3e403 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -72,6 +72,8 @@ void  BngStop(void);
+ ## 3. HTTP API（v1）
+ 
+ Base：`http://127.0.0.1:<port>/api`，全部请求带 `X-BNG-Token`。
++图片、PDF 页这类由 `Image.network` 直接加载的 GET 请求不能设置请求头，所以
++GET/HEAD 也接受 `?token=<api token>`（常量时间比较）；写操作仍然只认请求头。
+ 返回 JSON；错误为 HTTP 4xx/5xx + `{"error":"中文原因","code":"not_logged_in"}`。
+ 
+ | 方法 | 路径 | 说明 |
+@@ -200,7 +202,9 @@ flutter/
+     screens/backup.dart       备份（文件夹/相册）
+     screens/dedup.dart        查重
+     screens/settings.dart     设置
+-    screens/preview.dart      图片/文本预览、视频（Android 平台视图；桌面 mpv）
++    screens/pdf_viewer.dart   PDF 阅读（逐页 PNG、缩放、失败重试）
++    screens/video_player_page.dart  内置视频播放器（Android ExoPlayer 平台视图、全屏、画质）
++    screens/image_viewer_page.dart  图片全屏查看（60% 遮罩、缩放、底部工具栏）
+   android/ …                  Flutter 的 Android 工程（Kotlin 平台通道）
+   linux/ …                    Flutter 的 Linux 工程
+ ```
+@@ -280,8 +284,18 @@ CMake 会把它装进 bundle 的 `lib/`。
+   WebAssembly，在 wazero 里跑）把页面渲染成 PNG，接口
+   `GET /api/pdf/info?path=` 给页数与页面尺寸、`GET /api/pdf/page?path=&index=&width=`
+   返回 `image/png`；Flutter 竖排每页一张图（`InteractiveViewer` 可缩放，工具栏
+-  有整体缩放与「共 N 页」）。同一文档 5 分钟内复用已解析的 PDF，翻页不重复下载。
+-  渲染失败时给出「下载到本机」。
++  有整体缩放与「共 N 页」）。同一文档 5 分钟内复用已解析的 PDF，翻页不重复下载；
++  `pdf.Warm()` 在核心启动时就把 PDFium 编好，第一页不必再等 WASM 编译。
++  页面按屏幕分辨率渲染（`逻辑宽 × dpr × 1.5`，夹在 800–2000 px），缩放只改变
++  `InteractiveViewer` 的变换、不重新请求页面；图片请求同时带 `X-BNG-Token` 头
++  和 URL 里的 `token`（后端两条路都认）。某页失败时显示「第 N 页渲染失败」与
++  「重试」（清掉这一页的缓存再请求一次，不自动循环），整份打不开时仍给
++  「下载到本机」。
++- **图片预览**：点开图片直接进全屏浮层（非不透明路由：文件列表在 60% 黑遮罩
++  后面仍可见），`InteractiveViewer` 支持双指/滚轮缩放，双击在 1× 与 2.5× 之间
++  切换。底部居中的悬浮工具栏是「移动」（网盘目录选择器，沿用同名冲突策略）、
++  「删除」（确认后移到回收站）和「查看详细信息」（位置/大小/修改/创建时间/
++  MD5/类型）。加载失败可重试；桌面端 `Esc` 关闭、`+`/`-`/`0` 缩放与复位。
+ - **打开分享链接**：分享页的「打开分享链接」、文件页工具栏的链条按钮、桌面
+   `Ctrl/Cmd+Shift+V`，都会打开一个输入框（可「粘贴并识别」从整段文字里抓出
+   链接与提取码）；打开后浏览分享目录、勾选文件/文件夹，再选一个网盘目录
+@@ -300,12 +314,16 @@ CMake 会把它装进 bundle 的 `lib/`。
+   用 `PopScope(canPop: false)` 拦下来自己处理，所以不会一按就退出。
+ - **内置视频播放器**用 Android 原生 ExoPlayer（media3 1.11.1，Kotlin 平台视图
+   `bng/video`）播放，Flutter 只画控制层：整页进度条（可拖动）、播放/暂停、
+-  当前时间/总时长、顶部文件名与画质下拉、底部画质胶囊，切换画质时由平台视图
+-  记住位置再从那里继续，点画面隐藏/显示控件。不引 `video_player` 插件——它要
+-  拉 media3 1.9.2 和 DASH/RTSP/SmoothStreaming 三个用不到的扩展，而这里只需要
+-  「换 URL、seek、读进度」，自己写 120 行 Kotlin 更小也更稳（APK 因此只比之前
+-  大 2.7 MB）。播放失败时给出「用系统播放器打开」（Android 的 VideoView 兜底，
+-  桌面交给 mpv/VLC）。
++  当前时间/总时长、顶部文件名、**全屏**按钮与画质下拉、底部画质胶囊，点画面
++  隐藏/显示控件。全屏时进入沉浸式系统栏并请求横屏，退出、返回或销毁页面时恢复
++  系统栏与方向。切换画质把 URL、当前位置、播放/暂停和 MIME 一起交给平台视图，
++  由 `setMediaItem(item, position)` 一次换源（HLS 明确标成 m3u8，不靠 URL 后缀
++  猜）；12 秒内没有就绪就沿 1080/720 → 480 → 360 → 原画 自动退一档并提示
++  （「画质切换超时，已切到 流畅 480P」等），不会一直转圈。播放报错时显示错误码
++  与「重试」「用系统播放器打开」。不引 `video_player` 插件——它要拉 media3
++  1.9.2 和 DASH/RTSP/SmoothStreaming 三个用不到的扩展，而这里只需要「换 URL、
++  seek、读进度」，自己写 Kotlin 更小也更稳（APK 因此只比之前大 2.7 MB）。桌面
++  没有内嵌播放器，交给 mpv/VLC。
+ - 桌面端快捷键（文件页）：`Ctrl/Cmd+A` 全选、`Esc` 取消选择/关闭搜索、
+   `Delete/Backspace` 移到回收站、`F2` 重命名、`Enter` 打开、`Space` 预览、
+   `F5`/`Ctrl+R` 刷新、`Ctrl/Cmd+C/X/V` 文件剪贴板、`Ctrl/Cmd+Shift+C` 复制
+@@ -361,7 +379,7 @@ keystore），`adb install -r` 直接装上。
+ | 长按详情 | 正常：位置 / 大小 / 修改 / 创建时间 / 类型，下面是打开、分享、重命名、复制路径、删除 |
+ | 视频播放 | 正常：21.5 GB 的 4K 原片能出画，进度条总长读到 1:58:36，画质弹层（原画 / 1080P / 720P / 480P / 360P）切换后从同一位置继续 |
+ | 文件列表滚动 | 修好后正常（见下面「真机才看得见的问题」） |
+-| PDF 阅读 | 修好 WASI 目录挂载后待复测（见下） |
++| PDF 阅读 | 修好 WASI 目录挂载后待复测；之后又发现并修好了逐页 403（见下） |
+ | **无损更新** | 正常：`versionCode 80358 → 80358002` 覆盖安装（`adb install -r`，不解包重装），启动后直接是已登录的文件页（还弹了「已登录」提示），会话、设置都在；`dumpsys package` 里 `versionName=0.8.3-patchwork.2` |
+ | 应用内更新入口 | 「设置 → 更新」新增「更新地址」（可编辑的 feed URL）和 Android 上的「安装更新」按钮；安装走 `PackageInstaller` 会话并 `setAppPackageName(本包)`，系统按更新处理；4 条 widget 测试覆盖（`test/update_install_test.dart`），Kotlin 用 `./gradlew :app:compileDebugKotlin` 编译通过 |
+ 
+@@ -383,6 +401,11 @@ keystore），`adb install -r` 直接装上。
+    顺带试过用 `NewRuntimeConfigInterpreter()` 绕开 JIT，结果 PDFium 的 WASM 用了
+    exception-handling 提案，解释器不支持（"tag section not supported"），
+    所以还是用默认编译器。
++   后来真机上 PDF 仍逐页显示「渲染失败」：页图片地址把令牌放在 `?token=`，而
++   `Image.network` 不能设请求头，`withAuth` 又只认 `X-BNG-Token`，于是每一页都
++   403（`/info` 走 Dart 客户端带头，所以能打开）。现在 GET/HEAD 也接受令牌查询
++   参数（写操作仍只认头），页面同时带令牌头；另有逐页「重试」和核心启动时的
++   `pdf.Warm()`，第一页不再等 WASM 编译。真机仍需最终复测 PDFium 本身。
+ 3. **「新建 / 上传」在手机上被挤出屏幕**（上一轮修的）与**启动闪一下登录页**。
+ 
+ 界面在同一套 Flutter 代码上按宽度换布局：≥820 宽用左侧栏 + 顶部工具条，窄屏
+diff --git a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/BngVideoView.kt b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/BngVideoView.kt
+index 0ae6285..f379e53 100644
+--- a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/BngVideoView.kt
++++ b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/BngVideoView.kt
+@@ -65,22 +65,31 @@ class BngVideoView(
+                     result.success(null)
+                 }
+                 "setUrl" -> {
+-                    val url = call.arguments as String
+-                    val start = player.currentPosition
+-                    player.setMediaItem(MediaItem.fromUri(url))
+-                    player.prepare()
+-                    if (start > 0) player.seekTo(start)
+-                    ended = false
+-                    result.success(null)
++                    val args = call.arguments as? Map<*, *>
++                    val url = (args?.get("url") as? String).orEmpty()
++                    if (url.isEmpty()) {
++                        result.error("bad_args", "setUrl 需要 url", null)
++                        return@setMethodCallHandler
++                    }
++                    val start = ((args?.get("position") as? Number)?.toLong() ?: 0L)
++                        .coerceAtLeast(0L)
++                    val playing = (args?.get("playing") as? Boolean) ?: playWhenReady
++                    val mime = (args?.get("mime") as? String)?.takeIf { it.isNotBlank() }
++                    try {
++                        setUrl(url, start, playing, mime)
++                        result.success(null)
++                    } catch (e: Exception) {
++                        result.error("set_url_failed", e.message ?: e.toString(), null)
++                    }
+                 }
+                 "state" -> result.success(stateMap())
+                 else -> result.notImplemented()
+             }
+         }
+         val start = args?.get("url") as? String
+-        if (start != null && start.isNotEmpty()) {
+-            player.setMediaItem(MediaItem.fromUri(start))
+-            player.prepare()
++        val startMime = (args?.get("mime") as? String)?.takeIf { it.isNotBlank() }
++        if (!start.isNullOrEmpty()) {
++            setUrl(start, 0L, true, startMime)
+         }
+         player.addListener(object : Player.Listener {
+             override fun onPlaybackStateChanged(playbackState: Int) {
+@@ -90,13 +99,32 @@ class BngVideoView(
+         player.playWhenReady = playWhenReady
+     }
+ 
++    /**
++     * 换源：Dart 把 URL、起播位置、播放/暂停和 MIME 一起送过来，这里用
++     * `setMediaItem(item, startPosition)` 一次完成。不先 stop()（stop 会把
++     * PlayerView 的 surface 丢掉，画面变黑），也不再 prepare 完再 seek。
++     * HLS 由 Dart 明确标成 m3u8，DefaultMediaSourceFactory 据此建 HLS source，
++     * 不再依赖它从回环 URL 的后缀里猜。
++     */
++    private fun setUrl(url: String, startPosition: Long, playing: Boolean, mime: String?) {
++        val builder = MediaItem.Builder().setUri(url)
++        if (!mime.isNullOrEmpty()) builder.setMimeType(mime)
++        val item = builder.build()
++        player.setMediaItem(item, startPosition.coerceAtLeast(0L))
++        playWhenReady = playing
++        player.playWhenReady = playing
++        ended = false
++        player.prepare()
++    }
++
+     private fun stateMap(): Map<String, Any> = mapOf(
+-        "position" to player.currentPosition,
++        "position" to player.currentPosition.coerceAtLeast(0L),
+         "duration" to player.duration.coerceAtLeast(0L),
+         "playing" to player.isPlaying,
+         "buffering" to (player.playbackState == Player.STATE_BUFFERING),
+         "ended" to ended,
+         "error" to (player.playerError?.message ?: ""),
++        "errorCode" to (player.playerError?.errorCodeName ?: ""),
+     )
+ 
+     override fun getView(): android.view.View = view
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index db11712..04c63b8 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -532,28 +532,42 @@ class AppStore extends ChangeNotifier {
+     }, success: '已重命名');
+   }
+ 
+-  Future<void> deleteSelected() async {
+-    final paths = selectedPaths;
+-    if (paths.isEmpty) return;
+-    await run(() async {
++  /// 把 [paths] 移到回收站；多选删除和图片查看器里的单张删除都走这里。
++  /// 返回 false 表示被取消或失败（失败已经 toast 过）。
++  Future<bool> deletePaths(List<String> paths) async {
++    if (paths.isEmpty) return false;
++    return run(() async {
+       await api.delete(paths);
+-      selection.clear();
++      selection.removeAll(paths);
+       await _loadListing(listing.dir);
+     }, success: '已移到回收站');
+   }
+ 
+-  Future<void> moveTo(String dir) async {
++  Future<void> deleteSelected() async {
+     final paths = selectedPaths;
+     if (paths.isEmpty) return;
++    await deletePaths(paths);
++  }
++
++  /// 把 [paths] 移到 [dir]，同名冲突按 [conflictPolicy] 处理。
++  /// 返回 false 表示冲突时取消或失败（失败已经 toast 过）。
++  Future<bool> movePaths(List<String> paths, String dir) async {
++    if (paths.isEmpty) return false;
+     final names = paths.map((p) => p.split('/').last).toList();
+-    if (!await _resolveConflicts(dir, names)) return;
+-    await run(() async {
++    if (!await _resolveConflicts(dir, names)) return false;
++    return run(() async {
+       await api.move(paths, dir, conflict: conflictPolicy);
+-      selection.clear();
++      selection.removeAll(paths);
+       await _loadListing(listing.dir);
+     }, success: '已移动');
+   }
+ 
++  Future<void> moveTo(String dir) async {
++    final paths = selectedPaths;
++    if (paths.isEmpty) return;
++    await movePaths(paths, dir);
++  }
++
+   Future<void> copyTo(String dir) async {
+     final paths = selectedPaths;
+     if (paths.isEmpty) return;
+diff --git a/flutter/lib/screens/files.dart b/flutter/lib/screens/files.dart
+index 8ec6549..1eabaef 100644
+--- a/flutter/lib/screens/files.dart
++++ b/flutter/lib/screens/files.dart
+@@ -11,6 +11,7 @@ import '../core/store.dart';
+ import '../design/pickers.dart';
+ import '../design/tokens.dart';
+ import '../design/widgets.dart';
++import 'image_viewer_page.dart';
+ import 'more.dart';
+ import 'pdf_viewer.dart';
+ import 'share_open.dart';
+@@ -142,6 +143,13 @@ class _FilesScreenState extends State<FilesScreen> {
+       ));
+       return;
+     }
++    if (info.kind == 'image') {
++      // 图片走全屏浮层（文件列表在 60% 黑遮罩后面），不再是对话框。
++      await Navigator.of(context).push(
++        ImageViewerPage.route(store: store, file: f, info: info),
++      );
++      return;
++    }
+     await showDialog<void>(
+       context: context,
+       builder: (context) => _PreviewDialog(store: store, file: f, info: info),
+diff --git a/flutter/lib/screens/image_viewer_page.dart b/flutter/lib/screens/image_viewer_page.dart
+new file mode 100644
+index 0000000..58c1ef5
+--- /dev/null
++++ b/flutter/lib/screens/image_viewer_page.dart
+@@ -0,0 +1,542 @@
++/// 图片查看器：不是对话框，而是一个非不透明路由，图片后面的文件列表透
++/// 过 60% 的黑色遮罩仍然看得见。
++///
++/// 交互：
++/// - 双指 / 滚轮缩放（InteractiveViewer 1×–5×），双击在 1× / 2.5× 之间切换；
++/// - 底部居中的悬浮工具栏：移动、删除、查看详细信息；
++/// - 键盘：Esc 关闭，+/- 缩放，0 复位（工具栏按钮也能用 Tab 聚焦、回车触发）。
++library;
++
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++
++import '../core/models.dart';
++import '../core/store.dart';
++import '../design/pickers.dart';
++import '../design/tokens.dart';
++import '../design/widgets.dart';
++
++class ImageViewerPage extends StatefulWidget {
++  const ImageViewerPage({
++    super.key,
++    required this.store,
++    required this.file,
++    required this.info,
++  });
++
++  /// 「背景透明度 60%」按 60% 不透明的深色遮罩实现（alpha 0.6）：图片背后
++  /// 的文件列表还在，但被压暗到不会抢注意力，浅色的关闭/工具栏图标也清楚。
++  /// 如果按「透出 60%」理解（alpha 0.4）文字会看不清，这里选前者。
++  static const double backgroundOpacity = 0.6;
++
++  /// 双击放大到的倍数；再双击一次回到 1×。
++  static const double zoomedScale = 2.5;
++
++  static const Duration zoomDuration = Duration(milliseconds: 200);
++
++  final AppStore store;
++  final BngFile file;
++  final PreviewInfo info;
++
++  /// 全屏浮层路由：`opaque: false` 让下层文件列表继续绘制，遮罩由页面自己画。
++  static Route<void> route({
++    required AppStore store,
++    required BngFile file,
++    required PreviewInfo info,
++  }) {
++    return PageRouteBuilder<void>(
++      opaque: false,
++      barrierColor: Colors.transparent,
++      transitionDuration: BngMotion.panel,
++      reverseTransitionDuration: BngMotion.fade,
++      pageBuilder: (context, animation, secondaryAnimation) =>
++          ImageViewerPage(store: store, file: file, info: info),
++      transitionsBuilder: (context, animation, secondaryAnimation, child) {
++        return FadeTransition(
++          opacity: CurvedAnimation(parent: animation, curve: BngMotion.curve),
++          child: child,
++        );
++      },
++    );
++  }
++
++  @override
++  State<ImageViewerPage> createState() => _ImageViewerPageState();
++}
++
++class _ImageViewerPageState extends State<ImageViewerPage>
++    with SingleTickerProviderStateMixin {
++  final TransformationController _transform = TransformationController();
++  late final AnimationController _zoomController;
++  Matrix4 _zoomBegin = Matrix4.identity();
++  Matrix4 _zoomEnd = Matrix4.identity();
++  Key _imageKey = UniqueKey();
++  Offset? _doubleTapAt;
++
++  AppStore get _store => widget.store;
++
++  /// 当前文件所在的目录；移动的目标等于它时不做任何事。
++  String get _parentDir {
++    final path = widget.file.path;
++    final i = path.lastIndexOf('/');
++    return i <= 0 ? '/' : path.substring(0, i);
++  }
++
++  double get _scale => _transform.value.getMaxScaleOnAxis();
++
++  @override
++  void initState() {
++    super.initState();
++    _zoomController = AnimationController(
++      vsync: this,
++      duration: ImageViewerPage.zoomDuration,
++    )..addListener(_onZoomTick);
++  }
++
++  @override
++  void dispose() {
++    _zoomController.dispose();
++    _transform.dispose();
++    super.dispose();
++  }
++
++  void _onZoomTick() {
++    if (!mounted) return;
++    final t = Curves.easeOutCubic.transform(_zoomController.value);
++    _transform.value = _blend(_zoomBegin, _zoomEnd, t);
++  }
++
++  /// 两个仿射矩阵之间逐项插值：这里只有等比缩放和平移，够用且不会因为
++  /// 分解四元数在接近 1× 时抖动。
++  static Matrix4 _blend(Matrix4 a, Matrix4 b, double t) {
++    final out = Matrix4.identity();
++    for (var i = 0; i < 16; i++) {
++      out.storage[i] = a.storage[i] + (b.storage[i] - a.storage[i]) * t;
++    }
++    return out;
++  }
++
++  void _animateTo(Matrix4 target) {
++    _zoomBegin = Matrix4.copy(_transform.value);
++    _zoomEnd = target;
++    _zoomController.forward(from: 0);
++  }
++
++  /// 以 [focal]（视口坐标）为不动点缩放到 [scale]。
++  Matrix4 _matrixFor(Offset focal, double scale) {
++    final scene = MatrixUtils.transformPoint(
++      Matrix4.inverted(_transform.value),
++      focal,
++    );
++    return Matrix4.identity()
++      ..translateByDouble(focal.dx, focal.dy, 0, 1)
++      ..scaleByDouble(scale, scale, 1, 1)
++      ..translateByDouble(-scene.dx, -scene.dy, 0, 1);
++  }
++
++  void _zoomTo(double scale, Offset focal) {
++    if (scale <= 1.001) {
++      _animateTo(Matrix4.identity());
++    } else {
++      _animateTo(_matrixFor(focal, scale));
++    }
++  }
++
++  void _resetZoom() => _animateTo(Matrix4.identity());
++
++  void _zoomStep(double factor) {
++    final target = (_scale * factor).clamp(1.0, 5.0);
++    if ((target - _scale).abs() < 0.01) return;
++    _zoomTo(target, MediaQuery.sizeOf(context).center(Offset.zero));
++  }
++
++  void _toggleZoom() {
++    if (_scale > 1.05) {
++      _animateTo(Matrix4.identity());
++      return;
++    }
++    _zoomTo(
++      ImageViewerPage.zoomedScale,
++      _doubleTapAt ?? MediaQuery.sizeOf(context).center(Offset.zero),
++    );
++  }
++
++  void _close() {
++    final navigator = Navigator.of(context);
++    if (navigator.canPop()) navigator.pop();
++  }
++
++  Future<void> _retry() async {
++    // 失败的图片可能还在缓存里，先丢掉再换一个 key 重新请求。
++    await NetworkImage(widget.info.url).evict();
++    if (!mounted) return;
++    setState(() => _imageKey = UniqueKey());
++  }
++
++  // --- 工具栏动作 -----------------------------------------------------
++
++  Future<void> _move() async {
++    final target = await showNetdiskDirPicker(
++      context,
++      _store,
++      initial: _parentDir,
++      title: '移动到',
++    );
++    if (target == null || !mounted) return;
++    if (target == _parentDir) return;
++    final moved = await _store.movePaths([widget.file.path], target);
++    if (!moved || !mounted) return;
++    Navigator.of(context).pop();
++    await _store.refreshListing();
++  }
++
++  Future<void> _delete() async {
++    final ok = await showBngConfirm(
++      context,
++      title: '移到回收站？',
++      message: widget.file.name,
++      confirm: '删除',
++      danger: true,
++    );
++    if (!ok || !mounted) return;
++    final deleted = await _store.deletePaths([widget.file.path]);
++    if (!deleted || !mounted) return;
++    Navigator.of(context).pop();
++    await _store.refreshListing();
++  }
++
++  Future<void> _showDetails() async {
++    await showDialog<void>(
++      context: context,
++      builder: (_) => _ImageDetailsDialog(store: _store, file: widget.file),
++    );
++  }
++
++  // --- 界面 -----------------------------------------------------------
++
++  @override
++  Widget build(BuildContext context) {
++    final size = MediaQuery.sizeOf(context);
++    return AnnotatedRegion<SystemUiOverlayStyle>(
++      value: SystemUiOverlayStyle.light,
++      child: Material(
++        type: MaterialType.transparency,
++        child: CallbackShortcuts(
++          bindings: <ShortcutActivator, VoidCallback>{
++            const SingleActivator(LogicalKeyboardKey.escape): _close,
++            const SingleActivator(LogicalKeyboardKey.equal): () =>
++                _zoomStep(1.25),
++            const SingleActivator(LogicalKeyboardKey.add): () => _zoomStep(1.25),
++            const SingleActivator(LogicalKeyboardKey.numpadAdd): () =>
++                _zoomStep(1.25),
++            const SingleActivator(LogicalKeyboardKey.minus): () =>
++                _zoomStep(0.8),
++            const SingleActivator(LogicalKeyboardKey.numpadSubtract): () =>
++                _zoomStep(0.8),
++            const SingleActivator(LogicalKeyboardKey.digit0): _resetZoom,
++            const SingleActivator(LogicalKeyboardKey.numpad0): _resetZoom,
++          },
++          child: Focus(
++            autofocus: true,
++            child: Stack(
++              fit: StackFit.expand,
++              children: [
++                // 60% 不透明黑：文件列表还在后面，只是被压暗。
++                Positioned.fill(
++                  child: Container(
++                    key: const ValueKey('image-viewer-backdrop'),
++                    color: Colors.black
++                        .withValues(alpha: ImageViewerPage.backgroundOpacity),
++                  ),
++                ),
++                Positioned.fill(child: _zoomable(size)),
++                Positioned(left: 0, right: 0, top: 0, child: _topBar()),
++                Positioned(left: 0, right: 0, bottom: 0, child: _toolbar()),
++              ],
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++
++  Widget _zoomable(Size size) {
++    return GestureDetector(
++      behavior: HitTestBehavior.opaque,
++      onDoubleTapDown: (details) => _doubleTapAt = details.localPosition,
++      onDoubleTap: _toggleZoom,
++      child: InteractiveViewer(
++        transformationController: _transform,
++        minScale: 1,
++        maxScale: 5,
++        panEnabled: true,
++        scaleEnabled: true,
++        onInteractionStart: (_) => _zoomController.stop(),
++        child: SizedBox(
++          width: size.width,
++          height: size.height,
++          child: Center(child: _image()),
++        ),
++      ),
++    );
++  }
++
++  Widget _image() {
++    return Image.network(
++      widget.info.url,
++      key: _imageKey,
++      fit: BoxFit.contain,
++      loadingBuilder: (context, child, progress) {
++        if (progress == null) return child;
++        return const BngLoading(label: '正在载入图片…');
++      },
++      errorBuilder: (context, error, stackTrace) => _errorState(),
++    );
++  }
++
++  /// 错误态：放在主题色的圆角面板上，浅色主题下文字也看得清。
++  Widget _errorState() {
++    return Center(
++      child: Container(
++        margin: const EdgeInsets.all(BngSpace.xl),
++        padding: const EdgeInsets.all(BngSpace.xl),
++        constraints: const BoxConstraints(maxWidth: 400),
++        decoration: BoxDecoration(
++          color: c.surfaceHigh.withValues(alpha: 0.96),
++          borderRadius: BorderRadius.circular(BngSpace.radiusXl),
++          border: Border.all(color: c.outline.withValues(alpha: 0.6)),
++        ),
++        child: BngEmptyState(
++          icon: Icons.broken_image_rounded,
++          title: '图片载入失败',
++          subtitle: '链接可能已过期，或网络暂时不可用',
++          action: BngButton('重试',
++              icon: Icons.refresh_rounded, onPressed: _retry),
++        ),
++      ),
++    );
++  }
++
++  Widget _topBar() {
++    return SafeArea(
++      bottom: false,
++      minimum: const EdgeInsets.all(BngSpace.md),
++      child: Row(
++        children: [
++          Expanded(
++            child: Align(
++              alignment: Alignment.centerLeft,
++              child: Container(
++                padding:
++                    const EdgeInsets.symmetric(horizontal: BngSpace.md, vertical: 8),
++                decoration: BoxDecoration(
++                  color: c.surfaceHigher.withValues(alpha: 0.82),
++                  borderRadius: BorderRadius.circular(BngSpace.radiusPill),
++                ),
++                child: Text(
++                  widget.file.name,
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
++                  style: BngType.bodyStrong.copyWith(color: c.text),
++                ),
++              ),
++            ),
++          ),
++          const SizedBox(width: BngSpace.sm),
++          BngIconButton(Icons.close_rounded, tooltip: '关闭', onPressed: _close),
++        ],
++      ),
++    );
++  }
++
++  Widget _toolbar() {
++    return SafeArea(
++      top: false,
++      minimum: const EdgeInsets.only(
++        left: BngSpace.md,
++        right: BngSpace.md,
++        bottom: BngSpace.lg,
++      ),
++      child: Center(
++        child: Container(
++          padding: const EdgeInsets.all(BngSpace.xs),
++          decoration: BoxDecoration(
++            color: c.surfaceHigher.withValues(alpha: 0.92),
++            borderRadius: BorderRadius.circular(BngSpace.radiusPill),
++            border: Border.all(color: c.outline.withValues(alpha: 0.7)),
++            boxShadow: [
++              BoxShadow(
++                color: Colors.black.withValues(alpha: 0.35),
++                blurRadius: 24,
++                offset: const Offset(0, 8),
++              ),
++            ],
++          ),
++          child: Row(
++            mainAxisSize: MainAxisSize.min,
++            children: [
++              _ToolAction(
++                icon: Icons.drive_file_move_rounded,
++                label: '移动',
++                onPressed: _move,
++              ),
++              _ToolAction(
++                icon: Icons.delete_outline_rounded,
++                label: '删除',
++                onPressed: _delete,
++                danger: true,
++              ),
++              _ToolAction(
++                icon: Icons.info_outline_rounded,
++                label: '查看详细信息',
++                onPressed: _showDetails,
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// 工具栏上的一个动作：图标在上、中文标签在下；Tooltip 兼作鼠标提示，
++/// InkWell 自带聚焦与回车/空格触发。
++class _ToolAction extends StatelessWidget {
++  const _ToolAction({
++    required this.icon,
++    required this.label,
++    required this.onPressed,
++    this.danger = false,
++  });
++
++  final IconData icon;
++  final String label;
++  final VoidCallback onPressed;
++  final bool danger;
++
++  @override
++  Widget build(BuildContext context) {
++    final fg = danger ? c.danger : c.text;
++    return Tooltip(
++      message: label,
++      child: Material(
++        color: Colors.transparent,
++        borderRadius: BorderRadius.circular(BngSpace.radiusLg),
++        child: InkWell(
++          borderRadius: BorderRadius.circular(BngSpace.radiusLg),
++          onTap: onPressed,
++          hoverColor: fg.withValues(alpha: 0.10),
++          focusColor: fg.withValues(alpha: 0.14),
++          child: Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                Icon(icon, size: 22, color: fg),
++                const SizedBox(height: 4),
++                Text(
++                  label,
++                  style: BngType.tiny.copyWith(
++                    color: fg,
++                    fontWeight: FontWeight.w600,
++                  ),
++                ),
++              ],
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// 详细信息：和文件页长按的详情框同一套样式，但自包含在这里，不动
++/// `files.dart` 里的私有 `_DetailsDialog`。
++class _ImageDetailsDialog extends StatelessWidget {
++  const _ImageDetailsDialog({required this.store, required this.file});
++
++  final AppStore store;
++  final BngFile file;
++
++  @override
++  Widget build(BuildContext context) {
++    return Dialog(
++      insetPadding: const EdgeInsets.all(20),
++      backgroundColor: c.surfaceHigh,
++      shape: RoundedRectangleBorder(
++        borderRadius: BorderRadius.circular(BngSpace.radiusXl),
++      ),
++      child: ConstrainedBox(
++        constraints: const BoxConstraints(maxWidth: 560),
++        child: SingleChildScrollView(
++          child: Padding(
++            padding: const EdgeInsets.all(BngSpace.xl),
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                Row(
++                  children: [
++                    FileLeading(file: file, size: 44),
++                    const SizedBox(width: BngSpace.md),
++                    Expanded(
++                      child: SelectableText(file.name,
++                          style: BngType.heading.copyWith(color: c.text)),
++                    ),
++                    IconButton(
++                      icon: const Icon(Icons.close_rounded),
++                      color: c.muted,
++                      tooltip: '关闭',
++                      onPressed: () => Navigator.of(context).pop(),
++                    ),
++                  ],
++                ),
++                const SizedBox(height: BngSpace.md),
++                BngInfoRow(label: '位置', value: file.path),
++                BngInfoRow(
++                  label: '大小',
++                  value: file.isDir ? '文件夹' : store.formatSize(file.size),
++                ),
++                BngInfoRow(
++                  label: '修改时间',
++                  value: store.formatTime(file.mtime),
++                ),
++                if (file.ctime > 0)
++                  BngInfoRow(
++                    label: '创建时间',
++                    value: store.formatTime(file.ctime),
++                  ),
++                if (file.md5.isNotEmpty)
++                  BngInfoRow(label: 'MD5', value: file.md5, mono: true),
++                BngInfoRow(label: '类型', value: _kindLabel(file)),
++              ],
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++
++  String _kindLabel(BngFile f) {
++    switch (f.kind) {
++      case 'folder':
++        return '文件夹';
++      case 'image':
++        return '图片';
++      case 'video':
++        return '视频';
++      case 'pdf':
++        return 'PDF';
++      case 'audio':
++        return '音频';
++      case 'archive':
++        return '压缩包';
++      case 'app':
++        return '安装包';
++      case 'text':
++        return '文本';
++      default:
++        return f.ext.isEmpty ? '文件' : '${f.ext} 文件';
++    }
++  }
++}
+diff --git a/flutter/lib/screens/pdf_viewer.dart b/flutter/lib/screens/pdf_viewer.dart
+index 5a7f6e8..cb75ca5 100644
+--- a/flutter/lib/screens/pdf_viewer.dart
++++ b/flutter/lib/screens/pdf_viewer.dart
+@@ -24,6 +24,8 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
+   String _error = '';
+   final ScrollController _scroll = ScrollController();
+   double _zoom = 1.0;
++  // 每页自己的缩放变换，由工具栏的放大/缩小统一改写；父级持有并释放它们。
++  final Map<int, TransformationController> _transforms = {};
+ 
+   AppStore get store => widget.store;
+ 
+@@ -36,6 +38,10 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
+   @override
+   void dispose() {
+     _scroll.dispose();
++    for (final t in _transforms.values) {
++      t.dispose();
++    }
++    _transforms.clear();
+     super.dispose();
+   }
+ 
+@@ -57,9 +63,39 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
+     }
+   }
+ 
++  /// 工具栏缩放：直接改每页 InteractiveViewer 的变换，绝不触碰图片地址，
++  /// 所以不会让核心重新渲染任何一页。
++  void _zoomTo(double zoom) {
++    final z = zoom.clamp(0.5, 3.0);
++    setState(() => _zoom = z);
++    final m = Matrix4.diagonal3Values(z, z, 1);
++    for (final t in _transforms.values) {
++      t.value = m;
++    }
++  }
++
++  TransformationController _transformFor(int index) => _transforms.putIfAbsent(
++      index,
++      () => TransformationController(
++          Matrix4.diagonal3Values(_zoom, _zoom, 1)));
++
++  /// 页面按屏幕分辨率渲染：手机（逻辑宽约 400、dpr 3）约 1800 px，桌面约
++  /// 1200–2000 px。它只看窗口大小，不看 [_zoom]——缩放由 InteractiveViewer
++  /// 在本地做，不必让核心把每一页重新渲染一遍。
++  int _renderWidth(BuildContext context) {
++    final mq = MediaQuery.maybeOf(context);
++    final logical = mq?.size.width ?? 900.0;
++    final dpr = mq?.devicePixelRatio ?? 1.0;
++    final px = (logical * dpr * 1.5).round();
++    if (px < 800) return 800;
++    if (px > 2000) return 2000;
++    return px;
++  }
++
+   @override
+   Widget build(BuildContext context) {
+     final doc = _doc;
++    final width = _renderWidth(context);
+     return Scaffold(
+       backgroundColor: c.background,
+       appBar: AppBar(
+@@ -82,12 +118,12 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
+           IconButton(
+             tooltip: '缩小',
+             icon: const Icon(Icons.zoom_out_rounded),
+-            onPressed: () => setState(() => _zoom = (_zoom - 0.25).clamp(0.5, 3)),
++            onPressed: () => _zoomTo(_zoom - 0.25),
+           ),
+           IconButton(
+             tooltip: '放大',
+             icon: const Icon(Icons.zoom_in_rounded),
+-            onPressed: () => setState(() => _zoom = (_zoom + 0.25).clamp(0.5, 3)),
++            onPressed: () => _zoomTo(_zoom + 0.25),
+           ),
+         ],
+       ),
+@@ -106,44 +142,97 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
+                   ? const BngEmptyState(
+                       icon: Icons.picture_as_pdf_rounded, title: 'PDF 没有页面')
+                   : ListView.builder(
+-                        controller: _scroll,
+-                        padding: const EdgeInsets.symmetric(
+-                            vertical: BngSpace.md),
+-                        itemCount: doc.count,
+-                        itemBuilder: (context, i) {
+-                          final url = store.api.pdfPageUrl(
+-                            widget.file.path,
+-                            i,
+-                            width: (1000 * _zoom).round(),
+-                          );
+-                          return Padding(
+-                            padding: const EdgeInsets.only(bottom: BngSpace.md),
+-                            child: Center(
+-                              child: InteractiveViewer(
+-                                maxScale: 4,
+-                                child: Image.network(
+-                                  url,
+-                                  fit: BoxFit.contain,
+-                                  loadingBuilder: (context, child, p) =>
+-                                      p == null
+-                                          ? child
+-                                          : const Padding(
+-                                              padding: EdgeInsets.all(24),
+-                                              child: BngLoading(
+-                                                  label: '渲染中…'),
+-                                            ),
+-                                  errorBuilder: (_, __, ___) => Padding(
+-                                    padding: const EdgeInsets.all(24),
+-                                    child: Text('第 ${i + 1} 页渲染失败',
+-                                        style: BngType.small
+-                                            .copyWith(color: c.danger)),
+-                                  ),
+-                                ),
+-                              ),
+-                            ),
+-                          );
+-                        },
++                      controller: _scroll,
++                      padding:
++                          const EdgeInsets.symmetric(vertical: BngSpace.md),
++                      itemCount: doc.count,
++                      itemBuilder: (context, i) => Padding(
++                        padding: const EdgeInsets.only(bottom: BngSpace.md),
++                        child: Center(
++                          child: _PdfPage(
++                            store: store,
++                            path: widget.file.path,
++                            index: i,
++                            width: width,
++                            transform: _transformFor(i),
++                          ),
++                        ),
+                       ),
++                    ),
++    );
++  }
++}
++
++/// 文档的一页，自己管住加载失败后的重试；缩放变换由父级统一持有。
++///
++/// 失败时显示“第 N 页渲染失败”和一个重试按钮；重试只清掉这一页的缓存再
++/// 换一个 key 重新加载，不会自动循环。图片请求必须带 X-BNG-Token 头（后端
++/// 也接受 GET 的 token 查询参数，两条路都留着以防其中一条被代理剥掉）。
++class _PdfPage extends StatefulWidget {
++  const _PdfPage({
++    required this.store,
++    required this.path,
++    required this.index,
++    required this.width,
++    required this.transform,
++  });
++
++  final AppStore store;
++  final String path;
++  final int index;
++  final int width;
++  final TransformationController transform;
++
++  @override
++  State<_PdfPage> createState() => _PdfPageState();
++}
++
++class _PdfPageState extends State<_PdfPage> {
++  int _attempt = 0;
++
++  String get _url => widget.store.api
++      .pdfPageUrl(widget.path, widget.index, width: widget.width);
++
++  /// 清掉这一页的图片缓存，换 key 重新请求一次；只在用户点“重试”时发生。
++  Future<void> _retry() async {
++    await NetworkImage(_url).evict();
++    if (!mounted) return;
++    setState(() => _attempt++);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final url = _url;
++    final token = widget.store.api.endpoint.token;
++    return InteractiveViewer(
++      transformationController: widget.transform,
++      minScale: 0.5,
++      maxScale: 4,
++      child: Image.network(
++        url,
++        key: ValueKey('pdf-page-${widget.index}-$_attempt'),
++        headers: {'X-BNG-Token': token},
++        fit: BoxFit.contain,
++        loadingBuilder: (context, child, progress) => progress == null
++            ? child
++            : const Padding(
++                padding: EdgeInsets.all(24),
++                child: BngLoading(label: '渲染中…'),
++              ),
++        errorBuilder: (_, __, ___) => Padding(
++          padding: const EdgeInsets.all(24),
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            children: [
++              Text('第 ${widget.index + 1} 页渲染失败',
++                  style: BngType.small.copyWith(color: c.danger)),
++              const SizedBox(height: BngSpace.sm),
++              BngButton('重试',
++                  icon: Icons.refresh_rounded, onPressed: _retry),
++            ],
++          ),
++        ),
++      ),
+     );
+   }
+ }
+diff --git a/flutter/lib/screens/video_player_page.dart b/flutter/lib/screens/video_player_page.dart
+index 1dd4ebd..9c6657b 100644
+--- a/flutter/lib/screens/video_player_page.dart
++++ b/flutter/lib/screens/video_player_page.dart
+@@ -17,6 +17,63 @@ import '../core/store.dart';
+ import '../design/tokens.dart';
+ import '../design/widgets.dart';
+ 
++/// 画质切换的保护时间：超过这个时间还在缓冲，就退回原画。
++const Duration kQualitySwitchTimeout = Duration(seconds: 12);
++
++/// 是否是 Go 回环流服务器提供的 HLS 播放列表。
++bool isHlsUrl(String url) {
++  if (url.isEmpty) return false;
++  final path = Uri.tryParse(url)?.path ?? url;
++  return path.toLowerCase().endsWith('.m3u8');
++}
++
++/// 交给 ExoPlayer 的 MIME。HLS 明确标成 m3u8，不再让它只靠 URL 后缀去猜；
++/// 原画可能是 mkv/webm，返回空串让 ExoPlayer 自己判断；mp4 直接标出来。
++String qualityMime(String url) {
++  if (isHlsUrl(url)) return 'application/x-mpegURL';
++  final path = (Uri.tryParse(url)?.path ?? url).toLowerCase();
++  if (path.endsWith('.mp4') || path.endsWith('.m4v')) return 'video/mp4';
++  return '';
++}
++
++/// 从画质的 type/label 里取分辨率（1080/720/480/360）；原画或取不到返回 0。
++int qualityHeight(VideoQuality quality) {
++  final m = RegExp(r'(1080|720|480|360)')
++      .firstMatch('${quality.type} ${quality.label}');
++  return m == null ? 0 : int.parse(m.group(1)!);
++}
++
++/// 画质超时后的下一档：1080/720 → 480 → 360 → 原画。返回 null 表示已经在
++/// 原画、没有更低的档位可退。
++///
++/// 只按当前失败的那一档往下走一步，分辨率严格递减，所以调用方每超时一次
++/// 最多退一档，不会在两档之间来回跳。
++int? nextFallbackQualityIndex(List<VideoQuality> qualities, int failed) {
++  if (failed <= 0 || failed >= qualities.length) return null;
++
++  int? indexOfHeight(int height) {
++    for (var i = 0; i < qualities.length; i++) {
++      if (qualityHeight(qualities[i]) == height) return i;
++    }
++    return null;
++  }
++
++  final height = qualityHeight(qualities[failed]);
++  final i480 = indexOfHeight(480);
++  final i360 = indexOfHeight(360);
++  if ((height == 1080 || height == 720 || height == 0) &&
++      i480 != null &&
++      i480 != failed) {
++    return i480;
++  }
++  if ((height == 1080 || height == 720 || height == 480 || height == 0) &&
++      i360 != null &&
++      i360 != failed) {
++    return i360;
++  }
++  return 0;
++}
++
+ class VideoPlayerPage extends StatefulWidget {
+   const VideoPlayerPage({
+     super.key,
+@@ -42,11 +99,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+   bool _buffering = true;
+   bool _ended = false;
+   String _error = '';
++  String _errorCode = '';
+   int _position = 0;
+   int _duration = 0;
+   bool _controls = true;
+   Timer? _ticker;
+   bool _openedExternally = false;
++  bool _fullscreen = false;
++  bool _playIntent = true;
++  int? _switchTarget;
++  DateTime? _switchStartedAt;
++  Timer? _switchWatchdog;
++  int _fallbackDepth = 0;
+ 
+   @override
+   void initState() {
+@@ -54,6 +118,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+     if (!PlatformBridge.isAndroid) {
+       // 桌面直接交给系统播放器（路径与画质切换都重新打开一次）。
+       _openedExternally = true;
++      _buffering = false;
+       WidgetsBinding.instance.addPostFrameCallback((_) {
+         openExternalPlayer(_current.url, title: widget.file.name);
+       });
+@@ -68,6 +133,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+   @override
+   void dispose() {
+     _ticker?.cancel();
++    _clearSwitch();
++    if (_fullscreen) {
++      _fullscreen = false;
++      unawaited(_restoreSystemChrome());
++    }
+     super.dispose();
+   }
+ 
+@@ -75,6 +145,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+       ? const VideoQuality(type: 'original', label: '原画', url: '')
+       : widget.qualities[_quality.clamp(0, widget.qualities.length - 1)];
+ 
++  /// 缓冲时播放器已经不是 isPlaying，但用户的意图仍是播放，按钮应显示暂停。
++  bool get _showPause => _playing || (_buffering && _playIntent);
++
+   Future<void> _poll() async {
+     final ch = _channel;
+     if (ch == null) return;
+@@ -83,13 +156,29 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+       if (state == null || !mounted) return;
+       final ended = state['ended'] == true;
+       final error = (state['error'] ?? '').toString();
++      final errorCode = (state['errorCode'] ?? '').toString();
++      final buffering = state['buffering'] == true;
++      // 切换画质后，一旦不再缓冲（或报错）就撤掉超时保护；报错时由错误
++      // 面板负责，不再偷偷回退。
++      if (_switchTarget != null) {
++        final started = _switchStartedAt;
++        final settled = started != null &&
++            DateTime.now().difference(started) >
++                const Duration(milliseconds: 700);
++        if (error.isNotEmpty || (settled && !buffering)) {
++          _clearSwitch();
++          // 这一轮切换结束了（成功或报错），下一次手动选画质重新开始退档。
++          _fallbackDepth = 0;
++        }
++      }
+       setState(() {
+         _position = (state['position'] as num?)?.toInt() ?? _position;
+         _duration = (state['duration'] as num?)?.toInt() ?? _duration;
+         _playing = state['playing'] == true;
+-        _buffering = state['buffering'] == true;
++        _buffering = buffering;
+         _ended = ended;
+         _error = error;
++        _errorCode = errorCode;
+       });
+     } catch (_) {
+       // 视图还没挂载好，下一拍再试。
+@@ -106,11 +195,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+ 
+   Future<void> _togglePlay() async {
+     if (_ended) {
++      _playIntent = true;
+       await _call('seekTo', 0);
+       await _call('play');
+-    } else if (_playing) {
++    } else if (_playIntent) {
++      _playIntent = false;
+       await _call('pause');
+     } else {
++      _playIntent = true;
+       await _call('play');
+     }
+     await _poll();
+@@ -123,16 +215,142 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+ 
+   Future<void> _switchQuality(int index) async {
+     if (index == _quality) return;
++    // 一次只切一个：上一次还没落地时忽略新的选择，避免两条 setUrl 互相打架。
++    if (_switchTarget != null) return;
++    // 手动选画质是新一轮尝试，重置自动退档的深度。
++    _fallbackDepth = 0;
++    if (!PlatformBridge.isAndroid) {
++      setState(() => _quality = index);
++      openExternalPlayer(_current.url, title: widget.file.name);
++      return;
++    }
++    await _openQuality(index, switching: true);
++  }
++
++  /// 让平台视图切到 [index] 画质，从当前进度继续。切换画质和错误重试都走
++  /// 这里：Dart 把位置、播放意图和 MIME 一起送过去，原生一次
++  /// `setMediaItem(item, position)` 完成换源，不留下“换了一半”的状态。
++  Future<void> _openQuality(int index, {bool switching = false}) async {
++    final last = widget.qualities.isEmpty ? 0 : widget.qualities.length - 1;
++    final target = index.clamp(0, last);
++    final url = widget.qualities.isEmpty ? '' : widget.qualities[target].url;
++    final ended = _ended;
++    final start = ended ? 0 : _position;
++    final playing = ended ? true : _playIntent;
++    if (ended) _playIntent = true;
++    if (switching) _clearSwitch();
+     setState(() {
+-      _quality = index;
++      _quality = target;
+       _buffering = true;
++      _ended = false;
++      _error = '';
++      _errorCode = '';
++      if (switching) _switchTarget = target;
+     });
+-    if (!PlatformBridge.isAndroid) {
+-      openExternalPlayer(_current.url, title: widget.file.name);
++    if (url.isEmpty || !PlatformBridge.isAndroid) {
++      setState(() => _buffering = false);
++      return;
++    }
++    await _call('setUrl', {
++      'url': url,
++      'position': start,
++      'playing': playing,
++      'mime': qualityMime(url),
++    });
++    if (!mounted) return;
++    if (switching) {
++      _switchStartedAt = DateTime.now();
++      _switchWatchdog = Timer(kQualitySwitchTimeout, _onSwitchTimeout);
++    }
++    await _poll();
++  }
++
++  /// 画质切换超时：每次只沿 1080/720 → 480 → 360 → 原画 退一档，并明确
++  /// 告诉用户，而不是一直转圈。`_fallbackDepth` 记录本轮手动选择已经自动
++  /// 退了几档，作为防循环的安全阀；正常路径上分辨率严格递减，不会回头。
++  Future<void> _onSwitchTimeout() async {
++    if (!mounted || _switchTarget == null) return;
++    final failed = _switchTarget!;
++    _clearSwitch();
++    final next = _fallbackDepth > 3
++        ? null
++        : nextFallbackQualityIndex(widget.qualities, failed);
++    if (next == null) {
++      // 已经在原画（或退档到了尽头）：没有更低的档位，亮出错误让用户重试。
++      setState(() {
++        _buffering = false;
++        _error = '画质切换超时';
++      });
++      _fallbackDepth = 0;
+       return;
+     }
+-    // 平台视图自己保留播放位置，换 URL 后从那里继续。
+-    await _call('setUrl', _current.url);
++    final notice = _fallbackNotice(next);
++    debugPrint(
++      'BngVideo: 画质 ${_qualityName(failed)} 超时，自动退到 '
++      '${_qualityName(next)}（第 ${_fallbackDepth + 1} 档）',
++    );
++    _fallbackDepth += 1;
++    await _openQuality(next, switching: true);
++    if (!mounted) return;
++    ScaffoldMessenger.maybeOf(context)
++        ?.showSnackBar(SnackBar(content: Text(notice)));
++  }
++
++  String _qualityName(int index) {
++    final q = widget.qualities[index];
++    return q.label.isEmpty ? q.type : q.label;
++  }
++
++  String _fallbackNotice(int index) {
++    switch (qualityHeight(widget.qualities[index])) {
++      case 480:
++        return '画质切换超时，已切到 流畅 480P';
++      case 360:
++        return '画质切换超时，已切到 省流 360P';
++      default:
++        return '画质切换超时，已回到原画';
++    }
++  }
++
++  void _clearSwitch() {
++    _switchWatchdog?.cancel();
++    _switchWatchdog = null;
++    _switchTarget = null;
++    _switchStartedAt = null;
++  }
++
++  Future<void> _retry() async {
++    if (!PlatformBridge.isAndroid) return;
++    _fallbackDepth = 0;
++    await _openQuality(_quality);
++  }
++
++  Future<void> _toggleFullscreen() async {
++    if (!PlatformBridge.isAndroid) return;
++    if (_fullscreen) {
++      setState(() => _fullscreen = false);
++      await _restoreSystemChrome();
++      return;
++    }
++    setState(() => _fullscreen = true);
++    try {
++      await SystemChrome.setPreferredOrientations(const [
++        DeviceOrientation.landscapeLeft,
++        DeviceOrientation.landscapeRight,
++      ]);
++      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
++    } catch (_) {
++      // 测试或没有 Android 宿主时忽略。
++    }
++  }
++
++  Future<void> _restoreSystemChrome() async {
++    try {
++      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
++      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
++    } catch (_) {
++      // 测试或没有 Android 宿主时忽略。
++    }
+   }
+ 
+   void _toggleControls() {
+@@ -151,82 +369,102 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    return Scaffold(
+-      backgroundColor: Colors.black,
+-      body: SafeArea(
+-        child: GestureDetector(
+-          onTap: _toggleControls,
+-          child: Stack(
+-            fit: StackFit.expand,
+-            children: [
+-              if (PlatformBridge.isAndroid)
+-                AndroidView(
+-                  key: _viewKey,
+-                  viewType: _viewType,
+-                  creationParams: {'url': _current.url},
+-                  creationParamsCodec: const StandardMessageCodec(),
+-                  onPlatformViewCreated: (id) {
+-                    _channel = MethodChannel('com.pengstem.baidunetgo/video/$id');
+-                    _poll();
+-                  },
+-                )
+-              else
+-                Center(
+-                  child: Padding(
+-                    padding: const EdgeInsets.all(24),
+-                    child: Column(
+-                      mainAxisSize: MainAxisSize.min,
+-                      children: [
+-                        Icon(Icons.open_in_new_rounded,
+-                            size: 40, color: Colors.white.withValues(alpha: 0.6)),
+-                        const SizedBox(height: 12),
+-                        Text('桌面版用系统播放器（mpv / VLC）播放',
+-                            style: BngType.body.copyWith(color: Colors.white)),
+-                        const SizedBox(height: 16),
+-                        BngButton(
+-                          _openedExternally ? '再次打开播放器' : '交给系统播放器',
+-                          icon: Icons.play_arrow_rounded,
+-                          onPressed: () =>
+-                              openExternalPlayer(_current.url, title: widget.file.name),
+-                        ),
+-                      ],
++    final content = GestureDetector(
++      onTap: _toggleControls,
++      child: Stack(
++        fit: StackFit.expand,
++        children: [
++          if (PlatformBridge.isAndroid)
++            AndroidView(
++              key: _viewKey,
++              viewType: _viewType,
++              creationParams: {
++                'url': _current.url,
++                'mime': qualityMime(_current.url),
++              },
++              creationParamsCodec: const StandardMessageCodec(),
++              onPlatformViewCreated: (id) {
++                _channel = MethodChannel('com.pengstem.baidunetgo/video/$id');
++                _poll();
++              },
++            )
++          else
++            Center(
++              child: Padding(
++                padding: const EdgeInsets.all(24),
++                child: Column(
++                  mainAxisSize: MainAxisSize.min,
++                  children: [
++                    Icon(Icons.open_in_new_rounded,
++                        size: 40, color: Colors.white.withValues(alpha: 0.6)),
++                    const SizedBox(height: 12),
++                    Text('桌面版用系统播放器（mpv / VLC）播放',
++                        style: BngType.body.copyWith(color: Colors.white)),
++                    const SizedBox(height: 16),
++                    BngButton(
++                      _openedExternally ? '再次打开播放器' : '交给系统播放器',
++                      icon: Icons.play_arrow_rounded,
++                      onPressed: () =>
++                          openExternalPlayer(_current.url, title: widget.file.name),
+                     ),
+-                  ),
+-                ),
+-              if (_buffering)
+-                const Center(
+-                  child: SizedBox(
+-                    width: 34,
+-                    height: 34,
+-                    child: CircularProgressIndicator(
+-                        strokeWidth: 2.5, color: Colors.white70),
+-                  ),
++                  ],
+                 ),
+-              if (_error.isNotEmpty)
+-                Center(
+-                  child: Padding(
+-                    padding: const EdgeInsets.all(24),
+-                    child: Column(
+-                      mainAxisSize: MainAxisSize.min,
++              ),
++            ),
++          if (_buffering && _error.isEmpty)
++            const Center(
++              child: SizedBox(
++                width: 34,
++                height: 34,
++                child: CircularProgressIndicator(
++                    strokeWidth: 2.5, color: Colors.white70),
++              ),
++            ),
++          if (_error.isNotEmpty)
++            Center(
++              child: Padding(
++                padding: const EdgeInsets.all(24),
++                child: Column(
++                  mainAxisSize: MainAxisSize.min,
++                  children: [
++                    Text(
++                        _errorCode.isEmpty
++                            ? _error
++                            : '$_error（$_errorCode）',
++                        textAlign: TextAlign.center,
++                        style: BngType.small.copyWith(color: Colors.white70)),
++                    const SizedBox(height: 16),
++                    Wrap(
++                      spacing: 10,
++                      runSpacing: 8,
++                      alignment: WrapAlignment.center,
+                       children: [
+-                        Text(_error,
+-                            textAlign: TextAlign.center,
+-                            style:
+-                                BngType.small.copyWith(color: Colors.white70)),
+-                        const SizedBox(height: 16),
++                        BngButton('重试',
++                            icon: Icons.refresh_rounded,
++                            onPressed: PlatformBridge.isAndroid ? _retry : null),
+                         BngButton('用系统播放器打开',
+                             icon: Icons.open_in_new_rounded,
+                             onPressed: () => openExternalPlayer(_current.url,
+                                 title: widget.file.name)),
+                       ],
+                     ),
+-                  ),
++                  ],
+                 ),
+-              if (_controls) _topBar(),
+-              if (_controls) _bottomBar(),
+-            ],
+-          ),
+-        ),
++              ),
++            ),
++          if (_controls) _topBar(),
++          if (_controls) _bottomBar(),
++        ],
++      ),
++    );
++    return Scaffold(
++      backgroundColor: Colors.black,
++      body: PopScope(
++        onPopInvokedWithResult: (didPop, _) {
++          // 返回键离开时也要恢复系统栏与方向，dispose 只是兜底。
++          if (didPop && _fullscreen) unawaited(_restoreSystemChrome());
++        },
++        child: _fullscreen ? content : SafeArea(child: content),
+       ),
+     );
+   }
+@@ -259,6 +497,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+                 style: BngType.bodyStrong.copyWith(color: Colors.white),
+               ),
+             ),
++            if (PlatformBridge.isAndroid)
++              IconButton(
++                tooltip: _fullscreen ? '退出全屏' : '全屏',
++                icon: Icon(
++                  _fullscreen
++                      ? Icons.fullscreen_exit_rounded
++                      : Icons.fullscreen_rounded,
++                  color: Colors.white,
++                ),
++                onPressed: _toggleFullscreen,
++              ),
+             if (widget.qualities.length > 1) _qualityMenu(),
+           ],
+         ),
+@@ -338,7 +587,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+                   icon: Icon(
+                     _ended
+                         ? Icons.replay_rounded
+-                        : (_playing
++                        : (_showPause
+                             ? Icons.pause_rounded
+                             : Icons.play_arrow_rounded),
+                     color: Colors.white,
+diff --git a/flutter/test/back_and_video_test.dart b/flutter/test/back_and_video_test.dart
+index ba32dc2..3ceeba4 100644
+--- a/flutter/test/back_and_video_test.dart
++++ b/flutter/test/back_and_video_test.dart
+@@ -55,9 +55,58 @@ void main() {
+     expect(find.text('原画'), findsWidgets);
+     expect(find.text('高清 720P'), findsWidgets);
+     expect(find.byType(Slider), findsOneWidget);
++    // 桌面没有内嵌播放器，也就没有全屏按钮。
++    expect(find.byIcon(Icons.fullscreen_rounded), findsNothing);
++    expect(find.byIcon(Icons.fullscreen_exit_rounded), findsNothing);
+     store.dispose();
+   });
+ 
++  test('HLS 地址与 MIME 的判定', () {
++    const hls = 'http://127.0.0.1:4321/hls/abc/M3U8_AUTO_720.m3u8';
++    expect(isHlsUrl(hls), isTrue);
++    expect(isHlsUrl('$hls?token=1'), isTrue);
++    expect(isHlsUrl(hls.toUpperCase()), isTrue);
++    expect(qualityMime(hls), 'application/x-mpegURL');
++    expect(qualityMime('$hls?token=1'), 'application/x-mpegURL');
++
++    const original = 'http://127.0.0.1:4321/abc/%E7%94%B5%E5%BD%B1.mp4';
++    expect(isHlsUrl(original), isFalse);
++    expect(qualityMime(original), 'video/mp4');
++    expect(qualityMime('http://127.0.0.1:4321/abc/movie.mkv'), '');
++    expect(isHlsUrl(''), isFalse);
++    expect(qualityMime(''), '');
++  });
++
++  test('画质超时按档位回退', () {
++    const all = [
++      VideoQuality(type: 'original', label: '原画'),
++      VideoQuality(type: 'M3U8_AUTO_1080', label: '超清 1080P'),
++      VideoQuality(type: 'M3U8_AUTO_720', label: '高清 720P'),
++      VideoQuality(type: 'M3U8_AUTO_480', label: '流畅 480P'),
++      VideoQuality(type: 'M3U8_AUTO_360', label: '省流 360P'),
++    ];
++    expect(qualityHeight(all[0]), 0);
++    expect(qualityHeight(all[1]), 1080);
++    expect(qualityHeight(all[2]), 720);
++    expect(qualityHeight(all[3]), 480);
++    expect(qualityHeight(all[4]), 360);
++    // 1080/720 → 480 → 360 → 原画；原画没有更低档。
++    expect(nextFallbackQualityIndex(all, 1), 3);
++    expect(nextFallbackQualityIndex(all, 2), 3);
++    expect(nextFallbackQualityIndex(all, 3), 4);
++    expect(nextFallbackQualityIndex(all, 4), 0);
++    expect(nextFallbackQualityIndex(all, 0), isNull);
++
++    // 没有 480P 时，1080/720 直接退到 360P。
++    const no480 = [
++      VideoQuality(type: 'original', label: '原画'),
++      VideoQuality(type: 'M3U8_AUTO_720', label: '高清 720P'),
++      VideoQuality(type: 'M3U8_AUTO_360', label: '省流 360P'),
++    ];
++    expect(nextFallbackQualityIndex(no480, 1), 2);
++    expect(nextFallbackQualityIndex(no480, 2), 0);
++  });
++
+   testWidgets('返回键：子目录回到上一级', (tester) async {
+     final store = makeStore(dir: '/照片/2024', files: [
+       const BngFile(name: 'a.jpg', path: '/照片/2024/a.jpg', isDir: false),
+diff --git a/flutter/test/image_viewer_test.dart b/flutter/test/image_viewer_test.dart
+new file mode 100644
+index 0000000..500a69a
+--- /dev/null
++++ b/flutter/test/image_viewer_test.dart
+@@ -0,0 +1,151 @@
++/// 图片查看器（全屏浮层）：60% 黑遮罩、缩放、底部工具栏与详细信息。
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/image_viewer_page.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++const _file = BngFile(
++  name: '照片.jpg',
++  path: '/照片/照片.jpg',
++  isDir: false,
++  size: 2048,
++  mtime: 1700000000,
++);
++
++const _info = PreviewInfo(kind: 'image', url: 'http://127.0.0.1:9/x.jpg');
++
++AppStore makeStore() {
++  final store = AppStore()
++    ..status = const CoreStatus(phase: CorePhase.ready, version: 'test');
++  store.listing = const ListingState(dir: '/照片', files: [_file]);
++  return store;
++}
++
++Widget wrap(Widget child) {
++  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
++  return MaterialApp(theme: bngTheme.toThemeData(), home: child);
++}
++
++void main() {
++  testWidgets('全屏查看器：InteractiveViewer、60% 遮罩、三个工具栏动作', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(
++      wrap(ImageViewerPage(store: store, file: _file, info: _info)),
++    );
++    await tester.pump();
++
++    expect(find.byType(InteractiveViewer), findsOneWidget);
++    for (final label in ['移动', '删除', '查看详细信息']) {
++      expect(find.text(label), findsOneWidget, reason: '缺少工具栏动作 $label');
++    }
++
++    expect(ImageViewerPage.backgroundOpacity, 0.6);
++    final backdrop = tester.widget<Container>(
++      find.byKey(const ValueKey('image-viewer-backdrop')),
++    );
++    expect(backdrop.color, isNotNull);
++    // 黑色、alpha 0.6：背景 60% 不透明的深色遮罩。
++    expect(backdrop.color!.r, 0);
++    expect(backdrop.color!.g, 0);
++    expect(backdrop.color!.b, 0);
++    expect(backdrop.color!.a, closeTo(0.6, 1e-6));
++
++    // 测试环境的 HttpClient 对网络图片返回 400：页面应落到错误态而不是抛异常。
++    await tester.pump(const Duration(milliseconds: 300));
++    expect(find.text('图片载入失败'), findsOneWidget);
++    expect(find.text('重试'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++
++    store.dispose();
++  });
++
++  testWidgets('关闭按钮关闭全屏查看器', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(
++      wrap(
++        Builder(
++          builder: (context) => Scaffold(
++            body: Center(
++              child: TextButton(
++                onPressed: () => Navigator.of(context).push(
++                  ImageViewerPage.route(
++                      store: store, file: _file, info: _info),
++                ),
++                child: const Text('打开图片'),
++              ),
++            ),
++          ),
++        ),
++      ),
++    );
++    await tester.tap(find.text('打开图片'));
++    await tester.pumpAndSettle();
++    expect(find.byType(ImageViewerPage), findsOneWidget);
++
++    await tester.tap(find.byTooltip('关闭'));
++    await tester.pumpAndSettle();
++    expect(find.byType(ImageViewerPage), findsNothing);
++    store.dispose();
++  });
++
++  testWidgets('双击在 1× 与 2.5× 之间切换', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(
++      wrap(ImageViewerPage(store: store, file: _file, info: _info)),
++    );
++    await tester.pump();
++
++    double scale() => tester
++        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
++        .transformationController!
++        .value
++        .getMaxScaleOnAxis();
++
++    expect(scale(), 1.0);
++
++    Future<void> doubleTap() async {
++      const spot = Offset(40, 300);
++      await tester.tapAt(spot);
++      // 两次点击要间隔 > kDoubleTapMinTime(40ms)，否则不认作双击。
++      await tester.pump(const Duration(milliseconds: 80));
++      await tester.tapAt(spot);
++      // 第一帧只是让缩放的 ticker 起跑（此时 elapsed 仍是 0），再推进 250ms。
++      await tester.pump();
++      await tester.pump(const Duration(milliseconds: 250));
++    }
++
++    await doubleTap();
++    expect(scale(), greaterThan(2.0));
++    await doubleTap();
++    expect(scale(), closeTo(1.0, 0.01));
++
++    store.dispose();
++  });
++
++  testWidgets('查看详细信息：名称、位置等行，长值可选文本', (tester) async {
++    final store = makeStore();
++    await tester.pumpWidget(
++      wrap(ImageViewerPage(store: store, file: _file, info: _info)),
++    );
++    await tester.pump();
++
++    await tester.tap(find.text('查看详细信息'));
++    await tester.pumpAndSettle();
++
++    expect(find.text('位置'), findsOneWidget);
++    expect(find.text('/照片/照片.jpg'), findsOneWidget);
++    expect(find.text('大小'), findsOneWidget);
++    expect(find.text('修改时间'), findsOneWidget);
++    expect(find.text('类型'), findsOneWidget);
++    expect(find.text('图片'), findsOneWidget);
++    // ctime = 0、md5 为空：这两行不出现。
++    expect(find.text('创建时间'), findsNothing);
++    expect(find.text('MD5'), findsNothing);
++    expect(find.text('照片.jpg'), findsWidgets);
++    expect(find.byType(SelectableText), findsWidgets);
++
++    store.dispose();
++  });
++}
+diff --git a/flutter/test/pdf_retry_test.dart b/flutter/test/pdf_retry_test.dart
+new file mode 100644
+index 0000000..c240bed
+--- /dev/null
++++ b/flutter/test/pdf_retry_test.dart
+@@ -0,0 +1,79 @@
++import 'package:baidunetgo/core/api.dart';
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/pdf_viewer.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++/// 不连任何端口：页信息直接给出，页面地址指向一个没人监听的端口，让
++/// flutter_test 自己的 HTTP 替身返回失败，走的就是真实的 errorBuilder。
++class _FakeApi extends ApiClient {
++  _FakeApi() : super(const CoreEndpoint(1, 'test-token'));
++
++  @override
++  Future<PdfDoc> pdfInfo(String path) async =>
++      PdfDoc.fromJson({'count': 1, 'pages': [[595.0, 842.0]]});
++
++  @override
++  String pdfPageUrl(String path, int index, {int width = 1200}) =>
++      'http://127.0.0.1:1/api/pdf/page?index=$index&width=$width';
++}
++
++class _FakeStore extends AppStore {
++  final _FakeApi fake = _FakeApi();
++
++  @override
++  bool get hasApi => true;
++
++  @override
++  ApiClient get api => fake;
++}
++
++Widget wrap(Widget child) {
++  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
++  return MaterialApp(theme: bngTheme.toThemeData(), home: child);
++}
++
++void main() {
++  testWidgets('渲染失败的一页显示第 N 页渲染失败与重试', (tester) async {
++    final store = _FakeStore();
++    await tester.pumpWidget(wrap(PdfViewerPage(
++      store: store,
++      file: const BngFile(name: '论文.pdf', path: '/论文.pdf', isDir: false),
++    )));
++    // 页信息回来，接着图片请求失败。
++    await tester.pump();
++    await tester.pump(const Duration(milliseconds: 100));
++
++    expect(find.text('共 1 页'), findsOneWidget);
++    expect(find.text('第 1 页渲染失败'), findsOneWidget);
++    expect(find.text('重试'), findsOneWidget);
++
++    final image = tester.widget<Image>(find.byType(Image));
++    final provider = image.image as NetworkImage;
++    // 图片请求带令牌头；宽度按 MediaQuery（测试窗口逻辑宽 800、dpr 3 →
++    // 800×3×1.5=3600，被上限压到 2000）算，与缩放无关。
++    expect(provider.headers?['X-BNG-Token'], 'test-token');
++    expect(provider.url, contains('width=2000'));
++
++    // 重试换一个新的图片（新 key）再请求一次，不会自动循环。
++    await tester.tap(find.text('重试'));
++    await tester.pump();
++    await tester.pump(const Duration(milliseconds: 100));
++    final retried = tester.widget<Image>(find.byType(Image));
++    expect(retried.key, isNot(image.key));
++    expect(find.text('第 1 页渲染失败'), findsOneWidget);
++
++    // 缩放只改变换，不改图片地址（不会让核心重渲染）。
++    await tester.tap(find.byTooltip('放大'));
++    await tester.pump();
++    final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
++    expect(viewer.transformationController!.value.getMaxScaleOnAxis(),
++        closeTo(1.25, 0.001));
++    expect((tester.widget<Image>(find.byType(Image)).image as NetworkImage).url,
++        contains('width=2000'));
++
++    store.dispose();
++  });
++}
+diff --git a/internal/service/service.go b/internal/service/service.go
+index 6fed392..609122f 100644
+--- a/internal/service/service.go
++++ b/internal/service/service.go
+@@ -16,6 +16,7 @@ import (
+ 	"github.com/pengstem/baidunetgo/internal/auth"
+ 	"github.com/pengstem/baidunetgo/internal/baidu"
+ 	"github.com/pengstem/baidunetgo/internal/fakepan"
++	"github.com/pengstem/baidunetgo/internal/pdf"
+ 	"github.com/pengstem/baidunetgo/internal/stream"
+ 	"github.com/pengstem/baidunetgo/internal/transfer"
+ )
+@@ -105,6 +106,10 @@ func New(cfg Config) (*Service, error) {
+ 
+ // Start boots the session in the background and returns.
+ func (s *Service) Start() {
++	// Compile PDFium now rather than when the first preview asks for it: it
++	// takes a while on a phone and would look like a stuck first page. Warm
++	// does the work on its own goroutine.
++	pdf.Warm()
+ 	go s.boot()
+ }
+ 
+diff --git a/internal/webapi/server.go b/internal/webapi/server.go
+index 4b657d6..b615486 100644
+--- a/internal/webapi/server.go
++++ b/internal/webapi/server.go
+@@ -8,6 +8,7 @@ package webapi
+ import (
+ 	"bufio"
+ 	"crypto/rand"
++	"crypto/subtle"
+ 	"encoding/base64"
+ 	"encoding/hex"
+ 	"encoding/json"
+@@ -85,13 +86,22 @@ func randomToken() string {
+ 
+ // withAuth checks the token, except on the ping route the UI uses to detect
+ // the backend before it knows anything else.
++//
++// A read (GET/HEAD) may name the token in the query string as well as in the
++// X-BNG-Token header: image widgets (Flutter's Image.network) load a URL and
++// cannot set a header. Anything that changes state still needs the header, so
++// a URL carrying the token cannot be replayed as a write.
+ func (s *Server) withAuth(next http.Handler) http.Handler {
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		if r.URL.Path == "/api/ping" {
+ 			next.ServeHTTP(w, r)
+ 			return
+ 		}
+-		if r.Header.Get("X-BNG-Token") != s.token {
++		token := r.Header.Get("X-BNG-Token")
++		if token == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
++			token = r.URL.Query().Get("token")
++		}
++		if subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
+ 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+ 			return
+ 		}
+diff --git a/internal/webapi/server_test.go b/internal/webapi/server_test.go
+index 08d6907..13fe34e 100644
+--- a/internal/webapi/server_test.go
++++ b/internal/webapi/server_test.go
+@@ -232,6 +232,72 @@ func TestFakeCorePDF(t *testing.T) {
+ 	}
+ }
+ 
++// TestPDFPageQueryToken covers the Flutter viewer: Image.network can only put
++// the token in the URL, so a read must be let through with a query token.
++func TestPDFPageQueryToken(t *testing.T) {
++	api, _, base := startTestCore(t)
++	page := base + "/api/pdf/page?path=" + urlPath("/文档/年度报告.pdf") +
++		"&index=0&width=400&token=" + url.QueryEscape(api.Token())
++
++	res, err := http.Get(page)
++	if err != nil {
++		t.Fatalf("pdf page with a query token: %v", err)
++	}
++	defer res.Body.Close()
++	if res.StatusCode != http.StatusOK {
++		t.Fatalf("pdf page with a query token got %d, want 200", res.StatusCode)
++	}
++	if ct := res.Header.Get("Content-Type"); ct != "image/png" {
++		t.Errorf("content type = %q, want image/png", ct)
++	}
++	data, _ := io.ReadAll(res.Body)
++	if len(data) < 100 || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
++		t.Errorf("not a PNG: %d bytes", len(data))
++	}
++
++	// A wrong query token is still refused, and so is a tokenless read.
++	for _, bad := range []string{
++		base + "/api/pdf/page?path=" + urlPath("/文档/年度报告.pdf") + "&index=0&width=400&token=wrong",
++		base + "/api/pdf/page?path=" + urlPath("/文档/年度报告.pdf") + "&index=0&width=400",
++	} {
++		res, err := http.Get(bad)
++		if err != nil {
++			t.Fatalf("pdf page without a valid token: %v", err)
++		}
++		res.Body.Close()
++		if res.StatusCode != http.StatusForbidden {
++			t.Errorf("a page request with a bad or missing query token got %d, want 403", res.StatusCode)
++		}
++	}
++}
++
++// TestQueryTokenRejectedForWrites makes sure the query token is a read-only
++// credential: a write still needs the header.
++func TestQueryTokenRejectedForWrites(t *testing.T) {
++	api, _, base := startTestCore(t)
++	req, err := http.NewRequest(http.MethodPost,
++		base+"/api/mkdir?token="+url.QueryEscape(api.Token()),
++		strings.NewReader(`{"dir":"/","name":"查询令牌"}`))
++	if err != nil {
++		t.Fatal(err)
++	}
++	req.Header.Set("Content-Type", "application/json")
++	res, err := http.DefaultClient.Do(req)
++	if err != nil {
++		t.Fatalf("mkdir with a query token: %v", err)
++	}
++	res.Body.Close()
++	if res.StatusCode != http.StatusForbidden {
++		t.Errorf("a POST with only a query token got %d, want 403", res.StatusCode)
++	}
++
++	// The same request with the header works, and the folder exists.
++	var ok map[string]bool
++	if err := postJSON(t, api, base+"/api/mkdir", map[string]string{"dir": "/", "name": "查询令牌"}, &ok); err != nil {
++		t.Fatalf("mkdir with the header: %v", err)
++	}
++}
++
+ func TestFakeCorePreviewKinds(t *testing.T) {
+ 	api, _, base := startTestCore(t)
+ 	for path, want := range map[string]string{

@@ -90,12 +90,12 @@ index 3b5164a..e1aedaa 100644
  
  ```bash
 diff --git a/app/app.go b/app/app.go
-index f1849d3..4322c3e 100644
+index d88283f..e354f47 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -51,8 +51,15 @@ type App struct {
- 	passed      time.Time          // when passTime last moved them on
- 	gpu         bool               // the window draws on a GPU, so shaders draw at speed
+@@ -55,8 +55,15 @@ type App struct {
+ 	lastDir      string // last directory shown, even after leaving the browser
+ 	restoringDir string // startup directory awaiting its first listing
  
 -	pv           *previewState
 -	dlg          dialog
@@ -227,7 +227,7 @@ index 7211729..bb03dc0 100644
  	// clipboard holds any; only when it is empty does it open a share link
  	// the system clipboard holds, as it always did.
 diff --git a/app/picker.go b/app/picker.go
-index eb1ed68..cacec78 100644
+index 283f2b0..b4308e1 100644
 --- a/app/picker.go
 +++ b/app/picker.go
 @@ -106,9 +106,11 @@ func (a *App) moveOrCopyAfter(kind dialogKind, files []baidu.File, from, to stri
@@ -278,7 +278,7 @@ index eb1ed68..cacec78 100644
  }
  
 diff --git a/app/recycle.go b/app/recycle.go
-index 483e923..b55752a 100644
+index eae3128..d753c45 100644
 --- a/app/recycle.go
 +++ b/app/recycle.go
 @@ -133,8 +133,19 @@ func (a *App) recycleAct(it baidu.Recycled, purge bool) {
@@ -342,10 +342,10 @@ index eba7597..a325169 100644
  			a.reload(dir)
  		})
 diff --git a/app/session.go b/app/session.go
-index 2241cc6..14f08af 100644
+index a5e8c53..a8024d1 100644
 --- a/app/session.go
 +++ b/app/session.go
-@@ -276,7 +276,9 @@ func (a *App) onSignedOut() {
+@@ -279,7 +279,9 @@ func (a *App) onSignedOut() {
  	a.dedup = dedupState{}
  	a.shares, a.offline, a.recycle = sharesState{}, offlineState{}, recycleState{}
  	// The file clipboard names one account's paths: another account must

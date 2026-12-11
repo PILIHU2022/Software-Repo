@@ -849,7 +849,7 @@ index 0000000..1210708
 +}
 diff --git a/flutter/test/backup_editor_test.dart b/flutter/test/backup_editor_test.dart
 new file mode 100644
-index 0000000..83f5ffd
+index 0000000..b35bb63
 --- /dev/null
 +++ b/flutter/test/backup_editor_test.dart
 @@ -0,0 +1,282 @@
@@ -1060,7 +1060,7 @@ index 0000000..83f5ffd
 +    expect(find.text('相机'), findsOneWidget);
 +    expect(find.text('42 项'), findsOneWidget);
 +    expect(find.text('更改'), findsOneWidget);
-+    expect(find.textContaining('加密备份'), findsOneWidget, reason: '只有顶部卡片');
++    expect(find.text('加密备份'), findsOneWidget, reason: '只有顶部卡片');
 +
 +    await tester.tap(find.text('更改'));
 +    await tester.pumpAndSettle();

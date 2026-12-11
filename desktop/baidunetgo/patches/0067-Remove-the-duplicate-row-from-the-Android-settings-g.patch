@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
-Date: Sat, 28 Nov 2026 15:02:50 +0800
+Date: Sun, 22 Nov 2026 13:07:07 +0800
 Subject: [PATCH] =?UTF-8?q?Remove=20the=20duplicate=20=E5=8A=A0=E5=AF=86?=
  =?UTF-8?q?=E5=AF=86=E7=A0=81=20row=20from=20the=20Android=20settings'=20?=
  =?UTF-8?q?=E5=A4=87=E4=BB=BD=20group=20=E2=80=94=20the=20=E5=A4=87?=
@@ -14,14 +14,27 @@ Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 ---
+ CHANGELOG.md                                  |  1 +
  .../baidunetgo/ui/screens/SettingsScreen.kt   | 33 +++----------------
- 1 file changed, 5 insertions(+), 28 deletions(-)
+ 2 files changed, 6 insertions(+), 28 deletions(-)
 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d84db39..108ca47 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ ### 新增
+ 
++- 安卓端设置页「备份」分组里重复的「加密密码」入口已删除：口令只在备份页「加密」分组里设置，和「加密范围」「加密方式」放在一起，不再有两个入口。
+ - 安卓端相册备份的相册选择改为**默认不选**：相册页不再平铺全部相册，只留「已选 X / Y 个相册」概览和「选择相册」按钮；点开从下升起的浮层勾选要备份的相册（浮层最高处不高于通知栏，含「列表」与「预览（带图片）」两种视图、全选 / 全不选），加密相册备份沿用同一处勾选；自动备份在未勾选任何相册时不再运行。
+ - 桌面端「备份到」的选择弹窗支持新建文件夹：在当前网盘目录下输入名字即可建好并直接进入，目标目录还不存在时会先补建父目录；建好的文件夹可以立即选为备份目标。
+ - 桌面端加密方式的配置不再依赖「加密备份」开关：开关未打开时也能先选好「仅密码 / 收件人密钥 / 密码+密钥」，打开开关时沿用这个选择并只询问该模式缺少的口令或收件人；在「收件人密钥」模式下不再询问加密口令，也不会把模式改回「仅密码」。
 diff --git a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/SettingsScreen.kt b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/SettingsScreen.kt
-index 56bd140..4a92700 100644
+index e51d19d..68a56d0 100644
 --- a/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/SettingsScreen.kt
 +++ b/android/app/src/main/java/com/pengstem/baidunetgo/ui/screens/SettingsScreen.kt
-@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Image
+@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Image
  import androidx.compose.material.icons.filled.Info
  import androidx.compose.material.icons.filled.Key
  import androidx.compose.material.icons.filled.Link
@@ -29,7 +42,7 @@ index 56bd140..4a92700 100644
  import androidx.compose.material.icons.filled.Notifications
  import androidx.compose.material.icons.filled.Refresh
  import androidx.compose.material.icons.filled.Wifi
-@@ -66,7 +65,6 @@ import com.pengstem.baidunetgo.ui.UpdateUiState
+@@ -67,7 +66,6 @@ import com.pengstem.baidunetgo.ui.UpdateUiState
  import com.pengstem.baidunetgo.ui.components.ConfirmDialog
  import com.pengstem.baidunetgo.ui.components.LabeledValue
  import com.pengstem.baidunetgo.ui.components.LauncherIconDialog
@@ -37,8 +50,8 @@ index 56bd140..4a92700 100644
  import com.pengstem.baidunetgo.ui.components.SegmentedActionRow
  import com.pengstem.baidunetgo.ui.components.SegmentedChoiceRow
  import com.pengstem.baidunetgo.ui.components.SegmentedGroup
-@@ -74,8 +72,11 @@ import com.pengstem.baidunetgo.ui.components.SegmentedSwitchRow
- import com.pengstem.baidunetgo.ui.components.TonalCard
+@@ -76,8 +74,11 @@ import com.pengstem.baidunetgo.ui.components.TonalCard
+ import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
  
  /**
 - * 设置: account card, backup options (concurrency, WiFi, shared passphrase),
@@ -51,7 +64,7 @@ index 56bd140..4a92700 100644
   *
   * Laid out as KernelSU-style segmented settings groups: each option is its own
   * `surfaceBright` tonal row, with the group label in the primary color above.
-@@ -88,7 +89,6 @@ fun SettingsScreen(
+@@ -90,7 +91,6 @@ fun SettingsScreen(
  ) {
      val settings = state.settings
      val context = LocalContext.current
@@ -59,7 +72,7 @@ index 56bd140..4a92700 100644
      var showSignOutDialog by rememberSaveable { mutableStateOf(false) }
      var showLauncherIconDialog by rememberSaveable { mutableStateOf(false) }
      val themeOptions = ThemeMode.entries.map { stringResource(themeLabel(it)) }
-@@ -140,18 +140,6 @@ fun SettingsScreen(
+@@ -142,18 +142,6 @@ fun SettingsScreen(
                      onCheckedChange = vm::setWifiOnly,
                  )
              }
@@ -78,7 +91,7 @@ index 56bd140..4a92700 100644
          }
  
          SegmentedGroup(title = stringResource(R.string.settings_group_app)) {
-@@ -321,17 +309,6 @@ fun SettingsScreen(
+@@ -323,17 +311,6 @@ fun SettingsScreen(
              onDismiss = { showLauncherIconDialog = false },
          )
      }

@@ -12,7 +12,7 @@ Subject: [PATCH] Follow the machine's fontconfig sans-serif for the interface
  README.md                                    |   7 +
  app/app.go                                   |   2 +-
  app/fontconfig_test.go                       | 192 +++++++++++++++++++
- app/settings.go                              |  10 +
+ app/settings.go                              |  11 ++
  app/settings_page.go                         |  19 ++
  app/theme.go                                 |  68 ++++++-
  app/toolbar_test.go                          |   2 +-
@@ -20,7 +20,7 @@ Subject: [PATCH] Follow the machine's fontconfig sans-serif for the interface
  internal/fontconfig/fontconfig_linux.go      |  99 ++++++++++
  internal/fontconfig/fontconfig_linux_test.go | 159 +++++++++++++++
  internal/fontconfig/fontconfig_other.go      |  15 ++
- 14 files changed, 591 insertions(+), 6 deletions(-)
+ 14 files changed, 592 insertions(+), 6 deletions(-)
  create mode 100644 app/fontconfig_test.go
  create mode 100644 internal/fontconfig/doc.go
  create mode 100644 internal/fontconfig/fontconfig_linux.go
@@ -129,11 +129,10 @@ index c6d1e08..b623055 100644
  
  ```bash
 diff --git a/app/app.go b/app/app.go
-index 449aa61..f1849d3 100644
+index c69794c..d88283f 100644
 --- a/app/app.go
 +++ b/app/app.go
-@@ -237,8 +237,8 @@ func (a *App) View(c *ui.Context) {
- 	if a.moving() {
+@@ -243,7 +243,7 @@ func (a *App) View(c *ui.Context) {
  		c.Invalidate()
  	}
  	c.SetMenuPresentation(ui.PopoverMenus)
@@ -341,33 +340,41 @@ index 0000000..58a7af4
 +	save(t, tt, "font-follow")
 +}
 diff --git a/app/settings.go b/app/settings.go
-index 8f6b142..7a8dd55 100644
+index 8068337..57c9012 100644
 --- a/app/settings.go
 +++ b/app/settings.go
-@@ -32,6 +32,16 @@ type settings struct {
- 	SkipImport bool `json:"skip_pcs_import,omitempty"`
- 	// ShareDest is the folder shares were last saved into.
+@@ -34,6 +34,11 @@ type settings struct {
  	ShareDest string `json:"share_dest,omitempty"`
+ 	RestoreLastDir bool            `json:"restore_last_dir,omitempty"`
+ 	LastDir        *savedDirectory `json:"last_dir,omitempty"`
++
 +	// FollowSystemFont makes the interface font follow this computer's
 +	// fontconfig default sans-serif. nil means yes, so it is on by default
 +	// and can be turned off; false keeps the built-in 13 DIP font.
 +	FollowSystemFont *bool `json:"follow_system_font,omitempty"`
-+}
-+
+ }
+ 
+ type savedDirectory struct {
+@@ -41,6 +46,12 @@ type savedDirectory struct {
+ 	Path string `json:"path"`
+ }
+ 
 +// followSystemFont reports whether the interface follows fontconfig's
 +// font; unset, as a fresh install is, means it does.
 +func (s settings) followSystemFont() bool {
 +	return s.FollowSystemFont == nil || *s.FollowSystemFont
- }
- 
++}
++
  type tuneRecord struct {
+ 	VIP    int          `json:"vip"`
+ 	Result *tune.Result `json:"result"`
 diff --git a/app/settings_page.go b/app/settings_page.go
-index 61cd5cf..4bce35d 100644
+index f13a0b8..455a344 100644
 --- a/app/settings_page.go
 +++ b/app/settings_page.go
-@@ -50,6 +50,25 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
- 		ui.Column(c).FillWidth().MaxWidth(600).Margin(0, ui.Auto).Gap(24).Children(func() {
- 			a.accountSection(c, t, p)
+@@ -61,6 +61,25 @@ func (a *App) settingsPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 				})
+ 			})
  			a.tuneSection(c, t, p)
 +			section(c, t, p, "外观", func() {
 +				follow := s.followSystemFont()
@@ -490,10 +497,10 @@ index cb02cf8..90c58e3 100644
  // by what moves.
  var (
 diff --git a/app/toolbar_test.go b/app/toolbar_test.go
-index 0000485..857f29d 100644
+index cd46c36..7aabaaa 100644
 --- a/app/toolbar_test.go
 +++ b/app/toolbar_test.go
-@@ -195,7 +195,7 @@ func TestMakerRowDropHint(t *testing.T) {
+@@ -207,7 +207,7 @@ func TestMakerRowDropHint(t *testing.T) {
  	a := New()
  	l := &listing{dir: "/文档"}
  	tt := ui.NewTester(func(c *ui.Context) {

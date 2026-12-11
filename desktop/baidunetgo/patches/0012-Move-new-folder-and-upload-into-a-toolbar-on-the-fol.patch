@@ -77,11 +77,12 @@ index 188b552..c6d1e08 100644
    - 结果会缓存（默认 7 天内有效）：文件没变动时再次进入立即显示上次结果，不必重扫；在应用里删除、移动 / 复制、重命名、新建文件夹、还原或清空回收站、上传完成、离线下载完成等改动会自动让缓存失效，进入页面时重扫，“重新扫描”按钮随时可以强制全盘重扫
    - 结果行右键可以打开预览（同组里的图片在预览里用 ←/→ 翻页）、在文件夹中显示、复制路径
 diff --git a/app/browser.go b/app/browser.go
-index 5455998..2613279 100644
+index ae66b96..ca0ef25 100644
 --- a/app/browser.go
 +++ b/app/browser.go
-@@ -138,6 +138,12 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
- 	now := c.Now()
+@@ -143,7 +143,13 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+ 		l.glides = map[int64]rowGlide{}
+ 	}
  	a.listHeader(c, t, p, cols)
 -	list := ui.List(c, &l.list, len(l.files)+1).Grow(1).Padding(0, 10, 16)
 +	// The maker is a row after the files only while files are dragged over
@@ -94,7 +95,7 @@ index 5455998..2613279 100644
  	outer, enter := c, false
  	list.Rows(func(row ui.ListRow) {
  		if enterRenames && !enter {
-@@ -155,9 +161,9 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -156,9 +162,9 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  			}
  		}
  		c := row.Context
@@ -106,7 +107,7 @@ index 5455998..2613279 100644
  				if in := entering(m, l, row.Index, now, rowStagger); in < 1 {
  					m.Opacity(in).Translate(0, (1-in)*10)
  				}
-@@ -791,7 +797,9 @@ func fitCrumbs(c *ui.Context, widths []float32, room float32) (from int, root bo
+@@ -788,7 +794,9 @@ func fitCrumbs(c *ui.Context, widths []float32, room float32) (from int, root bo
  	return last, false
  }
  
@@ -117,7 +118,7 @@ index 5455998..2613279 100644
  func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	ui.Row(c).Gap(0).Children(func() {
  		if iconButton(c, t, p, "chevron-left", "后退").Disabled(!a.router.CanGoBack()).Clicked() {
-@@ -803,12 +811,9 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -800,12 +808,9 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	})
  	a.breadcrumbs(c, t, p, dir)
  	a.searchField(c, t, p)
@@ -131,7 +132,7 @@ index 5455998..2613279 100644
  	if w := tools.Bounds().W; w > 0 {
  		folded := 0
  		if a.toolsFolded {
-@@ -818,6 +823,19 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -815,6 +820,19 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  	}
  	a.toolsFolded = a.compact
  	tools.Children(func() {
@@ -151,7 +152,7 @@ index 5455998..2613279 100644
  		a.viewSwitch(c, t, p)
  		// The clipboard is read only when asked, here or with Cmd-V: its
  		// owner can make the read wait.
-@@ -830,7 +848,7 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -827,7 +845,7 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  			a.reload(dir)
  		}
  		if up := pillOf(c, t, p, "upload", "上传", true, a.compact); up.Clicked() {
@@ -160,7 +161,7 @@ index 5455998..2613279 100644
  		}
  	})
  }
-@@ -838,8 +856,8 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
+@@ -835,8 +853,8 @@ func (a *App) filesToolbar(c *ui.Context, t *ui.Theme, p *palette, dir string) {
  // sortOrders are what the browser sorts by, as the list's columns.
  var sortOrders = []struct{ by, label string }{{"name", "名称"}, {"size", "大小"}, {"time", "修改日期"}}
  
@@ -171,7 +172,7 @@ index 5455998..2613279 100644
  func (a *App) sortMenu(c *ui.Context, t *ui.Theme, p *palette) {
  	menuButton(toolButton(c, t, p, "arrow-down-wide-narrow", "排序方式"), func(m *ui.Menu) {
  		for _, o := range sortOrders {
-@@ -865,7 +883,7 @@ func (a *App) viewSwitch(c *ui.Context, t *ui.Theme, p *palette) {
+@@ -862,7 +880,7 @@ func (a *App) viewSwitch(c *ui.Context, t *ui.Theme, p *palette) {
  	}
  	labels, icons := []string{"列表", "网格"}, []string{"list", "layout-grid"}
  	if a.compact {
@@ -411,10 +412,10 @@ index 19dadbd..0098734 100644
  }
  
 diff --git a/app/toolbar_test.go b/app/toolbar_test.go
-index 1300663..0000485 100644
+index b168833..cd46c36 100644
 --- a/app/toolbar_test.go
 +++ b/app/toolbar_test.go
-@@ -88,6 +88,153 @@ func TestCompactToolbar(t *testing.T) {
+@@ -100,6 +100,153 @@ func TestCompactToolbar(t *testing.T) {
  	}
  }
  

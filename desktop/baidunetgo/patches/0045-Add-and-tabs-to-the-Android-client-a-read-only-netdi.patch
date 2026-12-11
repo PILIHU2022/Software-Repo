@@ -1,13 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 15:02:24 +0800
-Subject: [PATCH 45/47] =?UTF-8?q?Add=20=E6=96=87=E4=BB=B6=20and=20?=
- =?UTF-8?q?=E6=9F=A5=E9=87=8D=20tabs=20to=20the=20Android=20client=20?=
- =?UTF-8?q?=E2=80=94=20a=20read-only=20netdisk=20browser=20and=20a=20dupli?=
- =?UTF-8?q?cate=20finder=20mirroring=20the=20desktop=20page=20(both=20view?=
- =?UTF-8?q?s=20foldable,=20rechecked=20deletes)=20=E2=80=94=20and=20docume?=
- =?UTF-8?q?nt=20the=20desktop=20group=20fold=20plus=20the=20new=20Android?=
- =?UTF-8?q?=20screens.=20#minor?=
+Subject: [PATCH] =?UTF-8?q?Add=20=E6=96=87=E4=BB=B6=20and=20=E6=9F=A5?=
+ =?UTF-8?q?=E9=87=8D=20tabs=20to=20the=20Android=20client=20=E2=80=94=20a?=
+ =?UTF-8?q?=20read-only=20netdisk=20browser=20and=20a=20duplicate=20finder?=
+ =?UTF-8?q?=20mirroring=20the=20desktop=20page=20(both=20views=20foldable,?=
+ =?UTF-8?q?=20rechecked=20deletes)=20=E2=80=94=20and=20document=20the=20de?=
+ =?UTF-8?q?sktop=20group=20fold=20plus=20the=20new=20Android=20screens.=20?=
+ =?UTF-8?q?#minor?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

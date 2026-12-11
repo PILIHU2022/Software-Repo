@@ -1,12 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 15:14:33 +0800
-Subject: [PATCH 46/47] =?UTF-8?q?Give=20the=20desktop=20app=20the=20real?=
- =?UTF-8?q?=20Baidu=20Netdisk=20icon=20=E2=80=94=20tools/appicon=20now=20c?=
- =?UTF-8?q?omposes=20it=20from=20the=20official=20cloud=20logo=20on=20a=20?=
- =?UTF-8?q?white=20squircle=20instead=20of=20drawing=20its=20own=20cloud,?=
- =?UTF-8?q?=20since=20the=20patched=20build=20sits=20next=20to=20the=20off?=
- =?UTF-8?q?icial=20client=20and=20should=20look=20the=20part.?=
+Subject: [PATCH] =?UTF-8?q?Give=20the=20desktop=20app=20the=20real=20Baidu?=
+ =?UTF-8?q?=20Netdisk=20icon=20=E2=80=94=20tools/appicon=20now=20composes?=
+ =?UTF-8?q?=20it=20from=20the=20official=20cloud=20logo=20on=20a=20white?=
+ =?UTF-8?q?=20squircle=20instead=20of=20drawing=20its=20own=20cloud,=20sin?=
+ =?UTF-8?q?ce=20the=20patched=20build=20sits=20next=20to=20the=20official?=
+ =?UTF-8?q?=20client=20and=20should=20look=20the=20part.?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

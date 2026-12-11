@@ -253,7 +253,7 @@ index 0000000..ab26403
 +	}
 +}
 diff --git a/app/browser.go b/app/browser.go
-index bb6fac0..99d32c7 100644
+index b541705..969a408 100644
 --- a/app/browser.go
 +++ b/app/browser.go
 @@ -48,6 +48,7 @@ func (a *App) filesPage(c *ui.Context, t *ui.Theme, p *palette, dir string) {
@@ -277,14 +277,15 @@ index bb6fac0..99d32c7 100644
  				}
  				a.endDrag(l)
  			}
-@@ -274,5 +274,6 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
+@@ -277,6 +284,7 @@ func (a *App) fileList(c *ui.Context, t *ui.Theme, p *palette, l *listing, cols
  	})
+ 	l.rowsShown = l.rowsBuilt
  	l.dragArea = list.Bounds() // the rubber band clips to the rows' viewport
 +	l.pressInView = list.PressedInside()
  	if l.refocus {
  		l.refocus = false
  		l.list.Focus(c)
-@@ -319,6 +327,24 @@ func (a *App) endDrag(l *listing) {
+@@ -317,6 +325,24 @@ func (a *App) endDrag(l *listing) {
  	l.dragOn, l.dragGrid = false, false
  	l.dragRect = ui.Rect{}
  	l.dragBase = nil
@@ -309,7 +310,7 @@ index bb6fac0..99d32c7 100644
  }
  
  // marquee follows the pointer: a press on a row or a tile begins a move
-@@ -414,6 +440,7 @@ func (a *App) pressBegin(l *listing, at ui.Point) {
+@@ -412,6 +438,7 @@ func (a *App) pressBegin(l *listing, at ui.Point) {
  	}
  	if l.dragArea.W > 0 && l.dragArea.Contains(at.X, at.Y) {
  		l.dragOn, l.dragFrom, l.dragGrid = true, at, a.gridView
@@ -317,7 +318,7 @@ index bb6fac0..99d32c7 100644
  		l.dragAdd = l.pressMods&ui.Cmd != 0
  		l.dragBase = nil
  		if l.dragAdd {
-@@ -851,6 +878,11 @@ func (a *App) fileGrid(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
+@@ -849,6 +876,11 @@ func (a *App) fileGrid(c *ui.Context, t *ui.Theme, p *palette, l *listing) {
  			a.fileMenu(tile, l, i)
  		}
  	})
@@ -330,10 +331,10 @@ index bb6fac0..99d32c7 100644
  
  // tileNameWidth is how wide a grid tile's name may be: the narrowest
 diff --git a/app/files.go b/app/files.go
-index ab0948d..fcdfe24 100644
+index c3de2ec..7c40c4f 100644
 --- a/app/files.go
 +++ b/app/files.go
-@@ -47,6 +47,13 @@ type listing struct {
+@@ -53,6 +53,13 @@ type listing struct {
  	pressNew  bool         // a press has not been looked at yet, to start a drag
  	pressAt   ui.Point     // where it pressed, in window coordinates
  	pressMods ui.Modifiers // the modifiers held as it pressed

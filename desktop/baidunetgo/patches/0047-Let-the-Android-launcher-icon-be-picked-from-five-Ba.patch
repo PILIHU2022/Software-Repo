@@ -1,14 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 15:14:33 +0800
-Subject: [PATCH 47/47] =?UTF-8?q?Let=20the=20Android=20launcher=20icon=20b?=
- =?UTF-8?q?e=20picked=20from=20five=20Baidu=20Netdisk=20variants=20?=
- =?UTF-8?q?=E2=80=94=20the=20classic=20white-square=20look=20composed=20fr?=
- =?UTF-8?q?om=20the=20official=20logo,=20the=20international,=20SVIP-gold?=
- =?UTF-8?q?=20and=20new-year=20skins=20grabbed=20from=20the=20installed=20?=
- =?UTF-8?q?app,=20and=20the=20original=20drawn=20cloud=20=E2=80=94=20switc?=
- =?UTF-8?q?hed=20through=20launcher=20aliases=20so=20the=20choice=20takes?=
- =?UTF-8?q?=20effect=20without=20reinstalling.?=
+Subject: [PATCH] =?UTF-8?q?Let=20the=20Android=20launcher=20icon=20be=20pi?=
+ =?UTF-8?q?cked=20from=20five=20Baidu=20Netdisk=20variants=20=E2=80=94=20t?=
+ =?UTF-8?q?he=20classic=20white-square=20look=20composed=20from=20the=20of?=
+ =?UTF-8?q?ficial=20logo,=20the=20international,=20SVIP-gold=20and=20new-y?=
+ =?UTF-8?q?ear=20skins=20grabbed=20from=20the=20installed=20app,=20and=20t?=
+ =?UTF-8?q?he=20original=20drawn=20cloud=20=E2=80=94=20switched=20through?=
+ =?UTF-8?q?=20launcher=20aliases=20so=20the=20choice=20takes=20effect=20wi?=
+ =?UTF-8?q?thout=20reinstalling.?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

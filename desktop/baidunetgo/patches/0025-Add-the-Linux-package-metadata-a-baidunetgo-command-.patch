@@ -10,10 +10,12 @@ Subject: [PATCH] Add the Linux package metadata: a baidunetgo command, a
  1 file changed, 6 insertions(+)
 
 diff --git a/mygo.json b/mygo.json
-index b194d2b..b67c8ed 100644
+index e67fc8b..3eeb592 100644
 --- a/mygo.json
 +++ b/mygo.json
-@@ -5,4 +5,10 @@
+@@ -3,6 +3,12 @@
+   "identifier": "com.pengstem.baidunetgo",
+   "version": "0.10.0",
    "out": "build",
 +  "linux": {
 +    "webview": false,

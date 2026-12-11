@@ -1,10 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sun, 15 Nov 2026 14:11:04 +0800
-Subject: [PATCH 42/42] Check the update feed for a newer Android build once
- after sign-in and from the About section, and prompt with the release notes,
- an ignore-this-version choice and download or F-Droid buttons, since the app
- is now published in a repository the phone can be pointed at.
+Subject: [PATCH] Check the update feed for a newer Android build once after
+ sign-in and from the About section, and prompt with the release notes, an
+ ignore-this-version choice and download or F-Droid buttons, since the app is
+ now published in a repository the phone can be pointed at.
 
 ---
  CHANGELOG.md                                  |   1 +

@@ -37,10 +37,10 @@ index e1aedaa..ab81ed1 100644
  
  剪切 / 复制 / 粘贴的规则：
 diff --git a/app/browser.go b/app/browser.go
-index 99d32c7..bbc9001 100644
+index 969a408..bd90108 100644
 --- a/app/browser.go
 +++ b/app/browser.go
-@@ -1041,7 +1041,12 @@ func (a *App) fileMenu(e ui.Element, l *listing, i int) {
+@@ -1039,7 +1039,12 @@ func (a *App) fileMenu(e ui.Element, l *listing, i int) {
  				a.playInMPV(f)
  			}
  		}

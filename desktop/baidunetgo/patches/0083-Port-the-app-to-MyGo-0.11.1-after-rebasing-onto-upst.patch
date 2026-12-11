@@ -1,0 +1,371 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Fri, 11 Dec 2026 23:41:27 +0800
+Subject: [PATCH] =?UTF-8?q?Port=20the=20app=20to=20MyGo=200.11.1=20after?=
+ =?UTF-8?q?=20rebasing=20onto=20upstream=200.10.0:=20wholeOnHover=20drops?=
+ =?UTF-8?q?=20the=20context=20and=20size=20arguments=20(the=20element's=20?=
+ =?UTF-8?q?Truncated=20decides),=20the=20listing=20keeps=20one=20copy=20of?=
+ =?UTF-8?q?=20each=20gesture=20field,=20go.mod=20carries=20MyGo=200.11.1?=
+ =?UTF-8?q?=20beside=20go-fuse=20and=20go-crypto,=20the=20changelog=20keep?=
+ =?UTF-8?q?s=20upstream's=200.8.4=E2=80=930.10.0=20release=20notes=20above?=
+ =?UTF-8?q?=20the=20community=20history,=20and=20=E5=BD=93=E5=89=8D?=
+ =?UTF-8?q?=E7=89=88=E6=9C=AC=20now=20shows=20the=20installed=20package's?=
+ =?UTF-8?q?=20versionName=20(or=20the=20desktop=20build's=20BNG=5FVERSION)?=
+ =?UTF-8?q?=20instead=20of=20a=20hard-coded=200.9.1?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                                  | 42 +++++++++++++++++++
+ app/backup_page.go                            |  2 +-
+ app/dedup.go                                  |  8 ++--
+ app/files.go                                  |  6 ---
+ app/mount_page.go                             |  2 +-
+ app/offline.go                                |  2 +-
+ app/settings.go                               |  3 +-
+ .../com/pengstem/baidunetgo/MainActivity.kt   | 12 ++++++
+ flutter/lib/core/core_host.dart               | 26 +++++++++++-
+ go.mod                                        |  1 -
+ go.sum                                        | 24 ++++++-----
+ 11 files changed, 102 insertions(+), 26 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5d17bca..1e6b458 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -80,6 +80,48 @@
+ - 不再在窗口获得焦点或登录时自动读取剪贴板，避免剪贴板所有者无响应时 GTK 的同步读取卡住主线程；分享链接改由文件工具栏的链接按钮或 Cmd-V 显式读取。
+ - 上传大量小文件时，合并同一目录的完成刷新（约 500 毫秒内一次）与后台完成通知（2 秒内合成一条），并停止空闲时每秒重绘图表和失焦窗口的定时目录刷新，减少界面无响应。
+ 
++## [0.10.0] - 2026-12-02
++
++### 改进
++
++- 升级 MyGo 至 0.11.1，获得原生控件状态、焦点和音频解码修复。
++- Markdown 预览可展开文档开头的 YAML 或 TOML 元数据。
++- 文件名和搜索路径按实际截断结果显示完整文本提示，文件列表的选中高亮跟随原生菜单焦点。
++
++## [0.9.1] - 2026-11-18
++
++### 改进
++
++- Upgrade MyGo to 0.10.0 for faster native UI layout
++
++## [0.9.0] - 2026-11-17
++
++### 改进
++
++- Re-read streamed media on seeks to keep PGS subtitles visible during replay
++- Use MyGo native menus, list motion and batched particles to simplify rendering
++
++## [0.8.5] - 2026-11-17
++
++### 改进
++
++- Windows 发布构建使用纯原生 UI 模式，去掉 WebView2 运行时依赖。
++- 右键菜单和工具栏菜单统一圆角、间距及淡入淡出动画。
++- 文件列表改用 MyGo 内置移位动画，保留删除消散和上传聚合。
++- 消散与聚合粒子改为实例化批量绘制，每个粒子只计算一次位移。
++
++### 改进
++
++- 升级 MyGo 至 0.9.2，获得原生界面绘制、音频播放和 Linux 桌面集成修复。
++- 传输任务完成或移除后，剩余行平滑移动，并遵循系统减少动态效果设置。
++- 搜索结果的长路径优先显示末尾文件夹；Ctrl/Cmd-F 选中已有搜索词，直接输入即可替换。
++
++## [0.8.4] - 2026-11-17
++
++### 改进
++
++- Delay the mpv window until media loads to avoid Wayland color-surface conflicts
++
+ ## [0.8.3] - 2026-11-09
+ 
+ ### 改进
+diff --git a/app/backup_page.go b/app/backup_page.go
+index f29230b..c39b775 100644
+--- a/app/backup_page.go
++++ b/app/backup_page.go
+@@ -106,7 +106,7 @@ func (a *App) backupFolderRows(c *ui.Context, t *ui.Theme, p *palette, s *settin
+ 						// not a surprise.
+ 						ui.Text(c, "跟随「备份到」").FontSize(11).TextColor(t.TextMuted).SingleLine()
+ 					}
+-					wholeOnHover(c, dest, s.backupFolderPath(i), 0)
++					wholeOnHover(dest, s.backupFolderPath(i))
+ 				})
+ 			})
+ 			ui.Text(c, a.backupFolderStatus(f.Local)).FontSize(11).TextColor(t.TextMuted).SingleLine()
+diff --git a/app/dedup.go b/app/dedup.go
+index 5f1ccb0..b39e3cb 100644
+--- a/app/dedup.go
++++ b/app/dedup.go
+@@ -1078,7 +1078,7 @@ func (a *App) dedupHeader(c *ui.Context, t *ui.Theme, p *palette) {
+ 				if scope == "/" {
+ 					scope = "整个网盘（/）"
+ 				}
+-				wholeOnHover(c, ui.Text(c, scope).FontWeight(600).SingleLine(), d.root, 0)
++				wholeOnHover(ui.Text(c, scope).FontWeight(600).SingleLine(), d.root)
+ 			})
+ 			if d.scanning {
+ 				if pill(c, t, p, "x", "取消", false).Clicked() {
+@@ -1277,7 +1277,7 @@ func (a *App) dedupFolderRow(c *ui.Context, t *ui.Theme, p *palette, di, row int
+ 		ui.Icon(c, icon(chevron)).FontSize(13).TextColor(t.TextMuted)
+ 		ui.Icon(c, icon("folder")).FontSize(14).TextColor(t.Accent)
+ 		ui.Column(c).Grow(1).Shrink(1).Children(func() {
+-			wholeOnHover(c, ui.Text(c, f.label).FontWeight(600).SingleLine(), f.path, 0)
++			wholeOnHover(ui.Text(c, f.label).FontWeight(600).SingleLine(), f.path)
+ 		})
+ 		// A narrow window gives the count the line and keeps what it could
+ 		// free for the tip, so that no path is pushed out of the row.
+@@ -1333,7 +1333,7 @@ func (a *App) dedupFileRow(c *ui.Context, t *ui.Theme, p *palette, r dedupRow, i
+ 		})
+ 		ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
+ 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+-				wholeOnHover(c, ui.Text(c, f.Name).SingleLine(), f.Name, 0)
++				wholeOnHover(ui.Text(c, f.Name).SingleLine(), f.Name)
+ 				if r.file == 0 {
+ 					chip(c, "保留", t.TextMuted)
+ 				}
+@@ -1341,7 +1341,7 @@ func (a *App) dedupFileRow(c *ui.Context, t *ui.Theme, p *palette, r dedupRow, i
+ 					chip(c, note, t.TextMuted).Tooltip(tip)
+ 				}
+ 			})
+-			wholeOnHover(c, ui.Text(c, f.Path).FontSize(11).TextColor(t.TextMuted).SingleLine(), f.Path, 0)
++			wholeOnHover(ui.Text(c, f.Path).FontSize(11).TextColor(t.TextMuted).SingleLine(), f.Path)
+ 		})
+ 		figure(c, humanSize(f.Size)).FontSize(11).TextColor(t.TextMuted).Width(72).TextAlign(ui.End)
+ 		figure(c, humanTime(f.Mtime, now)).FontSize(11).TextColor(t.TextMuted).Width(96).TextAlign(ui.End)
+diff --git a/app/files.go b/app/files.go
+index 4e0b4f0..7754ad4 100644
+--- a/app/files.go
++++ b/app/files.go
+@@ -41,9 +41,6 @@ type listing struct {
+ 	makerAt  ui.Rect // where the maker showed, in the window
+ 	draftAt  ui.Rect // where the folder being named showed
+ 	landing  string  // the path of the folder made, chosen once it lands
+-	sole     int64 // the file chosen alone in the last frame, else 0
+-	refocus  bool  // the files take the focus back, from a name edited
+-	over     bool  // files dragged over the window, which light the maker
+ 	// The pointer gesture, from a press the page's ObserveInput saw: a drag
+ 	// from a row or a tile moves the files chosen there, a drag from the
+ 	// list's or grid's blank space paints the rubber band, which chooses
+@@ -129,9 +126,6 @@ type listing struct {
+ 	keyFn    func(int) any
+ 	labelFn  func(int) string
+ 	headerFn func(int) bool
+-	makerAt  ui.Rect // where the maker showed, in the window
+-	draftAt  ui.Rect // where the folder being named showed
+-	landing  string  // the path of the folder made, chosen once it lands
+ 
+ 	loads       int      // counts the reads that came back
+ 	ghosts      []string // the uploads it shows that it does not list yet
+diff --git a/app/mount_page.go b/app/mount_page.go
+index fec5e62..d20cd3e 100644
+--- a/app/mount_page.go
++++ b/app/mount_page.go
+@@ -125,7 +125,7 @@ func (a *App) mountRow(c *ui.Context, t *ui.Theme, p *palette, spec mountSpec) {
+ 		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+ 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+ 				name := dirLabel(remote)
+-				wholeOnHover(c, ui.Text(c, name).FontWeight(600).SingleLine().Shrink(1), name, 0)
++				wholeOnHover(ui.Text(c, name).FontWeight(600).SingleLine().Shrink(1), name)
+ 				chip(c, "只读", t.Accent)
+ 				if spec.Auto {
+ 					chip(c, "自动", t.TextMuted)
+diff --git a/app/offline.go b/app/offline.go
+index 5315373..180de46 100644
+--- a/app/offline.go
++++ b/app/offline.go
+@@ -87,7 +87,7 @@ func (a *App) offlinePage(c *ui.Context, t *ui.Theme, p *palette) {
+ 				row.Children(func() {
+ 					a.fileIcon(c, t, p, &f, 28)
+ 					ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
+-						wholeOnHover(c, ui.Text(c, it.Name).SingleLine(), it.Name, 0)
++						wholeOnHover(ui.Text(c, it.Name).SingleLine(), it.Name)
+ 						// A running task's bar and its percent come from one
+ 						// animated fraction, so neither jumps between frames.
+ 						pct := float32(-1)
+diff --git a/app/settings.go b/app/settings.go
+index e30dfb1..dd5aae6 100644
+--- a/app/settings.go
++++ b/app/settings.go
+@@ -52,7 +52,7 @@ type settings struct {
+ 	// itself, once the user signed out.
+ 	SkipImport bool `json:"skip_pcs_import,omitempty"`
+ 	// ShareDest is the folder shares were last saved into.
+-	ShareDest string `json:"share_dest,omitempty"`
++	ShareDest      string          `json:"share_dest,omitempty"`
+ 	RestoreLastDir bool            `json:"restore_last_dir,omitempty"`
+ 	LastDir        *savedDirectory `json:"last_dir,omitempty"`
+ 
+@@ -278,6 +278,7 @@ func (s settings) autoBackupDetail() string {
+ type savedDirectory struct {
+ 	UK   int64  `json:"uk"`
+ 	Path string `json:"path"`
++}
+ 
+ // imageApp is the picture viewer to look for: the chosen path, else the
+ // one the player package finds (imv).
+diff --git a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+index e076808..516d4ab 100644
+--- a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
++++ b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+@@ -129,6 +129,7 @@ class MainActivity : FlutterActivity() {
+             "copyUriToCache" -> copyUriToCache(call.argument<String>("uri") ?: "", result)
+             "pickImage" -> pickFiles(call, result)
+             "installUpdate" -> installUpdate(call, result)
++            "appVersion" -> result.success(packageVersionName())
+             "openInstallPermission" ->
+                 result.success(apkInstaller?.openPermissionSettings() ?: false)
+             else -> result.notImplemented()
+@@ -137,6 +138,17 @@ class MainActivity : FlutterActivity() {
+ 
+     // --- 目录与权限 -------------------------------------------------
+ 
++    /** 安装包的 versionName，供设置页显示补丁版本（0.10.0-patchwork.N）。 */
++    private fun packageVersionName(): String = runCatching {
++        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
++        } else {
++            @Suppress("DEPRECATION")
++            packageManager.getPackageInfo(packageName, 0)
++        }
++        info.versionName.orEmpty()
++    }.getOrDefault("")
++
+     private fun withMediaPermission(result: MethodChannel.Result, action: () -> Unit) {
+         val needed = if (Build.VERSION.SDK_INT >= 33) {
+             arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+diff --git a/flutter/lib/core/core_host.dart b/flutter/lib/core/core_host.dart
+index b5f508c..f0518c6 100644
+--- a/flutter/lib/core/core_host.dart
++++ b/flutter/lib/core/core_host.dart
+@@ -144,6 +144,18 @@ class PlatformBridge {
+ 
+   static bool get isAndroid => debugIsAndroidOverride ?? Platform.isAndroid;
+ 
++  /// 安装包的 versionName；桌面没有包信息时返回空串。
++  static Future<String> appVersion() async {
++    if (!isAndroid) return '';
++    try {
++      final v = await _channel.invokeMethod<String>('appVersion');
++      if (v != null && v.isNotEmpty) return v;
++    } catch (_) {
++      // 旧的核心库或测试环境没有这个方法：交给调用方回落到 dev。
++    }
++    return '';
++  }
++
+   /// 应用数据目录。Android 走 Kotlin 的 filesDir/cacheDir，桌面用 XDG 路径。
+   static Future<CoreDirs> appDirs() async {
+     if (isAndroid) {
+@@ -384,8 +396,20 @@ class CoreLauncher {
+   /// 启动核心并返回它的地址与令牌。
+   static Future<CoreInfo> start({
+     required bool fake,
+-    String version = '0.9.1',
++    String version = '',
+   }) async {
++    // 设置页的「当前版本」读的是核心报回来的版本：桌面用构建时注入的
++    // BNG_VERSION，Android 直接读安装包的 versionName（补丁版是
++    // 0.10.0-patchwork.2，而不是写死的上游版本）。
++    if (version.isEmpty) {
++      version = const String.fromEnvironment('BNG_VERSION');
++    }
++    if (version.isEmpty) {
++      version = await PlatformBridge.appVersion();
++    }
++    if (version.isEmpty) {
++      version = 'dev';
++    }
+     final dirs = await PlatformBridge.appDirs();
+     final lib = _openLibrary();
+     final start = lib.lookupFunction<_StartNative, _StartDart>('BngStart');
+diff --git a/go.mod b/go.mod
+index 15096c2..3107219 100644
+--- a/go.mod
++++ b/go.mod
+@@ -15,7 +15,6 @@ require (
+ )
+ 
+ require (
+-	github.com/ProtonMail/go-crypto v1.4.1 // indirect
+ 	github.com/bitly/go-simplejson v0.5.0 // indirect
+ 	github.com/cloudflare/circl v1.6.3 // indirect
+ 	github.com/ebitengine/purego v0.11.1 // indirect
+diff --git a/go.sum b/go.sum
+index 36a0c17..c4de8ff 100644
+--- a/go.sum
++++ b/go.sum
+@@ -44,12 +44,8 @@ github.com/dgrijalva/jwt-go v3.2.0+incompatible/go.mod h1:E3ru+11k8xSBh+hMPgOLZm
+ github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
+ github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+ github.com/edsrzf/mmap-go v0.0.0-20170320065105-0bce6a688712/go.mod h1:YO35OhQPt3KJa3ryjFM5Bs14WD66h8eGKpfaBNrHW5M=
+-github.com/egoist/mygo v0.7.3 h1:Jch8vV8ZzlHHr6hABg+aOx9nFbdjZ2oD/abY5Cf5/0I=
+-github.com/egoist/mygo v0.7.3/go.mod h1:dVav53PwF2xEotjf4oA5lTY2Jp2exgzyjLhbSXhbMwE=
+-github.com/egoist/mygo v0.7.4 h1:0qkDpDRo7C9g8PM8eu4V6FVouhLiTrUdqKD6I31Lv3Q=
+-github.com/egoist/mygo v0.7.4/go.mod h1:dVav53PwF2xEotjf4oA5lTY2Jp2exgzyjLhbSXhbMwE=
+-github.com/egoist/mygo v0.8.1 h1:88fxq0OvlxToKNoyN/99xRKFX7PhMquC83nK54stS4g=
+-github.com/egoist/mygo v0.8.1/go.mod h1:dVav53PwF2xEotjf4oA5lTY2Jp2exgzyjLhbSXhbMwE=
++github.com/egoist/mygo v0.11.1 h1:rbPpwg532rFy+ZMYJq8OsY/2W1b9UdVi/zhCBJSyArU=
++github.com/egoist/mygo v0.11.1/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+ github.com/elastic/go-elasticsearch/v6 v6.8.5/go.mod h1:UwaDJsD3rWLM5rKNFzv9hgox93HoX8utj1kxD9aFUcI=
+ github.com/elazarl/go-bindata-assetfs v1.0.0/go.mod h1:v+YaWX3bdea5J/mo8dSETolEo7R71Vk1u8bnjau5yw4=
+ github.com/fatih/color v0.0.0-20150510220652-1b35f289c47d/go.mod h1:Zm6kSWBoL9eyXnKyktHP6abPY2pDugNf5KwzbycvMj4=
+@@ -109,10 +105,8 @@ github.com/hpcloud/tail v1.0.0/go.mod h1:ab1qPbhIpdTxEkNHXyeSf5vhxWSCs/tWer42PpO
+ github.com/iikira/Baidu-Login v1.2.2-0.20180427090606-ecf146973528/go.mod h1:oMWxZOoEMgQG+0rq8xhEIdxvXwkyG4aN3sZoOQ59R4Q=
+ github.com/iikira/baidu-tools v0.0.0-20190609113215-4dd64618064d/go.mod h1:UHD1R9RGXz5nDsKm3KbdD3yxCJZ18nmR+1ZAc5GkrNw=
+ github.com/jessevdk/go-flags v1.4.0/go.mod h1:4FA24M0QyGHXBuZZK/XkWh8h0e1EYbRYJSGM75WSRxI=
+-github.com/jfreymuth/oggvorbis v1.0.5 h1:u+Ck+R0eLSRhgq8WTmffYnrVtSztJcYrl588DM4e3kQ=
+-github.com/jfreymuth/oggvorbis v1.0.5/go.mod h1:1U4pqWmghcoVsCJJ4fRBKv9peUJMBHixthRlBeD6uII=
+-github.com/jfreymuth/vorbis v1.0.2 h1:m1xH6+ZI4thH927pgKD8JOH4eaGRm18rEE9/0WKjvNE=
+-github.com/jfreymuth/vorbis v1.0.2/go.mod h1:DoftRo4AznKnShRl1GxiTFCseHr4zR9BN3TWXyuzrqQ=
++github.com/jfreymuth/oggvorbis v1.0.6 h1:tDsGSDyyvonacsvge6mUP9lN4T+7PZZ/CnTUcEtoQbI=
++github.com/jfreymuth/oggvorbis v1.0.6/go.mod h1:B7bS+pWCtjSqks+24YBvmwTL6YbMWx15/Jx2lXlXFfc=
+ github.com/jolestar/go-commons-pool/v2 v2.1.2 h1:E+XGo58F23t7HtZiC/W6jzO2Ux2IccSH/yx4nD+J1CM=
+ github.com/jolestar/go-commons-pool/v2 v2.1.2/go.mod h1:r4NYccrkS5UqP1YQI1COyTZ9UjPJAAGTUxzcsK1kqhY=
+ github.com/json-iterator/go v1.1.6/go.mod h1:+SdeFBvtyEkXs7REEP0seUULqWtbJapLOCVDaaPEHmU=
+@@ -124,6 +118,8 @@ github.com/julienschmidt/httprouter v1.2.0/go.mod h1:SYymIcj16QtmaHHD7aYtjjsJG7V
+ github.com/kardianos/osext v0.0.0-20170510131534-ae77be60afb1/go.mod h1:1NbS8ALrpOvjt0rHPNLyCIeMtbizbir8U//inJ+zuB8=
+ github.com/kardianos/osext v0.0.0-20190222173326-2bc1f35cddc0 h1:iQTw/8FWTuc7uiaSepXwyf3o52HaUYcV+Tu66S3F5GA=
+ github.com/kardianos/osext v0.0.0-20190222173326-2bc1f35cddc0/go.mod h1:1NbS8ALrpOvjt0rHPNLyCIeMtbizbir8U//inJ+zuB8=
++github.com/klauspost/compress v1.18.6 h1:2jupLlAwFm95+YDR+NwD2MEfFO9d4z4Prjl1XXDjuao=
++github.com/klauspost/compress v1.18.6/go.mod h1:cwPg85FWrGar70rWktvGQj8/hthj3wpl0PGDogxkrSQ=
+ github.com/klippa-app/go-pdfium v1.21.3 h1:RA9LChVEg0JWYcTMPPbgJ30lSwttatl46JwElfNzkcE=
+ github.com/klippa-app/go-pdfium v1.21.3/go.mod h1:sg9hrNV29uKb2Q/g+GU8WYTzTgtEt8QAMGzXtvLPzck=
+ github.com/konsorten/go-windows-terminal-sequences v1.0.1/go.mod h1:T0+1ngSBFLxvqU3pZ+m/2kptfBszLMUkC4ZK/EgS/cQ=
+@@ -133,6 +129,8 @@ github.com/kr/pretty v0.1.0/go.mod h1:dAy3ld7l9f0ibDNOQOHHMYYIIbhfbHSm3C4ZsoJORN
+ github.com/kr/pty v1.1.1/go.mod h1:pFQYn66WHrOpPYNljwOMqo10TkYh1fy3cYio2l3bCsQ=
+ github.com/kr/text v0.1.0 h1:45sCR5RtlFHMR4UwH9sdQ5TC8v0qDQCHnXt+kaKSTVE=
+ github.com/kr/text v0.1.0/go.mod h1:4Jbv+DJW3UT/LiOwJeYQe1efqtUx/iVham/4vfdArNI=
++github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
++github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
+ github.com/ledisdb/ledisdb v0.0.0-20200510135210-d35789ec47e6/go.mod h1:n931TsDuKuq+uX4v1fulaMbA/7ZLLhjc85h7chZGBCQ=
+ github.com/lib/pq v1.0.0/go.mod h1:5WUZQaWbwv1U+lTReE5YruASi9Al49XbQIvNi/34Woo=
+ github.com/mattn/go-colorable v0.1.13 h1:fFA4WZxdEF4tXPZVKMLwD8oUnCTTo08duU7wxecdEvA=
+@@ -148,6 +146,8 @@ github.com/mattn/go-runewidth v0.0.9 h1:Lm995f3rfxdpd6TSmuVCHVb/QhupuXlYr8sCI/Qd
+ github.com/mattn/go-runewidth v0.0.9/go.mod h1:H031xJmbD/WCDINGzjvQ9THkh0rPKHF+m2gUSrubnMI=
+ github.com/mattn/go-sqlite3 v2.0.3+incompatible/go.mod h1:FPy6KqzDD04eiIsT53CuJW3U88zkxoIYsOqkbpncsNc=
+ github.com/matttproud/golang_protobuf_extensions v1.0.1/go.mod h1:D8He9yQNgCq6Z5Ld7szi9bcBfOoFv/3dc6xSMkL2PC0=
++github.com/moby/sys/mountinfo v0.7.2 h1:1shs6aH5s4o5H2zQLn796ADW1wMrIwHsyJ2v9KouLrg=
++github.com/moby/sys/mountinfo v0.7.2/go.mod h1:1YOa8w8Ih7uW0wALDUgT1dTTSBrZ+HiBLGws92L2RU4=
+ github.com/modern-go/concurrent v0.0.0-20180228061459-e0a39a4cb421/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
+ github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd h1:TRLaZ9cD/w8PVh93nsPXa1VrQ6jlwL5oN8l14QlcNfg=
+ github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
+@@ -233,11 +233,15 @@ github.com/tidwall/pretty v1.0.0/go.mod h1:XNkn88O1ChpSDQmQeStsy+sBenx6DDtFZJxhV
+ github.com/tidwall/pretty v1.2.0 h1:RWIZEg2iJ8/g6fDDYzMpobmaoGh5OLl4AXtGUGPcqCs=
+ github.com/tidwall/pretty v1.2.0/go.mod h1:ITEVvHYasfjBbM0u2Pg8T2nJnzm8xPwvNhhsoaGGjNU=
+ github.com/ugorji/go v0.0.0-20171122102828-84cb69a8af83/go.mod h1:hnLbHMwcvSihnDhEfx2/BzKp2xb0Y+ErdfYcrs9tkJQ=
++github.com/ulikunitz/xz v0.5.15 h1:9DNdB5s+SgV3bQ2ApL10xRc35ck0DuIX/isZvIk+ubY=
++github.com/ulikunitz/xz v0.5.15/go.mod h1:nbz6k7qbPmH4IRqmfOplQw/tblSgqTqBwxkY0oWt/14=
+ github.com/urfave/cli v1.21.1-0.20190817182405-23c83030263f/go.mod h1:qXyCeJubPqsgeiLd3kvHOGHHSrQcNdjZ2ScXIcVZK/I=
+ github.com/valyala/bytebufferpool v1.0.0/go.mod h1:6bBcMArwyJ5K/AmCkWv1jt77kVWyCJ6HpOuEn7z0Csc=
+ github.com/valyala/fasttemplate v1.0.1/go.mod h1:UQGH1tvbgY+Nz5t2n7tXsz52dQxojPUpymEIMZ47gx8=
+ github.com/wendal/errors v0.0.0-20130201093226-f66c77a7882b/go.mod h1:Q12BUT7DqIlHRmgv3RskH+UCM/4eqVMgI0EMmlSpAXc=
+ github.com/yuin/gopher-lua v0.0.0-20171031051903-609c9cd26973/go.mod h1:aEV29XrmTYFr3CiRxZeGHpkvbwq+prZduBqMaascyCU=
++go.digitalxero.dev/rpm v0.3.4 h1:iq+rx7zB6wQeNhLQ1mcvW92v9ZqNaxCvuu0+nPVit4w=
++go.digitalxero.dev/rpm v0.3.4/go.mod h1:45EsEzHamzqInyWQx9vpj7OYpL0BrkbQF87VdrLn5wo=
+ go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
+ go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
+ golang.org/x/crypto v0.0.0-20180904163835-0709b304e793/go.mod h1:6SG95UA2DQfeDnfUPMdvaQW0Q7yPrPDi9nlGo2tz2b4=
