@@ -1,0 +1,548 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 12:52:42 +0800
+Subject: [PATCH] =?UTF-8?q?Resume=20interrupted=20transfers=20by=20themsel?=
+ =?UTF-8?q?ves=20on=20the=20next=20launch:=20the=20manager=20remembers=20t?=
+ =?UTF-8?q?he=20tasks=20transfers.json=20saved=20as=20running=20or=20queue?=
+ =?UTF-8?q?d=20(the=20app=20was=20killed,=20not=20paused)=20and=20a=20new?=
+ =?UTF-8?q?=20ResumeInterrupted()=20re-queues=20exactly=20those=20and=20re?=
+ =?UTF-8?q?turns=20how=20many,=20so=20a=20download=20goes=20on=20from=20it?=
+ =?UTF-8?q?s=20.bngdl=20sidecar=20and=20an=20upload=20from=20the=20parts?=
+ =?UTF-8?q?=20the=20netdisk=20already=20has=20while=20a=20user-paused=20ta?=
+ =?UTF-8?q?sk,=20a=20done=20one=20and=20a=20failed=20one=20are=20left=20al?=
+ =?UTF-8?q?one,=20service.attach=20calls=20it=20after=20sign-in=20and=20re?=
+ =?UTF-8?q?publishes=20the=20queue=20with=20a=20=E3=80=8C=E5=B7=B2?=
+ =?UTF-8?q?=E7=BB=A7=E7=BB=AD=20N=20=E4=B8=AA=E6=9C=AA=E5=AE=8C=E6=88=90?=
+ =?UTF-8?q?=E7=9A=84=E4=BC=A0=E8=BE=93=EF=BC=8C=E4=BB=8E=E6=96=AD=E7=82=B9?=
+ =?UTF-8?q?=E6=8E=A5=E7=9D=80=E4=BC=A0=E3=80=8D=20notice,=20and=20the=20qu?=
+ =?UTF-8?q?eue=20writes=20an=20upload's=20parts=20to=20the=20disk=20within?=
+ =?UTF-8?q?=20a=20second=20of=20each=20part=20instead=20of=20waiting=20for?=
+ =?UTF-8?q?=20the=20five=20second=20tick=20so=20a=20hard=20kill=20loses=20?=
+ =?UTF-8?q?only=20the=20part=20in=20flight=20and=20a=20stray=20D=20line=20?=
+ =?UTF-8?q?left=20in=20the=20Unreleased=20notes=20is=20removed=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                       |  13 +-
+ docs/FLUTTER.md                    |  16 +++
+ internal/service/resume_test.go    |  85 ++++++++++++
+ internal/service/service.go        |   8 ++
+ internal/transfer/transfer.go      |  48 ++++++-
+ internal/transfer/transfer_test.go | 216 +++++++++++++++++++++++++++++
+ 6 files changed, 383 insertions(+), 3 deletions(-)
+ create mode 100644 internal/service/resume_test.go
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2b094e6..3b24331 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,18 @@
+ 
+ ### 新增
+ 
++- 传输现在会自己断点续传：应用被系统杀掉、手机重启或断电之后重新打开，登录成功
++  时 Go 核心就把上次还在跑 / 排队的任务从断点接着传，并提示「已继续 N 个未完成
++  的传输，从断点接着传」，不必再一个个点「继续」。`transfers.json` 里存成
++  `running` / `queued` 的才算被打断（加载时先摆成暂停，由新的
++  `transfer.Manager.ResumeInterrupted()` 重新排队并返回个数，`service.attach`
++  登录后调用它、重发 `transfers` 事件并弹提示）；用户自己按过「暂停」的任务存的
++  是 `paused`，仍然保持暂停、可以手动继续，已完成和失败的都不动。接着传用的仍是
++  原来的断点：下载按 `<文件>.bngdl` 的 part 与 `<文件>.bngdl.json` 里记着的已下
++  块只请求缺的块，上传按 `Task.Resume` 里网盘已经收下的 part（上传 id 与每个 part
++  的 MD5）继续，网盘那边把上传放掉了就从头来一遍；队列原本每 5 秒写一次盘，现在
++  上传每发出一个 part 后一秒内也会写一次，所以被硬杀时最多重发最后一两个 part，
++  文件内容不会错。
+ - 移动流量与省电模式现在会管住「费流量 / 费电」的两件事：Android 侧新增
+   `networkState` 平台通道方法（`ConnectivityManager` 的
+   `NET_CAPABILITY_NOT_METERED` 判断是不是计费网络，`PowerManager.isPowerSaveMode`
+@@ -35,7 +47,6 @@
+   没有内嵌播放器，仍和视频一样交给 mpv/VLC 等系统播放器，所以不显示这条顶栏。
+   注意：应用退到后台（不在前台）后继续播放仍需要 Android 前台服务，这一版没有
+   做，系统仍可能把进程收掉。
+-D
+ - 传输页把备份正在处理的**每一个**文件都列出来，而不只是正在上传的那几个：被
+   跳过的文件保留一分钟，写「已跳过」和「内容未变，跳过」；失败的写「失败」和
+   原因；正在算 MD5 的写「比对中」，都不再只变成一个数字。卡片上还多一行当前
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index 03fbeb9..1b03023 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -384,6 +384,22 @@ CMake 会把它装进 bundle 的 `lib/`。
+ 
+ 界面细节（v1 之后补充）：
+ 
++- **传输的断点续传是自动的**：被系统杀掉、手机重启、断电这类「没来得及按暂停」
++  的退出之后，下次启动登录成功，核心会自己把上次还在跑 / 排队的任务从断点接着
++  传，不用再一个个点「继续」，并提示「已继续 N 个未完成的传输，从断点接着传」。
++  判断依据是 `transfers.json` 里存的状态：`running` / `queued` 说明是被打断的，
++  加载时先摆成暂停、再由 `transfer.Manager.ResumeInterrupted()` 重新排队（返回
++  接着传的个数，`service` 的 `attach` 在登录成功后调用它，然后重发 `transfers`
++  事件、弹提示）；`paused` 是用户自己按「暂停」留下的，保持暂停、仍可手动
++  「继续」/「全部继续」；`done` / `failed` 不动。接着传用的仍是原来的断点：
++  下载按块续传（`<文件>.bngdl` 的 part 文件 + `<文件>.bngdl.json` 里记着哪些块
++  已经下完，下一次只请求缺的块），上传按网盘已经收下的 part 续传（`Task.Resume`
++  里的 size / mtime / 上传 id 与每个 part 的 MD5，网盘那边已经把这次上传放掉了
++  就从头来一遍）。传输队列边跑边写盘：原本每 5 秒一次，现在上传每发出一个 part
++  后一秒内也会写一次（下载的 `.bngdl.json` 本来就每秒写一次），所以被硬杀时丢
++  的最多是最后一两个 part 的记录，它们会被重发一遍，文件内容不会错。正常关掉
++  核心（`BngStop`）时队列仍按原来的做法存成暂停，下次启动保持暂停，点「继续」
++  或「全部继续」即可。
+ - **上传进度与网速直接显示在文件页和外壳上**：往当前文件夹上传时，文件页顶部
+   出现「正在上传 N 个文件」的卡片，逐条写着文件名、已传 / 总量、单个文件的
+   速度和进度条（最多 3 条，其余在传输页看），点卡片打开传输页；有传输在跑时
+diff --git a/internal/service/resume_test.go b/internal/service/resume_test.go
+new file mode 100644
+index 0000000..793d28d
+--- /dev/null
++++ b/internal/service/resume_test.go
+@@ -0,0 +1,85 @@
++package service
++
++import (
++	"bytes"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/fakepan"
++	"github.com/pengstem/baidunetgo/internal/transfer"
++)
++
++// TestAttachResumesInterruptedTransfers signs in over a queue the app was
++// killed in the middle of: the task that was running goes on by itself and
++// the core says so, while the one the user paused and the one already done
++// stay as they were.
++func TestAttachResumesInterruptedTransfers(t *testing.T) {
++	dir := t.TempDir()
++	// Measure the sample file with a fake netdisk of our own, so the task
++	// says the size the core's fake netdisk will serve.
++	sample := fakepan.New()
++	data := append([]byte(nil), sample.Data("/文档/旅行计划.md")...)
++	sample.Close()
++	if len(data) == 0 {
++		t.Fatal("the fake netdisk has no 旅行计划.md")
++	}
++	local := filepath.Join(dir, "旅行计划.md")
++	// transfers.json as the last save left it: one running (the app died),
++	// one paused (the user stopped it) and one done.
++	tasks := []transfer.Task{
++		{ID: 1, Kind: transfer.Download, Name: "旅行计划.md", Remote: "/文档/旅行计划.md",
++			Local: local, Size: int64(len(data)), State: transfer.Running},
++		{ID: 2, Kind: transfer.Download, Name: "停.bin", Remote: "/文档/停.bin",
++			Local: filepath.Join(dir, "停.bin"), Size: 1024, State: transfer.Paused},
++		{ID: 3, Kind: transfer.Download, Name: "好.bin", Remote: "/文档/好.bin",
++			Local: filepath.Join(dir, "好.bin"), Size: 10, Done: 10, State: transfer.Done},
++	}
++	saved, err := json.Marshal(tasks)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(dir, "transfers.json"), saved, 0o600); err != nil {
++		t.Fatal(err)
++	}
++
++	s, err := New(Config{DataDir: dir, Fake: true})
++	if err != nil {
++		t.Fatalf("service.New: %v", err)
++	}
++	t.Cleanup(s.Close)
++	id, events := s.hub.Subscribe()
++	defer s.hub.Unsubscribe(id)
++	// SignInFake attaches the manager, exactly as a real sign-in does.
++	if err := s.SignInFake(); err != nil {
++		t.Fatalf("SignInFake: %v", err)
++	}
++
++	waitNotice(t, events, "已继续 1 个未完成的传输")
++	deadline := time.Now().Add(10 * time.Second)
++	for {
++		states := map[string]string{}
++		for _, x := range s.Transfers().Tasks {
++			states[x.Name] = x.State
++		}
++		if states["旅行计划.md"] == "done" {
++			if got := states["停.bin"]; got != "paused" {
++				t.Errorf("「停.bin」is %q, want the user's paused task left alone", got)
++			}
++			if got := states["好.bin"]; got != "done" {
++				t.Errorf("「好.bin」is %q, want the done task left alone", got)
++			}
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatalf("the resumed download never finished: %+v", s.Transfers().Tasks)
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	got, err := os.ReadFile(local)
++	if err != nil || !bytes.Equal(got, data) {
++		t.Fatalf("the download's content differs (%d bytes, %v)", len(got), err)
++	}
++}
+diff --git a/internal/service/service.go b/internal/service/service.go
+index b871816..dec186f 100644
+--- a/internal/service/service.go
++++ b/internal/service/service.go
+@@ -370,8 +370,16 @@ func (s *Service) attach(c *baidu.Client, u *baidu.User) {
+ 	// Keep the session's cookies fresh: the netdisk rotates them.
+ 	c.OnChange(func() { s.persistSession(c) })
+ 	s.persistSession(c)
++	// Whatever was running or waiting when the app was killed must not wait
++	// for a tap on 继续: signed in, it goes on from the breakpoint by itself.
++	// Tasks the user paused were saved paused, so they stay paused; done and
++	// failed ones are left alone.
++	resumed := m.ResumeInterrupted()
+ 	s.publish("status", s.Status())
+ 	s.publishTransfers()
++	if resumed > 0 {
++		s.notice("info", fmt.Sprintf("已继续 %d 个未完成的传输，从断点接着传", resumed))
++	}
+ 	// Opening the app backs up once: the first automatic run is due a few
+ 	// seconds from now (backupFirstDelay) and the interval after that. The
+ 	// timer itself decides at that moment whether the network and power state
+diff --git a/internal/transfer/transfer.go b/internal/transfer/transfer.go
+index 3f06818..f471970 100644
+--- a/internal/transfer/transfer.go
++++ b/internal/transfer/transfer.go
+@@ -110,6 +110,15 @@ type Manager struct {
+ 	nextID  int64
+ 	closed  bool
+ 	holding bool // Hold: nothing starts
++	// interrupted holds the ids of the tasks that were running or waiting
++	// when the app was killed: New loads them paused, and ResumeInterrupted
++	// queues them again. It is never written to the state file, so a task
++	// the user paused stays paused.
++	interrupted []int64
++	// unsaved says an upload moved its Resume since the queue was last
++	// written, so measure saves it sooner than its five second tick: a hard
++	// kill then loses at most a second of parts progress.
++	unsaved atomic.Bool
+ 	stop    chan struct{}
+ 	reading atomic.Int32 // folders being listed to download
+ 
+@@ -148,7 +157,9 @@ func retryable(err error) bool {
+ }
+ 
+ // New makes a manager, loading the tasks saved at statePath ("" keeps
+-// none). Tasks that ran when the app quit wait, paused.
++// none). Tasks that were running or waiting when the app was killed wait,
++// paused, and ResumeInterrupted queues them again; a task the user paused
++// was saved paused and stays so.
+ func New(nd Netdisk, expired func(error) bool, statePath string) *Manager {
+ 	m := &Manager{nd: nd, expired: expired, statePath: statePath, Threads: 4, Upload: 4, Parallel: 2, Block: defaultBlock, stop: make(chan struct{})}
+ 	if statePath != "" {
+@@ -160,6 +171,9 @@ func New(nd Netdisk, expired func(error) bool, statePath string) *Manager {
+ 		t.done = new(atomic.Int64)
+ 		t.done.Store(t.Done)
+ 		if t.State == Running || t.State == Queued {
++			// The app died while this went, so nobody cancelled it: keep it
++			// for ResumeInterrupted, and wait paused until then.
++			m.interrupted = append(m.interrupted, t.ID)
+ 			t.State = Paused
+ 		}
+ 		m.nextID = max(m.nextID, t.ID)
+@@ -233,6 +247,7 @@ func (m *Manager) save() {
+ 	tmp := m.statePath + ".tmp"
+ 	if os.WriteFile(tmp, data, 0o600) == nil {
+ 		os.Rename(tmp, m.statePath)
++		m.unsaved.Store(false)
+ 	}
+ }
+ 
+@@ -526,6 +541,10 @@ func (m *Manager) run(ctx context.Context, t *Task) {
+ 			m.mu.Lock()
+ 			t.Resume = &r
+ 			m.mu.Unlock()
++			// The parts are the upload's breakpoint: get them on the
++			// disk soon, so a kill does not lose more than the part in
++			// flight.
++			m.unsaved.Store(true)
+ 		})
+ 		if errors.Is(err, baidu.ErrExists) {
+ 			err = nil
+@@ -592,6 +611,28 @@ func (m *Manager) Resume(id int64) {
+ 	m.schedule()
+ }
+ 
++// ResumeInterrupted queues again the tasks that were running or waiting when
++// the app was killed, as Resume does for one: the download goes on from its
++// part's sidecar, the upload from the parts the netdisk already has. It
++// returns how many tasks it queued and forgets them, so calling it again
++// starts nothing new. Tasks the user paused, and those done or failed, are
++// left as they are.
++func (m *Manager) ResumeInterrupted() int {
++	m.mu.Lock()
++	ids := m.interrupted
++	m.interrupted = nil
++	n := 0
++	for _, id := range ids {
++		if t := m.find(id); t != nil && t.State == Paused {
++			t.State, t.Err, t.Retries, t.RetryAt = Queued, "", 0, time.Time{}
++			n++
++		}
++	}
++	m.mu.Unlock()
++	m.schedule()
++	return n
++}
++
+ // Remove forgets a task, stopping it and deleting a download's part.
+ func (m *Manager) Remove(id int64) {
+ 	m.mu.Lock()
+@@ -719,7 +760,10 @@ func (m *Manager) measure() {
+ 				t.Speed = t.Speed*0.7 + inst*0.3
+ 			}
+ 		}
+-		if any && time.Since(saved) > 5*time.Second {
++		// The queue goes to the disk every five seconds while something
++		// runs, and once a second when an upload's parts moved, so a hard
++		// kill leaves a breakpoint worth going on from.
++		if any && (time.Since(saved) > 5*time.Second || (m.unsaved.Load() && time.Since(saved) > time.Second)) {
+ 			m.save()
+ 			saved = time.Now()
+ 		}
+diff --git a/internal/transfer/transfer_test.go b/internal/transfer/transfer_test.go
+index 49f7d65..8c60ca0 100644
+--- a/internal/transfer/transfer_test.go
++++ b/internal/transfer/transfer_test.go
+@@ -74,6 +74,48 @@ func wait(t *testing.T, m *Manager, want State) Task {
+ 	return Task{}
+ }
+ 
++// taskByID returns the task with id, or a zero task.
++func taskByID(ts []Task, id int64) Task {
++	for _, x := range ts {
++		if x.ID == id {
++			return x
++		}
++	}
++	return Task{}
++}
++
++// waitTask waits until the task with id is in want.
++func waitTask(t *testing.T, m *Manager, id int64, want State) Task {
++	t.Helper()
++	deadline := time.Now().Add(10 * time.Second)
++	for time.Now().Before(deadline) {
++		if x := taskByID(m.Tasks(), id); x.State == want {
++			return x
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	t.Fatalf("task %d never %v: %+v", id, want, m.Tasks())
++	return Task{}
++}
++
++// waitSaved reads the queue file until what it saved satisfies cond, and
++// returns those bytes: the queue a hard kill would have left behind.
++func waitSaved(t *testing.T, statePath string, cond func([]Task) bool) []byte {
++	t.Helper()
++	deadline := time.Now().Add(4 * time.Second)
++	for time.Now().Before(deadline) {
++		if data, err := os.ReadFile(statePath); err == nil {
++			var tasks []Task
++			if json.Unmarshal(data, &tasks) == nil && cond(tasks) {
++				return data
++			}
++		}
++		time.Sleep(20 * time.Millisecond)
++	}
++	t.Fatal("the queue was never saved mid-transfer")
++	return nil
++}
++
+ func TestDownloadRetriesExpiredLinks(t *testing.T) {
+ 	_, c, data := setup(t)
+ 	c.expire.Store(2)
+@@ -123,6 +165,67 @@ func TestDownloadResumes(t *testing.T) {
+ 	}
+ }
+ 
++// TestInterruptedDownloadResumes goes on by itself with a download the app
++// was killed in the middle of, from the blocks its sidecar has, and leaves
++// the tasks the user paused, done or failed alone.
++func TestInterruptedDownloadResumes(t *testing.T) {
++	_, c, data := setup(t)
++	dir := t.TempDir()
++	state := filepath.Join(dir, "tasks.json")
++	local := filepath.Join(dir, "大文件.bin")
++	// Two blocks were done when the app died: the part and its sidecar are
++	// on the disk.
++	part := make([]byte, len(data))
++	copy(part[:2*defaultBlock], data[:2*defaultBlock])
++	os.WriteFile(local+partExt, part, 0o644)
++	meta, _ := json.Marshal(partMeta{Remote: "/大文件.bin", Size: int64(len(data)), Blocks: []bool{true, true, false, false}})
++	os.WriteFile(local+partExt+metaExt, meta, 0o644)
++	// The queue as the last save left it: one running when the app died, one
++	// the user paused, one done and one failed.
++	tasks := []Task{
++		{ID: 1, Kind: Download, Name: "大文件.bin", Remote: "/大文件.bin", Local: local, Size: int64(len(data)), Done: 2 * defaultBlock, State: Running},
++		{ID: 2, Kind: Download, Name: "停.bin", Remote: "/停.bin", Local: filepath.Join(dir, "停.bin"), Size: 10, State: Paused},
++		{ID: 3, Kind: Download, Name: "好.bin", Remote: "/好.bin", Local: filepath.Join(dir, "好.bin"), Size: 10, Done: 10, State: Done},
++		{ID: 4, Kind: Download, Name: "坏.bin", Remote: "/坏.bin", Local: filepath.Join(dir, "坏.bin"), Size: 10, State: Failed, Err: "网络错误"},
++	}
++	saved, _ := json.Marshal(tasks)
++	os.WriteFile(state, saved, 0o600)
++
++	m := New(c, baidu.Expired, state)
++	defer m.Close()
++	// Nothing goes on by itself: the interrupted one waits, paused, until it
++	// is resumed.
++	if x := taskByID(m.Tasks(), 1); x.State != Paused {
++		t.Fatalf("an interrupted task loaded as %v, want paused", x.State)
++	}
++	time.Sleep(100 * time.Millisecond)
++	if n := c.fetches.Load(); n != 0 {
++		t.Fatalf("%d blocks fetched with nothing resumed", n)
++	}
++
++	if n := m.ResumeInterrupted(); n != 1 {
++		t.Fatalf("ResumeInterrupted resumed %d tasks, want the 1 interrupted", n)
++	}
++	waitTask(t, m, 1, Done)
++	if got, _ := os.ReadFile(local); !bytes.Equal(got, data) {
++		t.Fatal("resumed content differs")
++	}
++	// It went on from the breakpoint: the two blocks the sidecar had were not
++	// fetched again.
++	if n := c.fetches.Load(); n != 2 {
++		t.Errorf("fetched %d blocks, want the 2 left", n)
++	}
++	want := map[int64]State{1: Done, 2: Paused, 3: Done, 4: Failed}
++	for _, x := range m.Tasks() {
++		if x.State != want[x.ID] {
++			t.Errorf("task %d (%s) is %v, want %v", x.ID, x.Name, x.State, want[x.ID])
++		}
++	}
++	if n := m.ResumeInterrupted(); n != 0 {
++		t.Errorf("a second ResumeInterrupted resumed %d tasks", n)
++	}
++}
++
+ func TestDownloadBlockSize(t *testing.T) {
+ 	_, c, data := setup(t)
+ 	dir := t.TempDir()
+@@ -300,6 +403,119 @@ func TestUploadDropped(t *testing.T) {
+ 	}
+ }
+ 
++// slowUploads holds an upload once a part is in, so a test can catch the
++// queue mid-flight, and records what each upload went on from.
++type slowUploads struct {
++	*counting
++	gate  atomic.Bool   // hold an upload once a part of it is in
++	part  chan struct{} // closed when the held upload has sent a part
++	once  sync.Once
++	mu    sync.Mutex
++	froms []*baidu.UploadState
++}
++
++func (s *slowUploads) Upload(ctx context.Context, local, remote string, parallel int, progress func(done, total int64), from *baidu.UploadState, note func(baidu.UploadState)) error {
++	s.mu.Lock()
++	s.froms = append(s.froms, from)
++	s.mu.Unlock()
++	return s.counting.Upload(ctx, local, remote, parallel, progress, from, func(r baidu.UploadState) {
++		note(r)
++		if !s.gate.Load() || !slices.ContainsFunc(r.Parts, func(p string) bool { return p != "" }) {
++			return
++		}
++		// A part of the upload is at the netdisk: hold it there until the
++		// test's process is killed, which cancels it.
++		s.once.Do(func() { close(s.part) })
++		<-ctx.Done()
++	})
++}
++
++// lastFrom is what the last upload started from.
++func (s *slowUploads) lastFrom() *baidu.UploadState {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if len(s.froms) == 0 {
++		return nil
++	}
++	return s.froms[len(s.froms)-1]
++}
++
++// uploadsStarted is how many uploads began.
++func (s *slowUploads) uploadsStarted() int {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return len(s.froms)
++}
++
++// TestInterruptedUploadResumesFromSavedParts starts an upload, reads the
++// queue the running process wrote (what a hard kill leaves behind), and
++// checks the next launch, once resumed, goes on from the parts the netdisk
++// already has instead of sending them twice.
++func TestInterruptedUploadResumesFromSavedParts(t *testing.T) {
++	srv, c, _ := setup(t)
++	dir := t.TempDir()
++	data := make([]byte, 13<<20+5)
++	rand.New(rand.NewSource(6)).Read(data)
++	local := filepath.Join(dir, "大.bin")
++	os.WriteFile(local, data, 0o644)
++	// The queue of this launch, and the one the next launch finds.
++	thisLaunch := filepath.Join(dir, "this.json")
++	nextLaunch := filepath.Join(dir, "next.json")
++
++	up := &slowUploads{counting: c, part: make(chan struct{})}
++	up.gate.Store(true)
++	m := New(up, baidu.Expired, thisLaunch)
++	m.AddUploads([]string{local}, "/", nil)
++	select {
++	case <-up.part:
++	case <-time.After(10 * time.Second):
++		t.Fatal("no part went up")
++	}
++	// The queue is saved while the upload runs, with the part the netdisk
++	// keeps: the process can be killed at any moment from here on.
++	killed := waitSaved(t, thisLaunch, func(tasks []Task) bool {
++		for _, x := range tasks {
++			if x.Kind == Upload && x.State == Running && x.Resume != nil &&
++				slices.ContainsFunc(x.Resume.Parts, func(p string) bool { return p != "" }) {
++				return true
++			}
++		}
++		return false
++	})
++	up.gate.Store(false)
++	m.Close() // the kill
++	if err := os.WriteFile(nextLaunch, killed, 0o600); err != nil {
++		t.Fatal(err)
++	}
++
++	m2 := New(up, baidu.Expired, nextLaunch)
++	defer m2.Close()
++	var task Task
++	for _, x := range m2.Tasks() {
++		if x.Kind == Upload {
++			task = x
++		}
++	}
++	if task.State != Paused || task.Resume == nil {
++		t.Fatalf("the interrupted upload loaded as %+v", task)
++	}
++	if n := m2.ResumeInterrupted(); n != 1 {
++		t.Fatalf("ResumeInterrupted resumed %d tasks", n)
++	}
++	waitTask(t, m2, task.ID, Done)
++	if !bytes.Equal(srv.Data("/大.bin"), data) {
++		t.Fatal("content differs")
++	}
++	// The next launch went on from the saved part.
++	if up.uploadsStarted() < 2 {
++		t.Fatalf("%d uploads started, want the interrupted one and the one after it", up.uploadsStarted())
++	}
++	last := up.lastFrom()
++	if last == nil || last.Parts[0] == "" {
++		t.Fatalf("the next launch started afresh: %+v", last)
++	}
++}
++
+ // flaky fails the uploads it is given errors for, one error a try.
+ type flaky struct {
+ 	*counting
