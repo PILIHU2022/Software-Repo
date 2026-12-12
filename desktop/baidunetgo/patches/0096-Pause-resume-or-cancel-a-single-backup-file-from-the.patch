@@ -1,0 +1,878 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 13:54:02 +0800
+Subject: [PATCH] =?UTF-8?q?Pause,=20resume=20or=20cancel=20a=20single=20ba?=
+ =?UTF-8?q?ckup=20file=20from=20the=20transfers=20page=20while=20the=20res?=
+ =?UTF-8?q?t=20of=20the=20run=20keeps=20going,=20and=20show=20how=20many?=
+ =?UTF-8?q?=20items=20are=20left:=20every=20row=20in=20the=20backup=20uplo?=
+ =?UTF-8?q?ad=20list=20now=20carries=20compact=20=E6=9A=82=E5=81=9C?=
+ =?UTF-8?q?=E8=BF=99=E4=B8=AA=E6=96=87=E4=BB=B6=20/=20=E5=8F=96=E6=B6=88?=
+ =?UTF-8?q?=E4=B8=8A=E4=BC=A0=E8=BF=99=E4=B8=AA=E6=96=87=E4=BB=B6=20button?=
+ =?UTF-8?q?s=20(=E6=8D=A2=E6=88=90=20=E7=BB=A7=E7=BB=AD=E4=B8=8A=E4=BC=A0?=
+ =?UTF-8?q?=20once=20that=20file=20is=20paused)=20that=20POST=20the=20file?=
+ =?UTF-8?q?'s=20full=20netdisk=20path=20to=20/api/backup/file/pause,=20/re?=
+ =?UTF-8?q?sume=20and=20/cancel=20and=20take=20the=20fresh=20BackupStatus?=
+ =?UTF-8?q?=20back,=20BackupStatus=20gained=20plan=20and=20remaining=20so?=
+ =?UTF-8?q?=20the=20progress=20card=20writes=E3=80=8C=E5=89=A9=E4=BD=99=20?=
+ =?UTF-8?q?N=20=E9=A1=B9=E3=80=8Dbeside=E3=80=8C=E5=B7=B2=E5=A4=84?=
+ =?UTF-8?q?=E7=90=86=20X=20/=20Y=20=E4=B8=AA=E6=96=87=E4=BB=B6=E3=80=8D(hi?=
+ =?UTF-8?q?dden=20while=20the=20scan=20has=20no=20plan=20and=20once=20noth?=
+ =?UTF-8?q?ing=20is=20left),=20paused=20rows=20show=20=E5=B7=B2=E6=9A=82?=
+ =?UTF-8?q?=E5=81=9C=20and=20canceled=20rows=20show=20a=20muted=20?=
+ =?UTF-8?q?=E5=B7=B2=E5=8F=96=E6=B6=88=20while=20skipped=20/=20failed=20/?=
+ =?UTF-8?q?=20canceled=20rows=20stay=20buttonless=20and=20the=20whole=20li?=
+ =?UTF-8?q?st=20stays=20buttonless=20when=20the=20run=20is=20not=20going,?=
+ =?UTF-8?q?=20bytes=20and=20speed=20moved=20under=20the=20name=20so=20the?=
+ =?UTF-8?q?=20row=20still=20fits=20430=20and=20360=20dp=20phones=20with=20?=
+ =?UTF-8?q?a=20long=20name,=20and=20tests=20cover=20the=20parsing,=20the?=
+ =?UTF-8?q?=20per-row=20buttons=20and=20their=20store=20actions,=20the=20?=
+ =?UTF-8?q?=E5=89=A9=E4=BD=99=20N=20=E9=A1=B9=20visibility=20and=20no=20ov?=
+ =?UTF-8?q?erflow=20at=20both=20phone=20widths=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                               |  42 +--
+ docs/FLUTTER.md                            |   2 +-
+ flutter/lib/core/api.dart                  |  15 +
+ flutter/lib/core/models.dart               |  13 +-
+ flutter/lib/core/store.dart                |  21 ++
+ flutter/lib/design/backup_status_card.dart |  13 +
+ flutter/lib/screens/transfers.dart         | 174 +++++++---
+ flutter/test/backup_file_actions_test.dart | 372 +++++++++++++++++++++
+ 8 files changed, 589 insertions(+), 63 deletions(-)
+ create mode 100644 flutter/test/backup_file_actions_test.dart
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index f19e7a6..666e67b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,26 +6,28 @@
+ 
+ ### 新增
+ 
+-- 备份的上传列表可以只暂停 / 取消某一个文件了：传输页「备份进行中」卡片下面
+-  按文件列出的每一行右侧多了「暂停」和「取消上传」两个按钮，暂停后换成「继续」，
+-  对应新接口 `POST /api/backup/file/pause`、`/resume`、`/cancel`（请求体
+-  `{"remote":"<完整网盘路径>"}`，都回一份完整的 `BackupStatus`）。只停这一个
+-  文件——正在传的那次上传被取消、还没开始的不再开始，其余文件照常上传，既不
+-  让整次备份失败也不写 `lastError`，运行级的「暂停 / 继续 / 停止」行为不变。
+-  引擎为此新增 `backup.Control`（`Pause` / `Resume` / `Cancel` / `State`）与
+-  `Config.Control`（为 nil 时行为与以前完全一样）：每个文件的上下文从运行的上
+-  下文派生，暂停或取消只取消这一个，feeder 在开始前先查状态，在飞的上传被取消
+-  后按控制状态归成「已暂停」或「已取消上传」而不是失败；暂停的文件让这次运行保
+-  持进行，等到「继续」就在同一轮里重新排队上传，取消的文件直接退出这次运行且不
+-  写进 `State.Entries`，所以下次运行还会重试它。**继续是把这个文件从头重传**：
+-  备份客户端没有分片续传，已发出的字节不保留；**取消只对本次运行有效**。界面上
+-  还多出「还剩多少项」：`BackupStatus` 新增 `plan`（本次遍历找到的文件数，遍历
+-  结束前为 0）与 `remaining`（`plan - uploaded - skipped - failed - canceled`，
+-  不小于 0，暂停中的文件仍算剩余），逐文件条目的 `state` 多出 `paused` /
+-  `canceled` 并带中文备注「已暂停」「已取消上传」，暂停的行只要运行还在就一直列
+-  着（不再被 90 秒无报告的超时清掉），取消的行按结束行保留约一分钟；引擎侧的
+-  `backup.Progress` 也带上 `planned` / `paused` / `canceled`，`backup.Result`
+-  带上 `paused` / `canceled`。
++- 备份的上传列表可以只暂停 / 取消某一个文件了，还多了「还剩多少项」：传输页
++  「备份进行中」卡片下面逐文件列出的每一行右侧多了「暂停这个文件」与「取消上传
++  这个文件」两枚小按钮（单独暂停后换成「继续上传」+「取消上传这个文件」），只停
++  这一个文件——正在传的那次上传被取消、还没开始的不再开始，其他文件照常传、整个
++  备份不停，也不写 `lastError`；单独暂停的行留在列表里标「已暂停」，取消的标
++  「已取消」，已跳过 / 失败的行仍然只显示状态与原因；备份卡片上同时多写「剩余
++  N 项」（扫描完成、知道这一轮计划之后才显示，暂停中的文件仍算剩余）。对应新接口
++  `POST /api/backup/file/pause`、`/resume`、`/cancel`（请求体
++  `{"remote":"<完整网盘路径>"}`，都回一份完整的 `BackupStatus`）。引擎为此新增
++  `backup.Control`（`Pause` / `Resume` / `Cancel` / `State`）与 `Config.Control`
++  （为 nil 时行为与以前完全一样）：每个文件的上下文从运行的上下文派生，暂停或取消
++  只取消这一个，feeder 在开始前先查状态，在飞的上传被取消后按控制状态归成「已暂
++  停」或「已取消上传」而不是失败；暂停的文件让这次运行保持进行，等到「继续」就在
++  同一轮里重新排队上传，取消的文件直接退出这次运行且不写进 `State.Entries`，所以
++  下次运行还会重试它。**继续是把这个文件从头重传**：备份客户端没有分片续传，已发
++  出的字节不保留；**取消只对本次运行有效**。`BackupStatus` 新增 `plan`（本轮遍历
++  找到的文件数，遍历结束前为 0）与 `remaining`（`plan - uploaded - skipped -
++  failed - canceled`，不小于 0，暂停中的文件仍算剩余），逐文件条目的 `state` 多出
++  `paused` / `canceled` 并带中文备注「已暂停」「已取消上传」，暂停的行只要运行还
++  在就一直列着（不再被 90 秒无报告的超时清掉），取消的行按结束行保留约一分钟；
++  引擎侧的 `backup.Progress` 也带上 `planned` / `paused` / `canceled`，
++  `backup.Result` 带上 `paused` / `canceled`。
+ - 传输现在会自己断点续传：应用被系统杀掉、手机重启或断电之后重新打开，登录成功
+   时 Go 核心就把上次还在跑 / 排队的任务从断点接着传，并提示「已继续 N 个未完成
+   的传输，从断点接着传」，不必再一个个点「继续」。`transfers.json` 里存成
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index c1a987f..ab4b48e 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -132,7 +132,7 @@ GET/HEAD 也接受 `?token=<api token>`（常量时间比较）；写操作仍
+ | GET | `/backup` | `{running,progress,lastRun,state,keys:{recipients,signer,passSet},settings}` |
+ | POST | `/backup/run` | `{folders?:[{local,remote,dest?,encrypt?}]}`（相册备份传 `folders`；`encrypt` 按相册覆盖全局加密） |
+ | POST | `/backup/cancel` | 停止 |
+-| POST | `/backup/file/pause` | `{remote}` 只暂停这一个文件 |
++| POST | `/backup/file/pause` | `{remote}` 只暂停这一个文件；返回与 `GET /backup` 相同的状态（含 `plan` / `remaining`） |
+ | POST | `/backup/file/resume` | `{remote}` 继续这一个文件（从头重传） |
+ | POST | `/backup/file/cancel` | `{remote}` 取消这一个文件的上传（只对本次运行有效） |
+ | POST | `/backup/passphrase` | `{passphrase}` 或 `{}` 清除 |
+diff --git a/flutter/lib/core/api.dart b/flutter/lib/core/api.dart
+index 734e77a..92cb1a5 100644
+--- a/flutter/lib/core/api.dart
++++ b/flutter/lib/core/api.dart
+@@ -436,6 +436,21 @@ class ApiClient {
+       BackupStatus.fromJson(asMap(await post('/api/backup/pause')));
+   Future<BackupStatus> resumeBackup() async =>
+       BackupStatus.fromJson(asMap(await post('/api/backup/resume')));
++  /// 只暂停某一个文件（整个备份还在跑，其他文件照常传）。
++  Future<BackupStatus> pauseBackupFile(String remote) async =>
++      BackupStatus.fromJson(
++        asMap(await post('/api/backup/file/pause', body: {'remote': remote})),
++      );
++  /// 让被单独暂停的那个文件接着传。
++  Future<BackupStatus> resumeBackupFile(String remote) async =>
++      BackupStatus.fromJson(
++        asMap(await post('/api/backup/file/resume', body: {'remote': remote})),
++      );
++  /// 取消某一个文件的上传（不影响其他文件，也不会中断整个备份）。
++  Future<BackupStatus> cancelBackupFile(String remote) async =>
++      BackupStatus.fromJson(
++        asMap(await post('/api/backup/file/cancel', body: {'remote': remote})),
++      );
+   Future<BackupStatus> setBackupPassphrase(String passphrase) async =>
+       BackupStatus.fromJson(
+         asMap(
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index 11f900d..8a6caad 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -544,7 +544,8 @@ class BackupFileProgress {
+   /// 这次备份是否加密（此时 [total] 是密文大小）。
+   final bool encrypted;
+ 
+-  /// 这个文件走到哪一步了：`hashing` / `uploading` / `skipped` / `failed`。
++  /// 这个文件走到哪一步了：`hashing` / `uploading` / `skipped` / `failed`，
++  /// 用户单独暂停 / 取消某个文件后是 `paused` / `canceled`。
+   /// 旧后端不给就是空串，按「正在上传」处理。
+   final String state;
+ 
+@@ -623,6 +624,12 @@ class BackupStatus {
+   final BackupProgress progress;
+   /// 当前正在上传的文件（并发，最多「同时上传数」条）；没在跑时为空。
+   final List<BackupFileProgress> files;
++  /// 这一轮备份计划处理多少个文件（扫描完才有数）；旧后端不给就是 0。
++  final int plan;
++
++  /// 还要处理多少个文件：暂停中的文件也算，被取消 / 跳过 / 失败的不算。
++  /// 旧后端不给就是 0，此时界面不显示「剩余 N 项」。
++  final int remaining;
+   final String lastRun;
+   final int uploaded;
+   final int skipped;
+@@ -648,6 +655,8 @@ class BackupStatus {
+     this.phaseSeconds = 0,
+     this.progress = const BackupProgress(),
+     this.files = const [],
++    this.plan = 0,
++    this.remaining = 0,
+     this.lastRun = '',
+     this.uploaded = 0,
+     this.skipped = 0,
+@@ -676,6 +685,8 @@ class BackupStatus {
+           )
+         : const BackupProgress(),
+     files: asMapList(j['files']).map(BackupFileProgress.fromJson).toList(),
++    plan: asInt(j['plan']),
++    remaining: asInt(j['remaining']),
+     lastRun: asString(j['lastRun']),
+     uploaded: asInt(j['uploaded']),
+     skipped: asInt(j['skipped']),
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index 084fd9b..e3ef58d 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -1006,6 +1006,27 @@ class AppStore extends ChangeNotifier {
+     }, success: '继续备份');
+   }
+ 
++  /// 只暂停备份里的某一个文件（其他文件照常传）；失败按 [run] 的约定提示。
++  Future<void> pauseBackupFile(String remote) async {
++    await run(() async {
++      backup = await api.pauseBackupFile(remote);
++    });
++  }
++
++  /// 让被单独暂停的那个文件接着传。
++  Future<void> resumeBackupFile(String remote) async {
++    await run(() async {
++      backup = await api.resumeBackupFile(remote);
++    });
++  }
++
++  /// 取消某一个文件的上传；整个备份和其他文件不受影响。
++  Future<void> cancelBackupFile(String remote) async {
++    await run(() async {
++      backup = await api.cancelBackupFile(remote);
++    });
++  }
++
+   Future<void> setBackupPassphrase(String passphrase) async {
+     await run(() async {
+       backup = await api.setBackupPassphrase(passphrase);
+diff --git a/flutter/lib/design/backup_status_card.dart b/flutter/lib/design/backup_status_card.dart
+index 2dc0e9c..4e12a58 100644
+--- a/flutter/lib/design/backup_status_card.dart
++++ b/flutter/lib/design/backup_status_card.dart
+@@ -68,6 +68,10 @@ class BackupProgressCard extends StatelessWidget {
+     final showPhase = backup.running && !paused && phaseText.isNotEmpty;
+     final showPause = !paused && onPause != null;
+     final showResume = paused && onResume != null;
++    // 还要处理多少项：`plan` 为 0 说明还在扫描 / 老后端没有这个字段，不显示。
++    final remaining = backup.plan > 0 && backup.remaining > 0
++        ? backup.remaining
++        : 0;
+     return BngCard(
+       onTap: onTap,
+       child: Column(
+@@ -143,6 +147,15 @@ class BackupProgressCard extends StatelessWidget {
+                   style: BngType.tiny.copyWith(color: c.muted),
+                 ),
+               ),
++              if (remaining > 0) ...[
++                Text(
++                  '剩余 $remaining 项',
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
++                  style: BngType.tiny.copyWith(color: c.accent),
++                ),
++                const SizedBox(width: BngSpace.sm),
++              ],
+               if (onTap != null) ...[
+                 const SizedBox(width: BngSpace.sm),
+                 Text('查看传输', style: BngType.tiny.copyWith(color: c.accent)),
+diff --git a/flutter/lib/screens/transfers.dart b/flutter/lib/screens/transfers.dart
+index 61298c2..ff5ba25 100644
+--- a/flutter/lib/screens/transfers.dart
++++ b/flutter/lib/screens/transfers.dart
+@@ -167,7 +167,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
+         if (lead > 0 && i == 0) {
+           return Padding(
+             padding: const EdgeInsets.only(bottom: BngSpace.md),
+-            child: _BackupUploadFiles(files: files),
++            child: _BackupUploadFiles(files: files, store: store),
+           );
+         }
+         final index = i - lead;
+@@ -190,9 +190,14 @@ class _TransfersScreenState extends State<TransfersScreen> {
+   }
+ }
+ 
+-/// 这一批备份文件里还有正在比对 / 上传的（旧后端没有 `state`，按上传中算）。
++/// 这一批备份文件里还有正在比对 / 上传 / 被单独暂停的（旧后端没有 `state`，
++/// 按上传中算）。单独暂停的文件仍在这轮备份里，所以标题照样说「正在上传」。
+ bool _backupActivelyProcessing(List<BackupFileProgress> files) => files.any(
+-  (f) => f.state == 'hashing' || f.state == 'uploading' || f.state.isEmpty,
++  (f) =>
++      f.state == 'hashing' ||
++      f.state == 'uploading' ||
++      f.state == 'paused' ||
++      f.state.isEmpty,
+ );
+ 
+ /// 备份并发上传的文件列表。
+@@ -204,13 +209,21 @@ bool _backupActivelyProcessing(List<BackupFileProgress> files) => files.any(
+ /// 备份是逐个处理文件的：一个一个算本机 MD5、上传、或者因为内容没变跳过，
+ /// 所以这里不只列上传中的，跳过 / 失败的文件也列出来（带原因），并且不画
+ /// 进度条——它们没有字节在走。
++///
++/// 备份跑起来以后，每个还在处理队列里的文件右侧有两枚小按钮：上传 / 比对中
++/// 时是「暂停这个文件」+「取消上传这个文件」，单独暂停后换成「继续上传」+
++/// 「取消上传这个文件」。整个备份停下来（[active] 为假）时不给按钮，只留状态。
+ class _BackupUploadFiles extends StatelessWidget {
+-  const _BackupUploadFiles({required this.files});
++  const _BackupUploadFiles({required this.files, required this.store});
+ 
+   /// 最多列这么多条，避免把下方的任务列表挤没了。
+   static const int maxRows = 8;
+ 
+   final List<BackupFileProgress> files;
++  final AppStore store;
++
++  /// 备份此刻真的在跑（没被整个暂停 / 停下）才给逐文件的暂停 / 取消按钮。
++  bool get active => store.backup.running && !store.backup.paused;
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -259,19 +272,22 @@ class _BackupUploadFiles extends StatelessWidget {
+     );
+   }
+ 
+-  /// 一条：文件名（+ 加密标记）和右侧的状态。
++  /// 一条：文件名（+ 加密标记）和右侧的状态 / 逐文件按钮。
+   ///
+-  /// 上传中（含旧数据没有 `state`）：右侧是字节数 / 速度，下面一条细进度条。
+-  /// 比对中 / 已跳过 / 失败：右侧是状态名，下面一行 note 说原因；它们还没有
+-  /// 字节在走（或者根本没在走），所以不画进度条。
++  /// 上传中（含旧数据没有 `state`）：名字下面一行字节数 / 速度，再下面是细
++  /// 进度条；右侧是「暂停这个文件」+「取消上传这个文件」。
++  /// 比对中：右侧状态名，下面一行 note；同样可以单独暂停 / 取消。
++  /// 单独暂停：右侧「已暂停」，按钮换成「继续上传」+「取消上传这个文件」。
++  /// 已跳过 / 失败 / 已取消：只有状态名和原因，不给按钮；它们不画进度条。
+   Widget _row(BackupFileProgress f) {
+     // 手机这一行很窄：字节与速度里不留空格，否则「19.7 MB / 722 MB ·
+     // 48.8 KB/s」会被省略号咬掉单位。
+     String tight(String text) => text.replaceAll(' ', '');
+     final speed = f.speed > 0 ? tight(formatSpeedText(f.speed)) : '';
+-    final uploading = f.state != 'hashing' &&
+-        f.state != 'skipped' &&
+-        f.state != 'failed';
++    final hashing = f.state == 'hashing';
++    final paused = f.state == 'paused';
++    // 旧后端没有 `state`：按「正在上传」处理，和以前一样。
++    final uploading = f.state.isEmpty || f.state == 'uploading';
+     final (icon, iconColor, label, labelColor) = switch (f.state) {
+       'hashing' => (
+         Icons.fingerprint_rounded,
+@@ -279,6 +295,7 @@ class _BackupUploadFiles extends StatelessWidget {
+         '比对中',
+         c.accent,
+       ),
++      'paused' => (Icons.pause_rounded, c.warning, '已暂停', c.warning),
+       'skipped' => (
+         Icons.skip_next_rounded,
+         c.muted,
+@@ -291,9 +308,18 @@ class _BackupUploadFiles extends StatelessWidget {
+         '失败',
+         c.danger,
+       ),
++      'canceled' => (Icons.block_rounded, c.muted, '已取消', c.muted),
+       _ => (Icons.upload_rounded, c.accent, '', c.muted),
+     };
+-    final note = f.note;
++    // 后端给的原因和右侧标签重复时（「已暂停」「已取消上传」）不再多写一行。
++    final note = label.isNotEmpty && f.note.startsWith(label) ? '' : f.note;
++    final bytesText = [
++      '${tight(formatBytesText(f.done))}/${tight(formatBytesText(f.total))}',
++      if (speed.isNotEmpty) speed,
++    ].join(' · ');
++    // 这个文件此刻还能单独操作：整个备份在跑，而且它还在处理队列里。
++    final controllable =
++        active && f.remote.isNotEmpty && (uploading || hashing || paused);
+     return Padding(
+       padding: const EdgeInsets.only(bottom: BngSpace.sm),
+       child: Column(
+@@ -303,40 +329,76 @@ class _BackupUploadFiles extends StatelessWidget {
+             children: [
+               Icon(icon, size: 13, color: iconColor),
+               const SizedBox(width: BngSpace.xs + 2),
+-              // 名字吃掉剩下的宽度并省略，右侧文字最多占一半，430dp 也不会溢出。
++              // 名字吃掉剩下的宽度并省略；右侧给状态和两枚按钮留够位置。
+               Expanded(
+-                child: Text(
+-                  f.name,
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                  style: BngType.small.copyWith(color: c.text),
++                child: Column(
++                  crossAxisAlignment: CrossAxisAlignment.start,
++                  children: [
++                    Row(
++                      children: [
++                        Flexible(
++                          child: Text(
++                            f.name,
++                            maxLines: 1,
++                            overflow: TextOverflow.ellipsis,
++                            style: BngType.small.copyWith(color: c.text),
++                          ),
++                        ),
++                        if (f.encrypted) ...[
++                          const SizedBox(width: BngSpace.xs),
++                          Icon(Icons.lock_rounded, size: 12, color: c.muted),
++                        ],
++                      ],
++                    ),
++                    // 上传中把字节 / 速度挪到名字下面：右侧要留给按钮，挤在
++                    // 同一行的话 360dp 上速度连同单位会被截掉。
++                    if (uploading || (paused && f.total > 0))
++                      Padding(
++                        padding: const EdgeInsets.only(top: 1),
++                        child: Text(
++                          bytesText,
++                          maxLines: 1,
++                          overflow: TextOverflow.ellipsis,
++                          style: BngType.tiny.copyWith(color: c.muted),
++                        ),
++                      ),
++                  ],
+                 ),
+               ),
+-              if (f.encrypted) ...[
++              if (!uploading) ...[
++                const SizedBox(width: BngSpace.sm),
++                Flexible(
++                  child: Text(
++                    label,
++                    maxLines: 1,
++                    overflow: TextOverflow.ellipsis,
++                    textAlign: TextAlign.end,
++                    style: BngType.tiny.copyWith(color: labelColor),
++                  ),
++                ),
++              ],
++              if (controllable) ...[
+                 const SizedBox(width: BngSpace.xs),
+-                Icon(Icons.lock_rounded, size: 12, color: c.muted),
++                if (uploading || hashing)
++                  _FileButton(
++                    icon: Icons.pause_rounded,
++                    tooltip: '暂停这个文件',
++                    onPressed: () => store.pauseBackupFile(f.remote),
++                  )
++                else if (paused)
++                  _FileButton(
++                    icon: Icons.play_arrow_rounded,
++                    tooltip: '继续上传',
++                    onPressed: () => store.resumeBackupFile(f.remote),
++                  ),
++                const SizedBox(width: 2),
++                _FileButton(
++                  icon: Icons.close_rounded,
++                  tooltip: '取消上传这个文件',
++                  color: c.danger,
++                  onPressed: () => store.cancelBackupFile(f.remote),
++                ),
+               ],
+-              const SizedBox(width: BngSpace.sm),
+-              Flexible(
+-                child: uploading
+-                    ? Text(
+-                        [
+-                          '${tight(formatBytesText(f.done))}/${tight(formatBytesText(f.total))}',
+-                          if (speed.isNotEmpty) speed,
+-                        ].join(' · '),
+-                        maxLines: 1,
+-                        overflow: TextOverflow.ellipsis,
+-                        textAlign: TextAlign.end,
+-                        style: BngType.tiny.copyWith(color: c.muted),
+-                      )
+-                    : Text(
+-                        label,
+-                        maxLines: 1,
+-                        overflow: TextOverflow.ellipsis,
+-                        textAlign: TextAlign.end,
+-                        style: BngType.tiny.copyWith(color: labelColor),
+-                      ),
+-              ),
+             ],
+           ),
+           // 原因单独一行（和名字左边对齐），过长省略；没有 note 就不占位置。
+@@ -363,6 +425,36 @@ class _BackupUploadFiles extends StatelessWidget {
+   }
+ }
+ 
++/// 文件行右侧的紧凑图标按钮。
++///
++/// 比 [BngIconButton] 小一圈（36×36 的点击区，仍是能点准的大小），一行里放
++/// 两枚也不会把名字和状态下挤没了。
++class _FileButton extends StatelessWidget {
++  const _FileButton({
++    required this.icon,
++    required this.tooltip,
++    required this.onPressed,
++    this.color,
++  });
++
++  final IconData icon;
++  final String tooltip;
++  final VoidCallback onPressed;
++  final Color? color;
++
++  @override
++  Widget build(BuildContext context) {
++    return IconButton(
++      icon: Icon(icon, size: 18),
++      tooltip: tooltip,
++      onPressed: onPressed,
++      color: color ?? c.muted,
++      padding: EdgeInsets.zero,
++      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
++    );
++  }
++}
++
+ class _TransferCard extends StatelessWidget {
+   const _TransferCard({required this.store, required this.task});
+   final AppStore store;
+diff --git a/flutter/test/backup_file_actions_test.dart b/flutter/test/backup_file_actions_test.dart
+new file mode 100644
+index 0000000..a43f3ab
+--- /dev/null
++++ b/flutter/test/backup_file_actions_test.dart
+@@ -0,0 +1,372 @@
++/// 只暂停 / 取消某一个备份文件：
++///
++/// - 传输页的备份文件列表，每条右边有逐文件按钮：上传中 / 比对中是「暂停这个
++///   文件」+「取消上传这个文件」，单独暂停后换成「继续上传」+「取消上传这个
++///   文件」，已跳过 / 失败 / 已取消只留状态名；
++/// - 整个备份停下来后不给按钮；
++/// - 点按钮走 store 的 pauseBackupFile / resumeBackupFile / cancelBackupFile，
++///   它们再 POST 到 `/api/backup/file/{pause,resume,cancel}`；
++/// - 卡片在「已处理 X / Y 个文件」边上多写「剩余 N 项」，`plan` 为 0 或没有
++///   剩余时不写。
++import 'package:baidunetgo/core/api.dart';
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/backup_status_card.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/transfers.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++BackupFileProgress fileAt(
++  String path, {
++  String state = '',
++  String note = '',
++  int done = 0,
++  int total = 0,
++  double speed = 0,
++  bool encrypted = false,
++}) => BackupFileProgress(
++  folder: '照片',
++  file: path,
++  remote: '/备份/$path',
++  done: done,
++  total: total,
++  speed: speed,
++  encrypted: encrypted,
++  state: state,
++  note: note,
++);
++
++BackupStatus backupWith(
++  List<BackupFileProgress> files, {
++  bool running = true,
++  bool paused = false,
++  int plan = 0,
++  int remaining = 0,
++}) => BackupStatus(
++  running: running,
++  paused: paused,
++  plan: plan,
++  remaining: remaining,
++  files: files,
++  progress: const BackupProgress(
++    folder: '照片',
++    file: '照片/IMG_0001.jpg',
++    remote: '/备份/照片/IMG_0001.jpg',
++    done: 3 << 20,
++    total: 5 << 20,
++    files: 100,
++    uploaded: 40,
++    skipped: 2,
++  ),
++);
++
++/// 记录逐文件暂停 / 继续 / 取消的 store：界面点按钮时它该被调用。
++class _FakeStore extends AppStore {
++  _FakeStore(BackupStatus backup) {
++    booting = false;
++    status = const CoreStatus(phase: CorePhase.ready, version: 'test');
++    this.backup = backup;
++  }
++
++  final List<String> pausedRemotes = [];
++  final List<String> resumedRemotes = [];
++  final List<String> canceledRemotes = [];
++
++  @override
++  Future<void> pauseBackupFile(String remote) async => pausedRemotes.add(remote);
++
++  @override
++  Future<void> resumeBackupFile(String remote) async =>
++      resumedRemotes.add(remote);
++
++  @override
++  Future<void> cancelBackupFile(String remote) async =>
++      canceledRemotes.add(remote);
++}
++
++/// 记录 POST 的假客户端：返回带 plan / remaining 的备份状态。
++class _FakeApi extends ApiClient {
++  _FakeApi() : super(const CoreEndpoint(1, 'test-token'));
++
++  final List<(String, Object?)> calls = [];
++  Map<String, dynamic> reply = const {
++    'running': true,
++    'plan': 1000,
++    'remaining': 900,
++    'progress': {'files': 100, 'uploaded': 40, 'skipped': 2},
++  };
++  ApiException? fail;
++
++  @override
++  Future<dynamic> post(
++    String path, {
++    Object? body,
++    Duration timeout = const Duration(seconds: 120),
++  }) async {
++    calls.add((path, body));
++    if (fail != null) throw fail!;
++    switch (path) {
++      case '/api/backup/file/pause':
++      case '/api/backup/file/resume':
++      case '/api/backup/file/cancel':
++        return reply;
++    }
++    throw StateError('unexpected POST $path');
++  }
++}
++
++void setTheme() {
++  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
++}
++
++Widget wrap(Widget child, {Size size = const Size(430, 900)}) => MaterialApp(
++  theme: bngTheme.toThemeData(),
++  home: MediaQuery(
++    data: MediaQueryData(size: size),
++    child: Scaffold(body: child),
++  ),
++);
++
++/// 只找列表里的文字：页面顶部还有「进行中 / 已完成 / 失败」筛选标签，
++/// 直接 `find.text('失败')` 会把它一起数进来。
++Finder inTransferList(String text) => find.descendant(
++  of: find.byType(ListView),
++  matching: find.text(text),
++);
++
++/// 真的把布局面做成手机尺寸，这样「不溢出」是量过的。
++Future<void> pumpTransfers(
++  WidgetTester tester,
++  AppStore store, {
++  Size size = const Size(430, 900),
++}) async {
++  setTheme();
++  await tester.binding.setSurfaceSize(size);
++  addTearDown(() => tester.binding.setSurfaceSize(null));
++  await tester.pumpWidget(wrap(
++    ListenableBuilder(
++      listenable: store,
++      builder: (context, _) => TransfersScreen(store: store),
++    ),
++    size: size,
++  ));
++  await tester.pump();
++}
++
++Future<void> pumpCard(
++  WidgetTester tester,
++  BackupStatus backup, {
++  bool onTap = false,
++  Size size = const Size(430, 900),
++}) async {
++  setTheme();
++  await tester.binding.setSurfaceSize(size);
++  addTearDown(() => tester.binding.setSurfaceSize(null));
++  await tester.pumpWidget(wrap(
++    Padding(
++      padding: const EdgeInsets.all(BngSpace.lg),
++      child: BackupProgressCard(
++        backup: backup,
++        onTap: onTap ? () {} : null,
++        onPause: () {},
++        onStop: () {},
++      ),
++    ),
++    size: size,
++  ));
++  await tester.pump();
++}
++
++/// 一条混合列表：上传中、比对中、单独暂停、已跳过、失败、已取消各一条。
++List<BackupFileProgress> mixedFiles() => [
++  fileAt('照片/a.上传中.heic',
++      state: 'uploading', done: 2516582, total: 4000000, speed: 1048576.5),
++  fileAt('照片/b.比对中.heic', state: 'hashing', note: '正在算本机 MD5'),
++  fileAt('照片/c.暂停.heic',
++      state: 'paused', note: '已暂停', done: 1000, total: 4000000),
++  fileAt('照片/d.跳过.heic', state: 'skipped', note: '内容未变，跳过'),
++  fileAt('照片/e.失败.heic', state: 'failed', note: '网络错误'),
++  fileAt('照片/f.取消.heic', state: 'canceled', note: '已取消上传'),
++];
++
++void main() {
++  testWidgets('上传中 / 比对中给暂停 + 取消，单独暂停给继续 + 取消，其余只留状态', (tester) async {
++    final store = _FakeStore(backupWith(mixedFiles()));
++    await pumpTransfers(tester, store);
++    expect(tester.getSize(find.byType(TransfersScreen)).width, 430);
++
++    // 上传中 + 比对中两枚「暂停这个文件」；单独暂停的那条是「继续上传」。
++    expect(find.byTooltip('暂停这个文件'), findsNWidgets(2));
++    expect(find.byTooltip('继续上传'), findsOneWidget);
++    // 三条能操作的各有一枚「取消上传这个文件」。
++    expect(find.byTooltip('取消上传这个文件'), findsNWidgets(3));
++
++    // 状态名照旧：比对中 / 已暂停 / 已跳过 / 失败 / 已取消。
++    expect(inTransferList('比对中'), findsOneWidget);
++    expect(inTransferList('已暂停'), findsOneWidget);
++    expect(inTransferList('已跳过'), findsOneWidget);
++    expect(inTransferList('失败'), findsOneWidget);
++    expect(inTransferList('已取消'), findsOneWidget);
++    // 「已取消」已经说完了，不再重复后端那句「已取消上传」。
++    expect(find.text('已取消上传'), findsNothing);
++    // 跳过 / 失败的原因照旧写出来。
++    expect(find.text('内容未变，跳过'), findsOneWidget);
++    expect(find.text('网络错误'), findsOneWidget);
++
++    // 点「暂停这个文件」→ store 收到的是这一行的完整网盘路径。
++    await tester.tap(find.byTooltip('暂停这个文件').first);
++    await tester.pump();
++    expect(store.pausedRemotes, ['/备份/照片/a.上传中.heic']);
++
++    // 点「继续上传」→ resumeBackupFile。
++    await tester.tap(find.byTooltip('继续上传'));
++    await tester.pump();
++    expect(store.resumedRemotes, ['/备份/照片/c.暂停.heic']);
++
++    // 第三条取消按钮属于暂停的那一行。
++    await tester.tap(find.byTooltip('取消上传这个文件').at(2));
++    await tester.pump();
++    expect(store.canceledRemotes, ['/备份/照片/c.暂停.heic']);
++
++    expect(tester.takeException(), isNull);
++    store.dispose();
++  });
++
++  testWidgets('备份停了就不给逐文件按钮，只剩状态名', (tester) async {
++    // running 为假：列表里残留的文件不再能单独暂停 / 取消。
++    final store = _FakeStore(backupWith(mixedFiles(), running: false));
++    await pumpTransfers(tester, store);
++
++    expect(find.byTooltip('暂停这个文件'), findsNothing);
++    expect(find.byTooltip('继续上传'), findsNothing);
++    expect(find.byTooltip('取消上传这个文件'), findsNothing);
++    // 名字和状态还在，不是整块消失。
++    expect(find.text('a.上传中.heic'), findsOneWidget);
++    expect(inTransferList('已取消'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++    store.dispose();
++  });
++
++  testWidgets('430dp 与 360dp 下超长文件名 + 超长字节/速度也不溢出', (tester) async {
++    final longName = '${'超长的照片文件名' * 8}.heic';
++    for (final size in const [Size(430, 900), Size(360, 800)]) {
++      final store = _FakeStore(backupWith([
++        fileAt(longName,
++            state: 'uploading',
++            done: 9876543210,
++            total: 12345678901,
++            speed: 123456789.9,
++            encrypted: true),
++        fileAt('照片/$longName',
++            state: 'hashing', note: '正在算本机 MD5（很长的说明文字重复几次）' * 4),
++        fileAt(longName, state: 'paused', note: '已暂停', total: 12345678901),
++        fileAt(longName,
++            state: 'skipped', note: '内容未变，跳过（很长的原因）' * 4),
++      ]));
++      await pumpTransfers(tester, store, size: size);
++      expect(tester.takeException(), isNull, reason: '$size 下有溢出 / 例外');
++      // 按钮在窄屏上照旧出现。
++      expect(find.byTooltip('暂停这个文件'), findsNWidgets(2));
++      expect(find.byTooltip('继续上传'), findsOneWidget);
++      // 按钮整枚都在屏幕里，而且点击区不小于 32×32。
++      for (final tooltip in const ['暂停这个文件', '继续上传', '取消上传这个文件']) {
++        final buttons = find.byTooltip(tooltip);
++        for (var i = 0; i < buttons.evaluate().length; i++) {
++          final rect = tester.getRect(buttons.at(i));
++          expect(rect.left, greaterThanOrEqualTo(0), reason: '$size $tooltip');
++          expect(rect.right, lessThanOrEqualTo(size.width),
++              reason: '$size $tooltip 被挤出右边缘');
++          expect(rect.width, greaterThanOrEqualTo(32), reason: '$size $tooltip');
++          expect(rect.height, greaterThanOrEqualTo(32), reason: '$size $tooltip');
++        }
++      }
++      store.dispose();
++    }
++  });
++
++  test('store 的逐文件动作 POST 到对应接口并刷新 backup', () async {
++    final api = _FakeApi();
++    final store = AppStore(api: api)
++      ..backup = backupWith(const [], plan: 100, remaining: 40);
++
++    await store.pauseBackupFile('/备份/照片/a.jpg');
++    expect(api.calls.single.$1, '/api/backup/file/pause');
++    expect(api.calls.single.$2, {'remote': '/备份/照片/a.jpg'});
++    // 接口返回的整份状态（含 plan / remaining）直接生效。
++    expect(store.backup.plan, 1000);
++    expect(store.backup.remaining, 900);
++
++    api.calls.clear();
++    await store.resumeBackupFile('/备份/照片/a.jpg');
++    expect(api.calls.single.$1, '/api/backup/file/resume');
++    expect(api.calls.single.$2, {'remote': '/备份/照片/a.jpg'});
++
++    api.calls.clear();
++    await store.cancelBackupFile('/备份/照片/a.jpg');
++    expect(api.calls.single.$1, '/api/backup/file/cancel');
++    expect(api.calls.single.$2, {'remote': '/备份/照片/a.jpg'});
++
++    // 失败按 run 的约定变成一条错误提示，不抛到界面。
++    api.fail = ApiException('这个文件已经不在备份里了', 409);
++    await store.cancelBackupFile('/备份/照片/a.jpg');
++    expect(store.toasts.last.level, 'error');
++    expect(store.toasts.last.text, '这个文件已经不在备份里了');
++    store.dispose();
++  });
++
++  testWidgets('卡片显示「剩余 N 项」，plan 为 0 或没有剩余时不显示', (tester) async {
++    await pumpCard(
++      tester,
++      backupWith(const [], plan: 100, remaining: 58),
++      onTap: true,
++    );
++    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
++    expect(find.text('剩余 58 项'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++
++    // 360dp 的手机上「已处理 … · 剩余 N 项 · 查看传输」也排得下。
++    await pumpCard(
++      tester,
++      backupWith(const [], plan: 100, remaining: 58),
++      onTap: true,
++      size: const Size(360, 800),
++    );
++    expect(find.text('剩余 58 项'), findsOneWidget);
++    expect(find.text('查看传输'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++
++    // 还在扫描（plan 为 0）或者已经做完（remaining 为 0）：不写这一项。
++    await pumpCard(tester, backupWith(const [], plan: 0, remaining: 58));
++    expect(find.textContaining('剩余'), findsNothing);
++
++    await pumpCard(tester, backupWith(const [], plan: 100, remaining: 0));
++    expect(find.textContaining('剩余'), findsNothing);
++    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
++  });
++
++  test('BackupStatus 解析 plan / remaining 和 paused / canceled 状态', () {
++    final s = BackupStatus.fromJson(const {
++      'running': true,
++      'plan': 120,
++      'remaining': 37,
++      'files': [
++        {'file': 'a.jpg', 'remote': '/备份/a.jpg', 'state': 'paused', 'note': '已暂停'},
++        {'file': 'b.jpg', 'remote': '/备份/b.jpg', 'state': 'canceled', 'note': '已取消上传'},
++      ],
++    });
++    expect(s.plan, 120);
++    expect(s.remaining, 37);
++    expect(s.files[0].state, 'paused');
++    expect(s.files[0].note, '已暂停');
++    expect(s.files[1].state, 'canceled');
++    expect(s.files[1].note, '已取消上传');
++
++    // 老后端没有这两个字段：默认 0，界面据此不显示「剩余 N 项」。
++    final old = BackupStatus.fromJson(const {'running': true});
++    expect(old.plan, 0);
++    expect(old.remaining, 0);
++    expect(const BackupStatus().plan, 0);
++    expect(const BackupStatus().remaining, 0);
++  });
++}
