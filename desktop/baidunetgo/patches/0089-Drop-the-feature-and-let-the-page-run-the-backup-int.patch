@@ -1,0 +1,5141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 11:12:51 +0800
+Subject: [PATCH] =?UTF-8?q?Drop=20the=20=E6=8C=82=E8=BD=BD=20feature=20and?=
+ =?UTF-8?q?=20let=20the=20=E4=BC=A0=E8=BE=93=20page=20run=20the=20backup:?=
+ =?UTF-8?q?=20internal/cloudfs,=20the=20/api/mounts=20routes,=20settings.m?=
+ =?UTF-8?q?ounts=20and=20both=20mount=20pages=20go=20away=20(go-fuse=20wit?=
+ =?UTF-8?q?h=20them),=20while=20the=20backup=20card=20now=20shows=20the=20?=
+ =?UTF-8?q?run's=20total=20progress=20(percent,=20overall=20bar,=20?=
+ =?UTF-8?q?=E5=B7=B2=E5=A4=84=E7=90=86=20X=20/=20Y=20=E4=B8=AA=E6=96=87?=
+ =?UTF-8?q?=E4=BB=B6)=20with=20=E6=9A=82=E5=81=9C=20/=20=E7=BB=A7=E7=BB=AD?=
+ =?UTF-8?q?=20/=20=E5=81=9C=E6=AD=A2=20wired=20to=20the=20new=20POST=20/ap?=
+ =?UTF-8?q?i/backup/pause=20and=20/resume,=20which=20cancel=20the=20run=20?=
+ =?UTF-8?q?into=20BackupStatus.paused=20and=20start=20one=20fresh=20increm?=
+ =?UTF-8?q?ental=20run=20on=20resume,=20the=20run's=20bookkeeping=20never?=
+ =?UTF-8?q?=20clearing=20that=20flag=20so=20a=20finishing=20goroutine=20ca?=
+ =?UTF-8?q?nnot=20lose=20it=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                                |  16 +
+ app/app.go                                  |   4 -
+ app/backup.go                               | 107 +++-
+ app/backup_page.go                          |  23 +-
+ app/mount.go                                | 377 --------------
+ app/mount_page.go                           | 249 ---------
+ app/mount_test.go                           | 371 --------------
+ app/navicons.go                             |   8 -
+ app/session.go                              |   5 -
+ app/settings.go                             |  25 +-
+ app/shell.go                                |  20 -
+ app/transfers.go                            |  63 ++-
+ app/transfers_backup_pause_test.go          | 123 +++++
+ docs/FLUTTER.md                             |  28 +-
+ flutter/lib/core/api.dart                   |  42 +-
+ flutter/lib/core/models.dart                |  31 +-
+ flutter/lib/core/store.dart                 |  47 +-
+ flutter/lib/design/backup_status_card.dart  | 104 ++--
+ flutter/lib/design/shell.dart               |  12 -
+ flutter/lib/screens/backup.dart             |  22 +-
+ flutter/lib/screens/more.dart               |   8 +-
+ flutter/lib/screens/mounts.dart             | 165 ------
+ flutter/lib/screens/transfers.dart          |  10 +-
+ flutter/test/backup_pause_test.dart         | 205 ++++++++
+ flutter/test/backup_progress_jump_test.dart |  19 +-
+ go.mod                                      |   1 -
+ go.sum                                      |   6 -
+ internal/cloudfs/cache.go                   |  72 ---
+ internal/cloudfs/cache_test.go              |  94 ----
+ internal/cloudfs/cloudfs.go                 | 121 -----
+ internal/cloudfs/mount_linux.go             | 536 --------------------
+ internal/cloudfs/mount_linux_test.go        | 528 -------------------
+ internal/cloudfs/mount_other.go             |  20 -
+ internal/cloudfs/mount_other_test.go        |  39 --
+ internal/service/backup.go                  | 153 +++++-
+ internal/service/backup_pause_test.go       | 209 ++++++++
+ internal/service/mounts.go                  | 184 -------
+ internal/service/mounts_test.go             |  44 --
+ internal/service/service.go                 |   2 -
+ internal/service/settings.go                |  19 +-
+ internal/webapi/server.go                   |  89 +---
+ 41 files changed, 1033 insertions(+), 3168 deletions(-)
+ delete mode 100644 app/mount.go
+ delete mode 100644 app/mount_page.go
+ delete mode 100644 app/mount_test.go
+ create mode 100644 app/transfers_backup_pause_test.go
+ delete mode 100644 flutter/lib/screens/mounts.dart
+ create mode 100644 flutter/test/backup_pause_test.dart
+ delete mode 100644 internal/cloudfs/cache.go
+ delete mode 100644 internal/cloudfs/cache_test.go
+ delete mode 100644 internal/cloudfs/cloudfs.go
+ delete mode 100644 internal/cloudfs/mount_linux.go
+ delete mode 100644 internal/cloudfs/mount_linux_test.go
+ delete mode 100644 internal/cloudfs/mount_other.go
+ delete mode 100644 internal/cloudfs/mount_other_test.go
+ create mode 100644 internal/service/backup_pause_test.go
+ delete mode 100644 internal/service/mounts.go
+ delete mode 100644 internal/service/mounts_test.go
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ea32264..f81e63b 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,15 @@
+ 
+ ### 新增
+ 
++- 备份可以暂停和继续（桌面与 Flutter）：备份跑起来时按钮区是「暂停」+「停止」，
++  暂停后变「继续」+「停止」，卡片上提示「备份已暂停，已上传的文件不会重复」。
++  核心新增 `POST /api/backup/pause` 与 `POST /api/backup/resume`，并把
++  `BackupStatus.paused` 一起推给界面；备份引擎是增量的，继续就是再起一次运行，
++  只有暂停时正在传的那个文件要重传一遍。运行收尾从不清 `paused`，所以「取消后
++  协程才结束」不会把暂停状态冲掉。
++- 传输页的备份卡片改为显示**整个备份的总进度**：大号百分比、整体进度条、
++  `已处理 X / Y 个文件` 与上传 / 跳过 / 失败计数，右侧是「暂停 / 继续」和
++  「停止」；当前正在传的那个文件只留作底部一行小字。
+ - 「传输」页列出备份正在上传的每一个文件：备份自己的上传不经过传输队列，以前
+   传输页只显示一张「备份进行中」卡片（卡片只写当前那一个文件）。核心现在把正在
+   上传的文件列表一起推给界面（`/api/backup` 与 `backup` 事件新增 `files`：文件夹、
+@@ -107,6 +116,13 @@
+ - 不再在窗口获得焦点或登录时自动读取剪贴板，避免剪贴板所有者无响应时 GTK 的同步读取卡住主线程；分享链接改由文件工具栏的链接按钮或 Cmd-V 显式读取。
+ - 上传大量小文件时，合并同一目录的完成刷新（约 500 毫秒内一次）与后台完成通知（2 秒内合成一条），并停止空闲时每秒重绘图表和失焦窗口的定时目录刷新，减少界面无响应。
+ 
++### 改进
++
++- 移除「挂载」功能（桌面与 Flutter）：删掉侧栏「挂载」页、更多页里的那一段、
++  `internal/cloudfs` 的 FUSE 实现、`/api/mounts` 与 `/api/mounts/action`、
++  `settings.mounts` 配置项，`go.mod` 里的 `go-fuse` 依赖也一并去掉。旧的
++  `settings.json` 里即使还留着 `mounts` 键也会被忽略，不影响其它设置。
++
+ ## [0.10.0] - 2026-12-02
+ 
+ ### 改进
+diff --git a/app/app.go b/app/app.go
+index fe8af39..a31a446 100644
+--- a/app/app.go
++++ b/app/app.go
+@@ -75,7 +75,6 @@ type App struct {
+ 	xfer         *transfer.Manager
+ 	updates      updateState // the settings page's 更新 section
+ 	backup       backupState // the settings page's 备份 section and its runs (backup.go)
+-	mount        mountState  // the 挂载 page's mounts and their state (mount.go)
+ 	stream       *stream.Server
+ 	tuning       bool   // measuring download speeds
+ 	tuneErr      string // why the last measurement failed
+@@ -226,9 +225,6 @@ func (a *App) Shutdown() {
+ 	// A backup under way is canceled: its state is a cache, and the next
+ 	// launch backs up whatever it did not send.
+ 	a.stopBackup()
+-	// Mounts go down with the app: a FUSE mount whose server is gone
+-	// would hang every app that opens it until it is unmounted.
+-	a.stopMounts()
+ }
+ 
+ // update runs fn on the UI thread and redraws, from any goroutine. Without
+diff --git a/app/backup.go b/app/backup.go
+index 0ba7d3d..f51613c 100644
+--- a/app/backup.go
++++ b/app/backup.go
+@@ -123,13 +123,22 @@ func (b backupClient) Upload(ctx context.Context, local, remote string, progress
+ 
+ // backupState is the 备份 section's state and the run under way.
+ type backupState struct {
+-	running  bool               // a run goes on now
+-	cancel   context.CancelFunc // stops that run
+-	progress backup.Progress    // the latest report of it
+-	timer    *time.Timer        // the next automatic run, nil for none
+-	next     time.Time          // when that timer fires, zero for none
+-	loaded   bool               // backup-state.json was read
+-	st       *backup.State      // what was backed up, as the engine keeps it
++	running bool // a run goes on now
++	// paused marks a run the user paused: it was canceled, but the engine's
++	// state keeps what it uploaded, so 继续 starts a fresh run that skips
++	// those files and sends again only the one that was in flight.
++	paused bool
++	// finishing marks a paused run whose goroutine has not reported yet.
++	// 继续 then waits for it (pendingResume) instead of starting a second
++	// run over the same engine state.
++	finishing     bool
++	pendingResume bool
++	cancel        context.CancelFunc // stops that run
++	progress      backup.Progress    // the latest report of it
++	timer         *time.Timer        // the next automatic run, nil for none
++	next          time.Time          // when that timer fires, zero for none
++	loaded        bool               // backup-state.json was read
++	st            *backup.State      // what was backed up, as the engine keeps it
+ 	// launchPending marks that backup-state.json was read at launch: the
+ 	// first timer arranged afterwards runs soon after the app opens, even
+ 	// when the last run is recent. It is consumed once, by the first timer
+@@ -853,6 +862,7 @@ func (a *App) startBackup(manual bool) bool {
+ 	// when it finishes.
+ 	a.stopBackupTimer()
+ 	a.backup.running, a.backup.cancel = true, cancel
++	a.backup.paused = false
+ 	a.backup.progress = backup.Progress{}
+ 	a.backup.reset()
+ 
+@@ -1030,7 +1040,17 @@ func (b *backupState) files(now time.Time) []backupFile {
+ func (a *App) finishedBackup(s *session, cfg backup.Config, res backup.Result, err error) {
+ 	b := &a.backup
+ 	b.running, b.cancel = false, nil
+-	b.progress = backup.Progress{}
++	b.finishing = false
++	// 继续 pressed while this run was still reporting waits for exactly
++	// this moment: a second run then starts over the same engine state.
++	pendingResume := b.pendingResume
++	b.pendingResume = false
++	// A paused run keeps its last report, so the transfers page still says
++	// how far it got while it waits for 继续; the flag itself is the
++	// user's, and the winding down leaves it alone.
++	if !b.paused {
++		b.progress = backup.Progress{}
++	}
+ 	b.reset()
+ 	// A run never leaves its conflict question behind: it was answered, the
+ 	// run was canceled, or it failed before asking.
+@@ -1064,6 +1084,8 @@ func (a *App) finishedBackup(s *session, cfg backup.Config, res backup.Result, e
+ 		return // signed out while it ran: the page is gone
+ 	}
+ 	switch {
++	case canceled && b.paused && !pendingResume:
++		a.toast("已暂停备份，已上传的文件不会重复", "")
+ 	case canceled:
+ 		a.toast("已取消备份", "")
+ 	case err != nil:
+@@ -1081,6 +1103,9 @@ func (a *App) finishedBackup(s *session, cfg backup.Config, res backup.Result, e
+ 		}
+ 		a.toast(msg, "success")
+ 	}
++	if pendingResume {
++		a.resumeBackup()
++	}
+ }
+ 
+ // backupErrorStrings turns what failed in a run into what the page and the
+@@ -1115,8 +1140,61 @@ func countBackupFiles(st *backup.State, local string) int {
+ // cancelBackup stops the run under way; the engine returns and its goroutine
+ // reports the cancellation.
+ func (a *App) cancelBackup() {
+-	if a.backup.cancel != nil {
+-		a.backup.cancel()
++	b := &a.backup
++	// 停止 gives up a paused run too, so the next run is a fresh one and
++	// the page no longer offers 继续 for it.
++	b.paused = false
++	if b.cancel != nil {
++		b.cancel()
++	}
++}
++
++// pauseBackup stops the run under way and remembers the pause: the files it
++// already uploaded stay in the state, so 继续 starts a fresh run that skips
++// them. It does nothing when no run is going on.
++func (a *App) pauseBackup() {
++	b := &a.backup
++	if !b.running {
++		return
++	}
++	b.paused = true
++	b.running = false
++	// A real run's goroutine is still out there: it reports through
++	// finishedBackup, and 继续 waits for that rather than walking the
++	// engine's state beside it.
++	b.finishing = b.cancel != nil
++	// Nothing of the stopped run is still on its way, and a conflict
++	// question it left open closes with it: the run that continues asks
++	// again if the files are still in question.
++	b.reset()
++	b.conflicts, b.conflictChoices, b.conflictReply = nil, nil, nil
++	b.conflictOpen = false
++	// No automatic run comes due while the backup stays paused.
++	a.stopBackupTimer()
++	if b.cancel != nil {
++		b.cancel()
++	}
++}
++
++// resumeBackup carries a paused run on: a fresh run over the configured
++// folders, which skips what the paused one uploaded and sends again only the
++// file that was in flight.
++func (a *App) resumeBackup() {
++	b := &a.backup
++	if b.running {
++		return
++	}
++	if b.finishing {
++		// The paused run's goroutine has not finished reporting: the run
++		// that continues starts from there, on the UI thread.
++		b.pendingResume = true
++		return
++	}
++	b.paused = false
++	if !a.startBackup(true) {
++		// It could not start (no folder, a missing passphrase…): the pause
++		// stays, and what stands in the way has been said.
++		b.paused = true
+ 	}
+ }
+ 
+@@ -1256,7 +1334,7 @@ func (a *App) removeBackupFolder(i int) {
+ // the last run; a timer already set is replaced. It runs on the UI thread.
+ func (a *App) restartBackupTimer() {
+ 	a.stopBackupTimer()
+-	if a.sess == nil || !a.settings.Backup.Auto || a.backup.running {
++	if a.sess == nil || !a.settings.Backup.Auto || a.backup.running || a.backup.paused {
+ 		return
+ 	}
+ 	iv := a.settings.backupInterval()
+@@ -1302,6 +1380,10 @@ func (a *App) stopBackupTimer() {
+ // and quitting do.
+ func (a *App) stopBackup() {
+ 	a.stopBackupTimer()
++	// Signing out or quitting gives up a paused run too: 继续 belongs to
++	// the account the backup was made for.
++	a.backup.paused = false
++	a.backup.pendingResume = false
+ 	if a.backup.cancel != nil {
+ 		a.backup.cancel()
+ 	}
+@@ -1344,6 +1426,9 @@ func (a *App) backupStatus() string {
+ 		done := p.Uploaded + p.Skipped + p.Failed
+ 		return "正在备份 " + name + "（" + itoa(pct) + "%）· " + itoa(done) + "/" + itoa(p.Files) + " 个文件"
+ 	}
++	if b.paused {
++		return "备份已暂停，已上传的文件不会重复"
++	}
+ 	if b.lastErr != "" {
+ 		return b.lastErr
+ 	}
+diff --git a/app/backup_page.go b/app/backup_page.go
+index fdfe9bd..3745d6e 100644
+--- a/app/backup_page.go
++++ b/app/backup_page.go
+@@ -289,14 +289,24 @@ func (a *App) backupPasswordRow(c *ui.Context, t *ui.Theme, p *palette, s *setti
+ 	})
+ }
+ 
+-// backupRunRow is the 立即备份 button, which turns into 取消 while a run goes
+-// on, with what the run is doing or what the last one did beside it, and the
+-// way to the last run's errors.
++// backupRunRow is the 立即备份 button, which turns into 暂停 and 停止 while a
++// run goes on and into 继续 and 停止 while it is paused, with what the run is
++// doing or what the last one did beside it, and the way to its errors.
+ func (a *App) backupRunRow(c *ui.Context, t *ui.Theme, p *palette, s *settings, b *backupState) {
+ 	settingRow(c, t, p, "备份状态", "", a.backupStatus(), func() {
+ 		switch {
+ 		case b.running:
+-			if pill(c, t, p, "square", "取消", false).Clicked() {
++			if pill(c, t, p, "pause", "暂停", false).Clicked() {
++				a.pauseBackup()
++			}
++			if pill(c, t, p, "square", "停止", false).Clicked() {
++				a.cancelBackup()
++			}
++		case b.paused:
++			if pill(c, t, p, "play", "继续", true).Clicked() {
++				a.resumeBackup()
++			}
++			if pill(c, t, p, "square", "停止", false).Clicked() {
+ 				a.cancelBackup()
+ 			}
+ 		default:
+@@ -311,8 +321,9 @@ func (a *App) backupRunRow(c *ui.Context, t *ui.Theme, p *palette, s *settings,
+ 		}
+ 	})
+ 	// A run reports the bytes of its current file as it sends them: a slim bar
+-	// under the row follows them smoothly rather than the status jumping.
+-	if b.running && b.progress.Files > 0 {
++	// under the row follows them smoothly rather than the status jumping. A
++	// paused run keeps the bar where it stopped.
++	if (b.running || b.paused) && b.progress.Files > 0 {
+ 		pr := b.progress
+ 		frac := float32(0)
+ 		if pr.Total > 0 {
+diff --git a/app/mount.go b/app/mount.go
+deleted file mode 100644
+index 228db4e..0000000
+--- a/app/mount.go
++++ /dev/null
+@@ -1,377 +0,0 @@
+-package app
+-
+-// The 挂载 page and the mounts behind it: each configured netdisk folder
+-// is shown as a local directory by internal/cloudfs — Linux, FUSE, pure Go
+-// and read-only in version 1. Mounting runs on a goroutine; the page only
+-// reads state, so every result comes back through a.update.
+-
+-import (
+-	"context"
+-	"errors"
+-	"log"
+-	"net/url"
+-	"path"
+-	"strings"
+-	"time"
+-
+-	"github.com/egoist/mygo"
+-	"github.com/egoist/mygo/ui"
+-
+-	"github.com/pengstem/baidunetgo/internal/baidu"
+-	"github.com/pengstem/baidunetgo/internal/cloudfs"
+-	"github.com/pengstem/baidunetgo/internal/remote"
+-)
+-
+-// mountState is what the 挂载 page shows: the mounts this session has up,
+-// the errors of the last tries, and the 添加挂载 dialog's fields. The
+-// configured mounts themselves stay in settings.Mounts.
+-type mountState struct {
+-	active map[string]*activeMount // mounted now, by cleaned local path
+-	errs   map[string]string       // why the last mount or unmount of a path failed
+-	busy   map[string]bool         // a mount or unmount is under way
+-	// gen counts sign-outs and quits. A mount that finishes after one is
+-	// taken down unseen rather than shown as belonging to the next
+-	// session: its source may already be another account's.
+-	gen uint64
+-	// checked and sysErr cache the one check of whether this system can
+-	// mount at all, which the page shows as a warning (mount_page.go).
+-	checked bool
+-	sysErr  string
+-	adding  bool // the 添加挂载 dialog is open
+-	form    mountForm
+-}
+-
+-// activeMount is one mount of this session.
+-type activeMount struct {
+-	spec mountSpec
+-	fs   mountHandle
+-}
+-
+-// mountForm is the 添加挂载 dialog's fields.
+-type mountForm struct {
+-	remote string // netdisk folder
+-	local  string // local mount point
+-	auto   bool   // mount again when the app signs in
+-	err    string // why 添加 was refused
+-}
+-
+-// ensure makes the state's maps, which a zero mountState does not have.
+-func (st *mountState) ensure() {
+-	if st.active == nil {
+-		st.active = map[string]*activeMount{}
+-	}
+-	if st.errs == nil {
+-		st.errs = map[string]string{}
+-	}
+-	if st.busy == nil {
+-		st.busy = map[string]bool{}
+-	}
+-}
+-
+-// mountHandle is what a mounted filesystem must offer: cloudfs.Filesystem
+-// in the app, and a stand-in in tests.
+-type mountHandle interface {
+-	Unmount() error
+-	Done() <-chan struct{}
+-}
+-
+-// mountFS is cloudfs.Mount behind a variable, so tests can make a mount
+-// fail without /dev/fuse or stand a pretend mount in for a real one.
+-var mountFS = func(point string, src cloudfs.Source, opts cloudfs.Options) (mountHandle, error) {
+-	return cloudfs.Mount(point, src, opts)
+-}
+-
+-// mountPickDir asks for the local directory to mount on; a variable so
+-// tests can stand in for the native chooser, which opens a window of its
+-// own. It runs on a goroutine.
+-var mountPickDir = func(a *App) (string, error) {
+-	dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+-		Parent:            a.win,
+-		Title:             "选择挂载点",
+-		Directory:         true,
+-		CreateDirectories: true,
+-	})
+-	if err != nil || len(dirs) == 0 {
+-		return "", err
+-	}
+-	return dirs[0], nil
+-}
+-
+-// baiduSource adapts the signed-in client to cloudfs.Source.
+-type baiduSource struct {
+-	client *baidu.Client
+-}
+-
+-// List is the netdisk folder listing, in the form the filesystem wants.
+-func (s baiduSource) List(ctx context.Context, dir string) ([]cloudfs.Entry, error) {
+-	files, err := s.client.List(ctx, dir, baidu.Order{By: "name"})
+-	if err != nil {
+-		return nil, err
+-	}
+-	entries := make([]cloudfs.Entry, 0, len(files))
+-	for _, f := range files {
+-		entries = append(entries, cloudfs.Entry{
+-			Name:  f.Name,
+-			Size:  f.Size,
+-			IsDir: f.IsDir,
+-			MTime: time.Unix(f.Mtime, 0),
+-		})
+-	}
+-	return entries, nil
+-}
+-
+-// Open returns a reader over the whole file. remote.File fetches 512 KB
+-// chunks with ReadAt, and every request is a bounded byte range, which is
+-// what the download hosts serve; it also asks for a fresh link when one
+-// expires, which a mount that stays up for hours needs.
+-func (s baiduSource) Open(ctx context.Context, path string, size int64) (cloudfs.Reader, error) {
+-	return remote.Open(ctx, s.client, baidu.Expired, path, size), nil
+-}
+-
+-// mountSpecIndex is where the configured mount for local sits, -1 if none.
+-func (a *App) mountSpecIndex(local string) int {
+-	local = cleanLocal(local)
+-	for i, s := range a.settings.Mounts {
+-		if cleanLocal(s.Local) == local {
+-			return i
+-		}
+-	}
+-	return -1
+-}
+-
+-// mountNow starts mounting spec on a goroutine. The page shows 挂载中…
+-// until a.update brings the result or the error back.
+-func (a *App) mountNow(spec mountSpec) {
+-	st := &a.mount
+-	st.ensure()
+-	local := cleanLocal(spec.Local)
+-	if local == "" || st.busy[local] || st.active[local] != nil {
+-		return
+-	}
+-	if a.sess == nil {
+-		st.errs[local] = "尚未登录，无法挂载"
+-		return
+-	}
+-	st.busy[local] = true
+-	delete(st.errs, local)
+-	gen := st.gen
+-	src := baiduSource{a.sess.client}
+-	remoteRoot := spec.Remote
+-	go func() {
+-		// Read the folder once before mounting: FUSE would otherwise
+-		// show an empty directory for a path that is not there, and the
+-		// user would have no idea why.
+-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+-		_, err := src.List(ctx, remoteRoot)
+-		cancel()
+-		var fsys mountHandle
+-		if err == nil {
+-			fsys, err = mountFS(local, src, cloudfs.Options{Root: remoteRoot})
+-		}
+-		a.update(func() {
+-			st := &a.mount
+-			delete(st.busy, local)
+-			if err != nil {
+-				st.errs[local] = err.Error()
+-				a.toast("挂载失败："+err.Error(), "error")
+-				return
+-			}
+-			if st.gen != gen || a.mountSpecIndex(local) < 0 {
+-				// Signed out, or the mount was removed, while it came
+-				// up: take it down rather than leave it behind.
+-				go func() {
+-					if err := fsys.Unmount(); err != nil {
+-						log.Printf("mount: %v", err)
+-					}
+-				}()
+-				return
+-			}
+-			st.active[local] = &activeMount{spec: spec, fs: fsys}
+-			delete(st.errs, local)
+-			a.toast("已挂载只读："+dirLabel(remoteRoot), "success")
+-			go a.watchMount(local, fsys)
+-		})
+-	}()
+-}
+-
+-// watchMount forgets a mount that ended without the app asking — fusermount
+-// run by hand, or a server that died — so the page offers 挂载 again
+-// instead of believing a mount that is gone.
+-func (a *App) watchMount(local string, fsys mountHandle) {
+-	<-fsys.Done()
+-	a.update(func() {
+-		st := &a.mount
+-		if am := st.active[local]; am != nil && am.fs == fsys {
+-			delete(st.active, local)
+-		}
+-	})
+-}
+-
+-// unmountMount takes one mount down on a goroutine. The mount stays listed
+-// while it goes, the page showing 卸载中…, because it is still mounted.
+-func (a *App) unmountMount(local string) {
+-	st := &a.mount
+-	st.ensure()
+-	local = cleanLocal(local)
+-	am := st.active[local]
+-	if am == nil || st.busy[local] {
+-		return
+-	}
+-	st.busy[local] = true
+-	go func() {
+-		err := am.fs.Unmount()
+-		a.update(func() {
+-			st := &a.mount
+-			delete(st.busy, local)
+-			if err != nil {
+-				st.errs[local] = err.Error()
+-				a.toast("卸载失败："+err.Error(), "error")
+-				return
+-			}
+-			if st.active[local] == am {
+-				delete(st.active, local)
+-			}
+-			delete(st.errs, local)
+-		})
+-	}()
+-}
+-
+-// addMount adds the 添加挂载 dialog's mount and mounts it at once: adding
+-// it is the user asking for it, while 自动挂载 only says it comes back
+-// after the next sign-in.
+-func (a *App) addMount() {
+-	st := &a.mount
+-	f := &st.form
+-	remote, err := cleanMountRemote(f.remote)
+-	if err != nil {
+-		f.err = err.Error()
+-		return
+-	}
+-	local := cleanLocal(f.local)
+-	if f.local == "" {
+-		f.err = "请选择本地文件夹"
+-		return
+-	}
+-	if a.mountSpecIndex(local) >= 0 {
+-		f.err = "这个本地文件夹已经有一个挂载了"
+-		return
+-	}
+-	spec := mountSpec{Remote: remote, Local: local, ReadOnly: true, Auto: f.auto}
+-	a.settings.Mounts = append(a.settings.Mounts, spec)
+-	a.saveMounts()
+-	st.adding = false
+-	st.form = mountForm{}
+-	a.toast("已添加挂载："+dirLabel(remote), "success")
+-	a.mountNow(spec)
+-}
+-
+-// removeMount forgets a configured mount and takes it down if it is up.
+-func (a *App) removeMount(local string) {
+-	local = cleanLocal(local)
+-	i := a.mountSpecIndex(local)
+-	if i < 0 {
+-		return
+-	}
+-	a.unmountMount(local) // a no-op when it is not mounted
+-	a.settings.Mounts = append(a.settings.Mounts[:i], a.settings.Mounts[i+1:]...)
+-	a.saveMounts()
+-	st := &a.mount
+-	delete(st.errs, local)
+-	a.toast("已移除挂载", "success")
+-}
+-
+-// saveMounts keeps the configured mounts and says when it cannot.
+-func (a *App) saveMounts() {
+-	if err := a.settings.save(); err != nil {
+-		a.toast("无法保存挂载设置："+err.Error(), "error")
+-	}
+-}
+-
+-// startAutoMounts mounts the specs marked 自动挂载, after sign-in.
+-func (a *App) startAutoMounts() {
+-	if !cloudfs.Supported() || a.sess == nil {
+-		return
+-	}
+-	for _, spec := range a.settings.Mounts {
+-		if spec.Auto {
+-			a.mountNow(spec)
+-		}
+-	}
+-}
+-
+-// stopMounts takes every mount down, synchronously, so signing out and
+-// quitting never leave a dead mount behind. It runs on the main thread: a
+-// sign-out must not leave the next account's window over the old mount.
+-// A mount that finishes after it is invalidated by gen and taken down on
+-// its own.
+-func (a *App) stopMounts() {
+-	st := &a.mount
+-	st.ensure()
+-	for local, am := range st.active {
+-		if err := am.fs.Unmount(); err != nil {
+-			log.Printf("mount %s: %v", local, err)
+-		}
+-	}
+-	// Keep the generation so a mount still starting is invalidated.
+-	gen := st.gen + 1
+-	*st = mountState{gen: gen}
+-}
+-
+-// openMountDir shows the mount point in the file manager.
+-func (a *App) openMountDir(c *ui.Context, local string) {
+-	// A file URL, escaped for spaces and Chinese, so the desktop opens
+-	// the folder itself rather than mistaking the path for something else.
+-	u := url.URL{Scheme: "file", Path: local}
+-	c.OpenURL(u.String())
+-}
+-
+-// cleanMountRemote normalizes a netdisk path: absolute, "/" for the whole
+-// netdisk, no trailing slash and no "." or "..".
+-func cleanMountRemote(p string) (string, error) {
+-	p = strings.TrimSpace(p)
+-	if p == "" {
+-		return "/", nil
+-	}
+-	if !strings.HasPrefix(p, "/") {
+-		p = "/" + p
+-	}
+-	p = path.Clean(p)
+-	if strings.ContainsRune(p, 0) {
+-		return "", errors.New("网盘路径不合法")
+-	}
+-	return p, nil
+-}
+-
+-// mountsAvailable checks whether this system can mount at all, for the
+-// dialog and the page, without trying a mount.
+-func mountsAvailable() error {
+-	if !cloudfs.Supported() {
+-		return cloudfs.ErrUnsupported
+-	}
+-	return nil
+-}
+-
+-// openMountDialog opens 添加挂载 with empty fields. It runs on the main
+-// thread, from the page's button or the title bar's.
+-func (a *App) openMountDialog() {
+-	if mountsAvailable() != nil {
+-		return
+-	}
+-	st := &a.mount
+-	st.ensure()
+-	st.form = mountForm{remote: "/", auto: true}
+-	st.adding = true
+-}
+-
+-// pickMountDir opens the native directory chooser for the dialog's mount
+-// point and fills it in through a.update, since the chooser runs on a
+-// goroutine.
+-func (a *App) pickMountDir() {
+-	go func() {
+-		dir, err := mountPickDir(a)
+-		if err != nil || dir == "" {
+-			return
+-		}
+-		a.update(func() { a.mount.form.local = cleanLocal(dir) })
+-	}()
+-}
+diff --git a/app/mount_page.go b/app/mount_page.go
+deleted file mode 100644
+index d20cd3e..0000000
+--- a/app/mount_page.go
++++ /dev/null
+@@ -1,249 +0,0 @@
+-package app
+-
+-// The 挂载 page: the configured netdisk folders mounted as local
+-// directories, their state, and the form that adds one. The mounts behind
+-// it are in mount.go. Version 1 is read-only, and only Linux has it.
+-
+-import (
+-	"github.com/egoist/mygo/ui"
+-
+-	"github.com/pengstem/baidunetgo/internal/cloudfs"
+-)
+-
+-// mountsPage is the page of mounted netdisk folders.
+-func (a *App) mountsPage(c *ui.Context, t *ui.Theme, p *palette) {
+-	st := &a.mount
+-	st.ensure()
+-	// Whether this system can mount at all is checked once: the answer
+-	// only changes when someone installs FUSE, and Check stats /dev/fuse
+-	// and the helper.
+-	if !st.checked {
+-		st.checked = true
+-		if err := cloudfs.Check(); err != nil {
+-			st.sysErr = err.Error()
+-		}
+-	}
+-	ui.Scroll(c).Grow(1).Padding(12, 24, 40).Children(func() {
+-		ui.Column(c).FillWidth().MaxWidth(680).Margin(0, ui.Auto).Gap(24).Children(func() {
+-			a.mountIntro(c, t, p)
+-			a.mountWarning(c, t, p)
+-			a.mountList(c, t, p)
+-		})
+-	})
+-	a.mountDialog(c, t, p)
+-}
+-
+-// mountIntro explains what a mount is and that it is read-only.
+-func (a *App) mountIntro(c *ui.Context, t *ui.Theme, p *palette) {
+-	panel := group(c, p).Padding(14).Gap(8)
+-	panel.Children(func() {
+-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+-			tile := ui.Box(c).Size(32, 32).Radius(8).Background(t.Accent.Alpha(0.12)).Center()
+-			tile.Children(func() { ui.Icon(c, icon("hard-drive")).FontSize(18).TextColor(t.Accent) })
+-			ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+-					ui.Text(c, "把网盘文件夹挂到本机").FontSize(13).FontWeight(600)
+-					chip(c, "只读", t.Accent)
+-					if !cloudfs.Supported() {
+-						chip(c, "仅 Linux", t.TextMuted)
+-					}
+-				})
+-				ui.Text(c, "文件管理器和其他应用可以直接浏览、打开、复制网盘里的文件，不必先下载到别处。").
+-					FontSize(11).TextColor(t.TextMuted)
+-			})
+-		})
+-		ui.Text(c, "只读挂载：不能在本机修改、删除或新建文件，要改动请在「我的文件」里操作。挂载点必须是空文件夹；目录列表有几秒的缓存。").
+-			FontSize(11).TextColor(p.Faint)
+-	})
+-}
+-
+-// mountWarning says why this system cannot mount, before a 挂载 button
+-// would fail: no FUSE, or a platform that has no mount at all.
+-func (a *App) mountWarning(c *ui.Context, t *ui.Theme, p *palette) {
+-	if cloudfs.Supported() {
+-		if a.mount.sysErr == "" {
+-			return
+-		}
+-		row := ui.Row(c).Padding(10, 12).Gap(10).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.08))
+-		row.Children(func() {
+-			ui.Icon(c, icon("triangle-alert")).FontSize(17).TextColor(t.Danger)
+-			ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+-				ui.Text(c, "这台电脑暂时不能挂载").FontWeight(600)
+-				ui.Text(c, a.mount.sysErr).FontSize(11).TextColor(t.TextMuted)
+-			})
+-		})
+-		return
+-	}
+-	// Not Linux: the page says so where the mounts would be.
+-	panel := group(c, p).Padding(16).Gap(6)
+-	panel.Children(func() {
+-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+-			ui.Icon(c, icon("triangle-alert")).FontSize(18).TextColor(t.Warning)
+-			ui.Text(c, "仅 Linux 支持挂载").FontWeight(600)
+-		})
+-		ui.Text(c, "Windows 和 macOS 上还没有 FUSE 挂载。配置的挂载会保留，在 Linux 上打开时仍然有效。").
+-			FontSize(11).TextColor(t.TextMuted)
+-	})
+-}
+-
+-// mountList is the configured mounts, one row each, and the button that
+-// adds another.
+-func (a *App) mountList(c *ui.Context, t *ui.Theme, p *palette) {
+-	section(c, t, p, "挂载列表", func() {
+-		specs := append([]mountSpec(nil), a.settings.Mounts...) // rows must not leave while walked
+-		if len(specs) == 0 {
+-			ui.Row(c).MinHeight(44).Padding(8, 0).Children(func() {
+-				ui.Text(c, "还没有挂载。添加一个网盘文件夹，它就会出现在本机。").
+-					FontSize(11).TextColor(t.TextMuted)
+-			})
+-		}
+-		for _, spec := range specs {
+-			a.mountRow(c, t, p, spec)
+-		}
+-		if cloudfs.Supported() {
+-			ui.Row(c).MinHeight(44).Padding(8, 0).Children(func() {
+-				if pill(c, t, p, "folder-plus", "添加挂载…", false).Clicked() {
+-					a.openMountDialog()
+-				}
+-			})
+-		}
+-	})
+-}
+-
+-// mountRow is one configured mount: what it mounts, where, its state, and
+-// the buttons that change it.
+-func (a *App) mountRow(c *ui.Context, t *ui.Theme, p *palette, spec mountSpec) {
+-	local := cleanLocal(spec.Local)
+-	st := &a.mount
+-	am := st.active[local]
+-	busy := st.busy[local]
+-	errText := st.errs[local]
+-	remote := spec.Remote
+-
+-	ui.Row(c).Key("mount:"+local).MinHeight(58).Padding(8, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+-		ui.Icon(c, icon("hard-drive")).FontSize(18).TextColor(p.Folder)
+-		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+-				name := dirLabel(remote)
+-				wholeOnHover(ui.Text(c, name).FontWeight(600).SingleLine().Shrink(1), name)
+-				chip(c, "只读", t.Accent)
+-				if spec.Auto {
+-					chip(c, "自动", t.TextMuted)
+-				}
+-			})
+-			ui.Text(c, remote+" → "+tildePath(local)).FontSize(11).TextColor(t.TextMuted).SingleLine().
+-				Tooltip(local)
+-			if errText != "" {
+-				ui.Text(c, errText).FontSize(11).TextColor(t.Danger)
+-			}
+-		})
+-
+-		status, color := a.mountStatus(t, local)
+-		chip(c, status, color)
+-
+-		if cloudfs.Supported() {
+-			switch {
+-			case am != nil && !busy:
+-				if pill(c, t, p, "", "卸载", false).Clicked() {
+-					a.unmountMount(local)
+-				}
+-			case am == nil && !busy:
+-				if pill(c, t, p, "", "挂载", true).Clicked() {
+-					a.mountNow(spec)
+-				}
+-			}
+-			open := iconButton(c, t, p, "folder-open", "打开目录")
+-			open.Disabled(am == nil || busy)
+-			if open.Clicked() {
+-				a.openMountDir(c, local)
+-			}
+-		}
+-		remove := iconButton(c, t, p, "trash-2", "移除")
+-		if remove.Hovered() {
+-			remove.TextColor(t.Danger)
+-		}
+-		if remove.Clicked() && !busy {
+-			a.removeMount(local)
+-		}
+-	})
+-}
+-
+-// mountStatus is a mount's state as a chip, and its color.
+-func (a *App) mountStatus(t *ui.Theme, local string) (string, ui.Color) {
+-	st := &a.mount
+-	am := st.active[local]
+-	switch {
+-	case st.busy[local] && am != nil:
+-		return "卸载中…", t.TextMuted
+-	case st.busy[local]:
+-		return "挂载中…", t.TextMuted
+-	case am != nil:
+-		return "已挂载", t.Success
+-	case st.errs[local] != "":
+-		return "挂载失败", t.Danger
+-	}
+-	return "未挂载", t.TextMuted
+-}
+-
+-// mountDialog is 添加挂载: the netdisk folder, the local mount point, and
+-// the switch that brings it back after the next sign-in. 只读 is fixed.
+-func (a *App) mountDialog(c *ui.Context, t *ui.Theme, p *palette) {
+-	st := &a.mount
+-	if !st.adding {
+-		return
+-	}
+-	f := &st.form
+-	ui.Modal(c, &st.adding, func() {
+-		dialogTitle(c, t, "添加挂载", "把一个网盘文件夹挂到本机的空文件夹上，只读")
+-		ui.Column(c).Gap(5).Children(func() {
+-			ui.Text(c, "网盘文件夹").FontSize(11).TextColor(t.TextMuted)
+-			ui.TextArea(c, &f.remote).Lines(1, 2).AutoFocus().Placeholder("/照片").FontSize(12).Label("网盘文件夹")
+-		})
+-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+-			ui.Column(c).Grow(1).Shrink(1).Gap(3).Children(func() {
+-				ui.Text(c, "本地文件夹").FontSize(11).TextColor(t.TextMuted)
+-				path := "未选择"
+-				if f.local != "" {
+-					path = tildePath(f.local)
+-				}
+-				ui.Text(c, path).FontSize(12).SingleLine()
+-			})
+-			if pill(c, t, p, "folder-open", "选择…", false).Clicked() {
+-				a.pickMountDir()
+-			}
+-		})
+-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+-			chip(c, "只读", t.Accent)
+-			ui.Text(c, "挂载总是只读：不能在本机修改、删除或新建网盘文件。").FontSize(11).TextColor(t.TextMuted)
+-		})
+-		auto := f.auto
+-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+-			if ui.Switch(c, &auto).Label("启动时自动挂载").Changed() {
+-				f.auto = auto
+-			}
+-			ui.Text(c, "启动时自动挂载").FontSize(12)
+-		})
+-		ui.Text(c, "应用退出或退出登录时会自动卸载。").FontSize(11).TextColor(t.TextMuted)
+-		if f.err != "" {
+-			ui.Text(c, f.err).TextColor(t.Danger).Transition(rowEnter)
+-		}
+-		ui.Row(c).Gap(8).Justify(ui.End).Margin(4, 0, 0).Children(func() {
+-			if pill(c, t, p, "", "取消", false).Clicked() {
+-				st.adding = false
+-			}
+-			if pill(c, t, p, "hard-drive", "添加挂载", true).Clicked() {
+-				a.addMount()
+-			}
+-		})
+-	})
+-}
+-
+-// mountsToolbar is the 挂载 page's control in the title bar.
+-func (a *App) mountsToolbar(c *ui.Context, t *ui.Theme, p *palette) {
+-	if !cloudfs.Supported() {
+-		return
+-	}
+-	if pill(c, t, p, "plus", "添加挂载", true).Clicked() {
+-		a.openMountDialog()
+-	}
+-}
+diff --git a/app/mount_test.go b/app/mount_test.go
+deleted file mode 100644
+index 6dfff3e..0000000
+--- a/app/mount_test.go
++++ /dev/null
+@@ -1,371 +0,0 @@
+-package app
+-
+-import (
+-	"context"
+-	"encoding/json"
+-	"errors"
+-	"io"
+-	"os"
+-	"strings"
+-	"sync"
+-	"testing"
+-	"time"
+-
+-	"github.com/egoist/mygo"
+-
+-	"github.com/pengstem/baidunetgo/internal/baidu"
+-	"github.com/pengstem/baidunetgo/internal/cloudfs"
+-)
+-
+-// mountTestSettings keeps settings.json in a temporary folder, so these
+-// tests never read or write the user's own settings.
+-func mountTestSettings(t *testing.T) {
+-	t.Helper()
+-	dir := t.TempDir()
+-	mygo.App.SetPath(mygo.PathUserData, dir)
+-	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, "") })
+-}
+-
+-// fakeMount is a mounted filesystem that records its unmount, so the page
+-// and the lifecycle can be tested without /dev/fuse.
+-type fakeMount struct {
+-	mu        sync.Mutex
+-	point     string
+-	unmounted bool
+-	done      chan struct{}
+-}
+-
+-func newFakeMount(point string) *fakeMount {
+-	return &fakeMount{point: point, done: make(chan struct{})}
+-}
+-
+-func (f *fakeMount) Unmount() error {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	if !f.unmounted {
+-		f.unmounted = true
+-		close(f.done)
+-	}
+-	return nil
+-}
+-
+-func (f *fakeMount) Done() <-chan struct{} { return f.done }
+-
+-func (f *fakeMount) isUnmounted() bool {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	return f.unmounted
+-}
+-
+-// stubMountFS replaces the mount for one test.
+-func stubMountFS(t *testing.T, fn func(point string, src cloudfs.Source, opts cloudfs.Options) (mountHandle, error)) {
+-	t.Helper()
+-	old := mountFS
+-	mountFS = fn
+-	t.Cleanup(func() { mountFS = old })
+-}
+-
+-// savedSettings reads settings.json back from the test's data directory.
+-func savedSettings(t *testing.T) settings {
+-	t.Helper()
+-	data, err := os.ReadFile(settingsPath())
+-	if err != nil {
+-		t.Fatalf("settings not written: %v", err)
+-	}
+-	var s settings
+-	if err := json.Unmarshal(data, &s); err != nil {
+-		t.Fatalf("settings.json: %v", err)
+-	}
+-	return s
+-}
+-
+-// TestMountsPageAddsAndPersists drives the page's 添加挂载 dialog: the spec
+-// lands in settings.json, the mount is tried, and the failure shows on the
+-// row instead of the page waiting forever.
+-func TestMountsPageAddsAndPersists(t *testing.T) {
+-	mountTestSettings(t)
+-	a, tt, _ := signedIn(t)
+-	stubMountFS(t, func(string, cloudfs.Source, cloudfs.Options) (mountHandle, error) {
+-		return nil, errors.New("测试挂载失败")
+-	})
+-
+-	a.router.Push("/mounts")
+-	waitFor(t, tt, "把网盘文件夹挂到本机")
+-	tt.Advance(time.Second)
+-	if !tt.HasText("只读") {
+-		t.Errorf("no 只读 notice; texts %q", tt.Texts())
+-	}
+-	save(t, tt, "mounts-page")
+-
+-	// The title bar's button opens the dialog.
+-	if err := tt.Click("添加挂载"); err != nil {
+-		t.Fatal(err)
+-	}
+-	tt.Advance(100 * time.Millisecond)
+-	if !a.mount.adding {
+-		t.Fatal("the 添加挂载 dialog did not open")
+-	}
+-	save(t, tt, "mounts-dialog")
+-
+-	point := t.TempDir()
+-	a.mount.form.remote = "照片" // no leading slash: saved as /照片
+-	a.mount.form.local = point
+-	a.mount.form.auto = true
+-	a.addMount()
+-	tt.Advance(100 * time.Millisecond)
+-
+-	if a.mount.adding {
+-		t.Error("the dialog stayed open after adding")
+-	}
+-	if len(a.settings.Mounts) != 1 {
+-		t.Fatalf("mounts %+v", a.settings.Mounts)
+-	}
+-	spec := a.settings.Mounts[0]
+-	if spec.Remote != "/照片" || spec.Local != cleanLocal(point) {
+-		t.Errorf("spec %+v", spec)
+-	}
+-	if !spec.ReadOnly || !spec.Auto {
+-		t.Errorf("spec flags %+v, want read-only and automatic", spec)
+-	}
+-
+-	saved := savedSettings(t)
+-	if len(saved.Mounts) != 1 || saved.Mounts[0].Remote != "/照片" || saved.Mounts[0].Local != cleanLocal(point) {
+-		t.Errorf("settings.json mounts %+v", saved.Mounts)
+-	}
+-
+-	// The mount failed (the stub says why), and the row says so.
+-	waitFor(t, tt, "测试挂载失败")
+-	tt.Advance(100 * time.Millisecond)
+-	local := cleanLocal(point)
+-	if a.mount.busy[local] {
+-		t.Error("still 挂载中 after the mount failed")
+-	}
+-	if a.mount.active[local] != nil {
+-		t.Error("a mount registered after its error")
+-	}
+-	if !tt.HasText("挂载失败") {
+-		t.Errorf("the row does not say 挂载失败; texts %q", tt.Texts())
+-	}
+-	save(t, tt, "mounts-error")
+-
+-	// Removing it forgets the spec, on disk too.
+-	a.removeMount(point)
+-	tt.Advance(50 * time.Millisecond)
+-	if len(a.settings.Mounts) != 0 {
+-		t.Errorf("mounts after removal %+v", a.settings.Mounts)
+-	}
+-	if got := savedSettings(t); len(got.Mounts) != 0 {
+-		t.Errorf("settings.json after removal %+v", got.Mounts)
+-	}
+-}
+-
+-// TestMountLifecycle mounts, shows 已挂载, unmounts, and takes everything
+-// down the way quitting and signing out do.
+-func TestMountLifecycle(t *testing.T) {
+-	mountTestSettings(t)
+-	a, tt, _ := signedIn(t)
+-
+-	var mu sync.Mutex
+-	var made []*fakeMount
+-	stubMountFS(t, func(point string, src cloudfs.Source, opts cloudfs.Options) (mountHandle, error) {
+-		if opts.Root != "/照片" {
+-			t.Errorf("mounted root %q", opts.Root)
+-		}
+-		m := newFakeMount(point)
+-		mu.Lock()
+-		made = append(made, m)
+-		mu.Unlock()
+-		return m, nil
+-	})
+-
+-	a.router.Push("/mounts")
+-	waitFor(t, tt, "把网盘文件夹挂到本机")
+-
+-	point := t.TempDir()
+-	local := cleanLocal(point)
+-	spec := mountSpec{Remote: "/照片", Local: local, ReadOnly: true, Auto: true}
+-	a.settings.Mounts = []mountSpec{spec}
+-	a.saveMounts()
+-
+-	a.mountNow(spec)
+-	waitFor(t, tt, "已挂载")
+-	tt.Advance(100 * time.Millisecond)
+-	if a.mount.active[local] == nil {
+-		t.Fatal("nothing mounted after 已挂载")
+-	}
+-
+-	// 自动挂载 at sign-in does not mount a second copy over it.
+-	a.startAutoMounts()
+-	tt.Advance(50 * time.Millisecond)
+-	if n := len(a.mount.active); n != 1 {
+-		t.Errorf("%d active mounts after the automatic pass, want 1", n)
+-	}
+-
+-	a.unmountMount(point)
+-	waitFor(t, tt, "未挂载")
+-	tt.Advance(50 * time.Millisecond)
+-	if a.mount.active[local] != nil {
+-		t.Error("still mounted after 卸载")
+-	}
+-	mu.Lock()
+-	first := made[0]
+-	mu.Unlock()
+-	if !first.isUnmounted() {
+-		t.Error("the filesystem was not unmounted")
+-	}
+-
+-	// Mount again, then take everything down as sign-out and quit do.
+-	a.mountNow(spec)
+-	waitFor(t, tt, "已挂载")
+-	a.stopMounts()
+-	if n := len(a.mount.active); n != 0 {
+-		t.Errorf("%d mounts still up after stopMounts", n)
+-	}
+-	mu.Lock()
+-	last := made[len(made)-1]
+-	mu.Unlock()
+-	if !last.isUnmounted() {
+-		t.Error("stopMounts left a filesystem mounted")
+-	}
+-}
+-
+-// TestMountMissingRemote checks the preflight listing: a path that is not
+-// on the netdisk fails with the netdisk's own error, and no filesystem is
+-// mounted for an empty folder.
+-func TestMountMissingRemote(t *testing.T) {
+-	mountTestSettings(t)
+-	a, tt, _ := signedIn(t)
+-	stubMountFS(t, func(string, cloudfs.Source, cloudfs.Options) (mountHandle, error) {
+-		t.Error("a nonexistent netdisk folder must not be mounted")
+-		return nil, errors.New("unreachable")
+-	})
+-
+-	point := t.TempDir()
+-	local := cleanLocal(point)
+-	a.mountNow(mountSpec{Remote: "/没有这个文件夹", Local: point})
+-	deadline := time.Now().Add(5 * time.Second)
+-	for a.mount.errs[local] == "" {
+-		if time.Now().After(deadline) {
+-			t.Fatalf("mount never failed; busy %v", a.mount.busy[local])
+-		}
+-		tt.Advance(50 * time.Millisecond)
+-		time.Sleep(5 * time.Millisecond)
+-	}
+-	if a.mount.active[local] != nil {
+-		t.Error("a mount is active for a missing folder")
+-	}
+-	if a.mount.busy[local] {
+-		t.Error("the mount is still busy")
+-	}
+-}
+-
+-// TestMountWithoutFuseSurfacesError mounts for real on a machine without
+-// /dev/fuse: the Chinese error reaches the page, and nothing stays busy or
+-// half mounted. A machine with FUSE skips it, since a real mount would
+-// need the kernel to cooperate.
+-func TestMountWithoutFuseSurfacesError(t *testing.T) {
+-	if _, err := os.Stat("/dev/fuse"); err == nil {
+-		t.Skip("/dev/fuse exists: a real mount would need the kernel")
+-	}
+-	mountTestSettings(t)
+-	a, tt, _ := signedIn(t)
+-	a.router.Push("/mounts")
+-	waitFor(t, tt, "把网盘文件夹挂到本机")
+-
+-	point := t.TempDir()
+-	local := cleanLocal(point)
+-	a.mountNow(mountSpec{Remote: "/照片", Local: point})
+-	deadline := time.Now().Add(10 * time.Second)
+-	for a.mount.errs[local] == "" {
+-		if time.Now().After(deadline) {
+-			t.Fatalf("the mount never failed; busy %v", a.mount.busy[local])
+-		}
+-		tt.Advance(50 * time.Millisecond)
+-		time.Sleep(5 * time.Millisecond)
+-	}
+-	msg := a.mount.errs[local]
+-	if !strings.Contains(msg, "FUSE") {
+-		t.Errorf("mount error %q, want a FUSE message", msg)
+-	}
+-	if a.mount.busy[local] {
+-		t.Error("still busy after the mount failed")
+-	}
+-	if a.mount.active[local] != nil {
+-		t.Error("a mount registered after its error")
+-	}
+-	waitFor(t, tt, "系统没有 FUSE")
+-}
+-
+-// TestMountSpecIndex covers the key the mounts use: the cleaned local path.
+-func TestMountSpecIndex(t *testing.T) {
+-	mountTestSettings(t)
+-	a, _, _ := signedIn(t)
+-	a.settings.Mounts = []mountSpec{{Remote: "/照片", Local: "/tmp/mnt", ReadOnly: true}}
+-	if got := a.mountSpecIndex("/tmp/mnt/"); got != 0 {
+-		t.Errorf("index %d, want 0", got)
+-	}
+-	if got := a.mountSpecIndex("/tmp/other"); got != -1 {
+-		t.Errorf("index %d, want -1", got)
+-	}
+-}
+-
+-// TestCleanMountRemote keeps the netdisk paths the dialog accepts.
+-func TestCleanMountRemote(t *testing.T) {
+-	tests := []struct{ in, want string }{
+-		{"", "/"},
+-		{"/", "/"},
+-		{"照片", "/照片"},
+-		{"/照片/", "/照片"},
+-		{"/照片/2024", "/照片/2024"},
+-		{"/照片/../代码", "/代码"},
+-	}
+-	for _, tt := range tests {
+-		got, err := cleanMountRemote(tt.in)
+-		if err != nil || got != tt.want {
+-			t.Errorf("cleanMountRemote(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+-		}
+-	}
+-}
+-
+-// TestMountAdapters checks the adapter the filesystem reads through: a
+-// listing becomes cloudfs entries, and a file opens as a Reader over the
+-// netdisk's bounded ranges.
+-func TestMountAdapters(t *testing.T) {
+-	_, _, srv := signedIn(t)
+-	src := baiduSource{client: baidu.OpenAt(baidu.Credentials{BDUSS: "fake", UID: 1}, srv.URL)}
+-	ctx := context.Background()
+-
+-	entries, err := src.List(ctx, "/照片")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	var size int64
+-	found := false
+-	for _, e := range entries {
+-		if e.Name == "IMG_2310.jpg" {
+-			found = true
+-			if e.IsDir || e.Size <= 0 {
+-				t.Errorf("entry %+v", e)
+-			}
+-			size = e.Size
+-		}
+-	}
+-	if !found {
+-		t.Fatalf("IMG_2310.jpg missing from %+v", entries)
+-	}
+-
+-	// The start of the file, read the way FUSE reads it: a bounded range.
+-	r, err := src.Open(ctx, "/照片/IMG_2310.jpg", size)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	defer r.Close()
+-	buf := make([]byte, 16)
+-	n, err := r.ReadAt(buf, 0)
+-	if n == 0 {
+-		t.Fatalf("ReadAt: %v", err)
+-	}
+-	if err != nil && !errors.Is(err, io.EOF) {
+-		t.Fatalf("ReadAt: %v", err)
+-	}
+-}
+diff --git a/app/navicons.go b/app/navicons.go
+index ab0688c..7039981 100644
+--- a/app/navicons.go
++++ b/app/navicons.go
+@@ -78,14 +78,6 @@ func navGlyph(pt *ui.Painter, r ui.Rect, page string, ms float32, color ui.Color
+ 		g.at(rest())
+ 		g.move(6, 6.5).line(7, 19.5).quad(7.1, 20.9, 8.5, 20.9).line(15.5, 20.9).quad(16.9, 20.9, 17, 19.5).
+ 			line(18, 6.5).move(10, 10.5).line(10, 16.5).move(14, 10.5).line(14, 16.5).stroke()
+-	case "/mounts":
+-		// A drive's light pulses once, as the folder becomes reachable.
+-		b := bump(local(ms, 0))
+-		g.at(rest())
+-		g.move(3, 5.5).quad(3, 4, 4.5, 4).line(19.5, 4).quad(21, 4, 21, 5.5).line(21, 18.5).
+-			quad(21, 20, 19.5, 20).line(4.5, 20).quad(3, 20, 3, 18.5).close().stroke()
+-		g.move(3, 14).line(21, 14).stroke()
+-		g.ring(7, 17, 1.2*(1+0.6*b))
+ 	case "/settings":
+ 		// The gear turns one tooth, ending as it started.
+ 		g.at(pose{ox: 12, oy: 12, sx: 1, sy: 1, rot: 60 * easeOut(local(ms, 0)), alpha: 1})
+diff --git a/app/session.go b/app/session.go
+index a9d38fc..964821d 100644
+--- a/app/session.go
++++ b/app/session.go
+@@ -264,8 +264,6 @@ func (a *App) onSignedIn() {
+ 	a.backupFileLoaded()
+ 	a.backupPassLoaded()
+ 	a.restartBackupTimer()
+-	// The mounts marked 自动挂载 come back for this session (mount.go).
+-	a.startAutoMounts()
+ }
+ 
+ // onSignedOut stops the work of the session.
+@@ -274,9 +272,6 @@ func (a *App) onSignedOut() {
+ 	// A backup belongs to no account, but it uploads into this one's
+ 	// netdisk: stop it, and the automatic runs, until another signs in.
+ 	a.stopBackup()
+-	// A mount names this account's paths and reads with its session:
+-	// take every one down before another account can sign in.
+-	a.stopMounts()
+ 	a.stopThumbs()
+ 	if a.stream != nil {
+ 		a.stream.Close()
+diff --git a/app/settings.go b/app/settings.go
+index dd5aae6..7b0a372 100644
+--- a/app/settings.go
++++ b/app/settings.go
+@@ -32,16 +32,13 @@ type settings struct {
+ 	// one of the netdisk's M3U8_AUTO_ types; empty also starts at 原画.
+ 	// The player's own menu switches it while playing.
+ 	VideoQuality string `json:"video_quality,omitempty"`
+-	// Mounts are the netdisk folders mounted as local directories
+-	// (mount.go).
+-	Mounts      []mountSpec `json:"mounts,omitempty"`
+-	DownloadDir string      `json:"download_dir,omitempty"` // where downloads go, Downloads when empty
+-	Threads     int         `json:"threads,omitempty"`      // connections per download
+-	Parallel    int         `json:"parallel,omitempty"`     // downloads at once
+-	Upload      int         `json:"upload,omitempty"`       // connections per upload
+-	PreviewMB   int         `json:"preview_mb,omitempty"`   // largest text/document previewed or picture copied, in MB
+-	DownLimit   int         `json:"down_limit,omitempty"`   // MB/s all downloads together may take, 0 for any
+-	UpLimit     int         `json:"up_limit,omitempty"`     // MB/s all uploads together may take, 0 for any
++	DownloadDir  string `json:"download_dir,omitempty"` // where downloads go, Downloads when empty
++	Threads      int    `json:"threads,omitempty"`      // connections per download
++	Parallel     int    `json:"parallel,omitempty"`     // downloads at once
++	Upload       int    `json:"upload,omitempty"`       // connections per upload
++	PreviewMB    int    `json:"preview_mb,omitempty"`   // largest text/document previewed or picture copied, in MB
++	DownLimit    int    `json:"down_limit,omitempty"`   // MB/s all downloads together may take, 0 for any
++	UpLimit      int    `json:"up_limit,omitempty"`     // MB/s all uploads together may take, 0 for any
+ 	// Manual keeps Threads, Parallel and Upload as set; else they follow
+ 	// the membership and the last measurement, as the rest always does.
+ 	Manual bool `json:"manual_transfer,omitempty"`
+@@ -78,14 +75,6 @@ type settings struct {
+ 	Backup backupSettings `json:"backup,omitempty"`
+ }
+ 
+-// mountSpec is one netdisk folder the app mounts under a local directory.
+-type mountSpec struct {
+-	Remote   string `json:"remote"`              // netdisk folder, "/" for the whole netdisk
+-	Local    string `json:"local"`               // local mount point
+-	ReadOnly bool   `json:"read_only,omitempty"` // the mount refuses writes
+-	Auto     bool   `json:"auto,omitempty"`      // mount again when the app starts
+-}
+-
+ // backupSettings is the automatic backup's settings, as the 备份 section of
+ // the settings page keeps them. The passphrase is not here: it lives in the
+ // user data dir's backup-key.enc, sealed with a key of its own.
+diff --git a/app/shell.go b/app/shell.go
+index 734daf3..59a9e5b 100644
+--- a/app/shell.go
++++ b/app/shell.go
+@@ -4,8 +4,6 @@ import (
+ 	"strings"
+ 
+ 	"github.com/egoist/mygo/ui"
+-
+-	"github.com/pengstem/baidunetgo/internal/cloudfs"
+ )
+ 
+ // navItem is a page of the sidebar, its icon on a tile of its color.
+@@ -19,7 +17,6 @@ type navItem struct {
+ var navItems = []navItem{
+ 	{"/files", "我的文件", ui.Hex("#2f7cf6")},
+ 	{"/transfers", "传输", ui.Hex("#34c759")},
+-	{"/mounts", "挂载", ui.Hex("#5e5ce6")},
+ 	{"/shares", "分享", ui.Hex("#ff9500")},
+ 	{"/offline", "离线下载", ui.Hex("#30b0c7")},
+ 	{"/dedup", "查重", ui.Hex("#af52de")},
+@@ -97,9 +94,6 @@ func (a *App) shell(c *ui.Context, t *ui.Theme, p *palette) {
+ 				case r.Match("/transfers"):
+ 					r.Title("传输")
+ 					a.transfersPage(c, t, p)
+-				case r.Match("/mounts"):
+-					r.Title("挂载")
+-					a.mountsPage(c, t, p)
+ 				case r.Match("/shares"):
+ 					r.Title("我的分享")
+ 					a.sharesPage(c, t, p)
+@@ -293,10 +287,6 @@ func (a *App) navValue(page string) string {
+ 		if n := a.activeTransfers(); n > 0 {
+ 			return itoa(n)
+ 		}
+-	case "/mounts":
+-		if n := len(a.mount.active); n > 0 {
+-			return itoa(n)
+-		}
+ 	case "/shares":
+ 		if a.shares.loaded && len(a.shares.items) > 0 {
+ 			return itoa(len(a.shares.items))
+@@ -344,8 +334,6 @@ func (a *App) titleBar(c *ui.Context, t *ui.Theme, p *palette, left float32) {
+ 			a.recycleToolbar(c, t, p)
+ 		case "/transfers":
+ 			a.transfersToolbar(c, t, p)
+-		case "/mounts":
+-			a.mountsToolbar(c, t, p)
+ 		case "/shares":
+ 			a.sharesToolbar(c, t, p)
+ 		case "/offline":
+@@ -378,14 +366,6 @@ func (a *App) subtitle() string {
+ 			s = append(s, humanSpeed(speed))
+ 		}
+ 		return strings.Join(s, " · ")
+-	case "/mounts":
+-		if !cloudfs.Supported() {
+-			return "仅 Linux 支持挂载"
+-		}
+-		if n := len(a.mount.active); n > 0 {
+-			return itoa(n) + " 个已挂载 · 只读"
+-		}
+-		return "把网盘文件夹挂成本机目录 · 只读"
+ 	case "/shares":
+ 		if a.shares.loaded {
+ 			return itoa(len(a.shares.items)) + " 个链接"
+diff --git a/app/transfers.go b/app/transfers.go
+index 4c19b89..acbf8c8 100644
+--- a/app/transfers.go
++++ b/app/transfers.go
+@@ -406,16 +406,19 @@ func (a *App) transfersPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 	}
+ 	reading := a.xfer != nil && a.xfer.Reading() > 0 && x.tab == 0
+ 	// The files an automatic backup is uploading never enter the queue, so
+-	// the page lists them from the run's own report, above the queue.
++	// the page lists them from the run's own report, above the queue. A
++	// paused run keeps the card — with where it stopped and its 继续 and
++	// 停止 buttons — even though it sends nothing.
++	backupCard := x.tab == 0 && (a.backup.running || a.backup.paused)
+ 	var uploading []backupFile
+-	if x.tab == 0 && a.backup.running {
++	if backupCard && a.backup.running {
+ 		uploading = a.backup.files(now)
+ 	}
+-	if len(shown) == 0 && reading && len(uploading) == 0 {
++	if len(shown) == 0 && reading && !backupCard {
+ 		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Label("正在读取文件夹") })
+ 		return
+ 	}
+-	if len(shown) == 0 && len(uploading) == 0 {
++	if len(shown) == 0 && !backupCard {
+ 		if x.tab == 0 {
+ 			emptyState(c, t, p, "arrow-up-down", "没有正在进行的传输", "下载或上传的文件会出现在这里", nil)
+ 		} else {
+@@ -429,7 +432,7 @@ func (a *App) transfersPage(c *ui.Context, t *ui.Theme, p *palette) {
+ 		if x.tab == 0 && len(shown) > 0 {
+ 			a.speedCard(c, t, p)
+ 		}
+-		if len(uploading) > 0 {
++		if backupCard {
+ 			a.backupUploadsCard(c, t, p, uploading)
+ 		}
+ 		if reading {
+@@ -452,11 +455,35 @@ const backupUploadsMax = 8
+ 
+ // backupUploadsCard lists the files an automatic backup is uploading right
+ // now, under the speed row and above the queue: the backup engine sends on
+-// its own, so these files never show up as tasks.
++// its own, so these files never show up as tasks. Its heading carries the
++// run's 暂停/继续 and 停止, and under it the run's whole progress: the files
++// it has dealt with of those its scan found.
+ func (a *App) backupUploadsCard(c *ui.Context, t *ui.Theme, p *palette, files []backupFile) {
++	b := &a.backup
+ 	n := len(files)
+ 	group(c, p).Margin(4, 20, 8).Padding(12, 14).Gap(10).Transition(popIn).Children(func() {
+-		ui.Text(c, "备份正在上传 "+itoa(n)+" 个文件").FontSize(12).FontWeight(600).SingleLine()
++		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
++			head := "备份正在扫描文件…"
++			switch {
++			case b.paused:
++				head = "备份已暂停"
++			case n > 0:
++				head = "备份正在上传 " + itoa(n) + " 个文件"
++			}
++			ui.Text(c, head).FontSize(12).FontWeight(600).SingleLine()
++			ui.Spacer(c)
++			if b.paused {
++				if pill(c, t, p, "play", "继续", true).Clicked() {
++					a.resumeBackup()
++				}
++			} else if pill(c, t, p, "pause", "暂停", false).Clicked() {
++				a.pauseBackup()
++			}
++			if pill(c, t, p, "square", "停止", false).Clicked() {
++				a.cancelBackup()
++			}
++		})
++		a.backupTotalRow(c, t, p)
+ 		for i := 0; i < n && i < backupUploadsMax; i++ {
+ 			a.backupUploadRow(c, t, p, files[i])
+ 		}
+@@ -466,6 +493,28 @@ func (a *App) backupUploadsCard(c *ui.Context, t *ui.Theme, p *palette, files []
+ 	})
+ }
+ 
++// backupTotalRow is the run's whole progress: the files it has dealt with of
++// the ones its scan has found so far, a bar of them and the percentage.
++func (a *App) backupTotalRow(c *ui.Context, t *ui.Theme, p *palette) {
++	pr := a.backup.progress
++	done := pr.Uploaded + pr.Skipped + pr.Failed
++	frac := float32(0)
++	if pr.Files > 0 {
++		frac = min(float32(float64(done)/float64(pr.Files)), 1)
++	}
++	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
++		ui.Text(c, "已处理 "+itoa(done)+" / "+itoa(pr.Files)+" 个文件").FontSize(11).TextColor(t.TextMuted).SingleLine()
++		bar := ui.Box(c).Grow(1).Height(5).Radius(3).Background(p.Control)
++		shown := bar.AnimateTo("p", frac, motionPanel)
++		bar.Draw(func(pt *ui.Painter, r ui.Rect) {
++			if w := r.W * shown; w > 0 {
++				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(w, r.H), H: r.H}, t.Accent, r.H/2)
++			}
++		})
++		figure(c, itoa(int(shown*100+0.5))+"%").FontSize(11).TextColor(t.TextMuted).Width(34).TextAlign(ui.End)
++	})
++}
++
+ // backupUploadRow is one file a backup is uploading: its name and the bytes
+ // sent of its size, then a slim bar of its progress under them, as a task's
+ // row has.
+diff --git a/app/transfers_backup_pause_test.go b/app/transfers_backup_pause_test.go
+new file mode 100644
+index 0000000..97aa4f6
+--- /dev/null
++++ b/app/transfers_backup_pause_test.go
+@@ -0,0 +1,123 @@
++package app
++
++import (
++	"testing"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++)
++
++// TestTransfersBackupPauseResume pauses the automatic backup from the
++// transfers page: the card turns into the paused one, keeping the last
++// report and offering 继续 and 停止, and 继续 starts a fresh run over the
++// configured folders that really runs and finishes. 停止 gives up a pause,
++// and the settings page's run row offers the same controls while a run goes
++// on.
++func TestTransfersBackupPauseResume(t *testing.T) {
++	_, _ = backupTestDirs(t)
++	a, tt, _ := signedIn(t)
++
++	// A run under way, as the backup engine reports it: one file is being
++	// uploaded, and its scan found ten files, eight of them dealt with.
++	a.backup.running = true
++	a.backup.uploads = map[string]*backupFile{
++		"/备份/照片/a.jpg": {folder: "/照片", file: "a.jpg", remote: "/备份/照片/a.jpg",
++			done: 1 << 20, total: 4 << 20, seen: time.Now()},
++	}
++	a.backup.progress = backup.Progress{
++		Files: 10, Uploaded: 3, Skipped: 4, Failed: 1,
++		Folder: "/照片", File: "a.jpg", Done: 1 << 20, Total: 4 << 20,
++	}
++	a.router.Push("/transfers")
++	waitFor(t, tt, "备份正在上传 1 个文件")
++	if !tt.HasText("已处理 8 / 10 个文件") {
++		t.Fatalf("no total line; texts %q", tt.Texts())
++	}
++	for _, want := range []string{"暂停", "停止"} {
++		if !tt.HasText(want) {
++			t.Fatalf("no %q button; texts %q", want, tt.Texts())
++		}
++	}
++
++	// 暂停 stops the run and keeps what it reported: the paused card still
++	// shows the run's whole progress, and offers 继续 and 停止.
++	if err := tt.Click("暂停"); err != nil {
++		t.Fatalf("%v; texts %q", err, tt.Texts())
++	}
++	tt.Advance(100 * time.Millisecond)
++	if !a.backup.paused || a.backup.running {
++		t.Fatalf("after 暂停: paused %v running %v, want true and false",
++			a.backup.paused, a.backup.running)
++	}
++	waitFor(t, tt, "备份已暂停")
++	for _, want := range []string{"继续", "停止"} {
++		if !tt.HasText(want) {
++			t.Errorf("the paused card offers no %q; texts %q", want, tt.Texts())
++		}
++	}
++	if !tt.HasText("已处理 8 / 10 个文件") {
++		t.Errorf("the paused card lost the last report; texts %q", tt.Texts())
++	}
++	save(t, tt, "transfers-backup-paused")
++
++	// 继续 starts a fresh run over the configured folders. This one has a
++	// tree to upload, so it really runs; it skips what the paused one
++	// uploaded through the state the engine keeps.
++	dir, _ := backupLocalTree(t)
++	a.settings.Backup.Folders = []backup.Folder{{Local: dir}}
++	before := a.backup.lastRun
++	if err := tt.Click("继续"); err != nil {
++		t.Fatalf("%v; texts %q", err, tt.Texts())
++	}
++	tt.Advance(100 * time.Millisecond)
++	if a.backup.paused {
++		t.Fatalf("继续 left the backup paused")
++	}
++	// The run may already be over by now: it is short, and a frame can fold
++	// its finish in. Either it is still running, or its last run moved from
++	// the zero it was before the click.
++	if !a.backup.running && a.backup.lastRun.Equal(before) {
++		t.Fatalf("继续 started no run; texts %q", tt.Texts())
++	}
++	waitUntil(t, tt, "the resumed backup", func() bool {
++		return !a.backup.running && !a.backup.lastRun.IsZero()
++	})
++	if a.backup.paused {
++		t.Errorf("the resumed run left the backup paused")
++	}
++	if a.backup.lastErr != "" {
++		t.Errorf("the resumed run failed: %s", a.backup.lastErr)
++	}
++	if a.backup.uploaded == 0 {
++		t.Errorf("the resumed run uploaded nothing")
++	}
++
++	// 停止 gives up a paused run too: the next one starts afresh, and the
++	// page offers neither 继续 nor the card.
++	a.backup.paused, a.backup.running = true, false
++	tt.Advance(100 * time.Millisecond)
++	waitFor(t, tt, "备份已暂停")
++	if err := tt.Click("停止"); err != nil {
++		t.Fatalf("%v; texts %q", err, tt.Texts())
++	}
++	tt.Advance(100 * time.Millisecond)
++	if a.backup.paused {
++		t.Errorf("停止 left the backup paused")
++	}
++	if tt.HasText("备份已暂停") || tt.HasText("继续") {
++		t.Errorf("the card stayed after 停止; texts %q", tt.Texts())
++	}
++
++	// The settings page's run row offers 暂停 and 停止 while a run goes on.
++	a.router.Push("/settings")
++	waitFor(t, tt, "备份到")
++	scrollToShow(t, tt, "备份状态")
++	a.backup.running = true
++	tt.Advance(200 * time.Millisecond)
++	for _, want := range []string{"暂停", "停止"} {
++		if !tt.HasText(want) {
++			t.Errorf("the settings run row offers no %q; texts %q", want, tt.Texts())
++		}
++	}
++	a.backup.running = false
++}
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index 1106485..e3bd45d 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -302,10 +302,18 @@ CMake 会把它装进 bundle 的 `lib/`。
+   `parallel_download` / `parallel_upload`），单文件多连接仍是「下载连接数」
+   （`threads`）与「上传连接数」（`upload`）。
+ - **备份的进度点一下就进传输页**：备份（文件夹或相册）跑起来时，「备份」页
+- 顶部的「备份进行中」卡片点一下切到「传输」页；传输页顶部也有同一张卡片
+-  （文件名、已传 / 总量、整体进度、上传 / 跳过 / 失败计数）和一个「停止备份」
+-  按钮。备份自己的上传不经过传输队列，两页因此共用同一份 `/backup` 进度，
+-  跳过去看到的是同一个正在跑的备份。
++ 顶部的「备份进行中」卡片点一下切到「传输」页；传输页顶部也有同一张卡片，
++ 主体是**整个备份的总进度**——大号百分比、整体进度条、`已处理 X / Y 个文件`
++ 与上传 / 跳过 / 失败计数，当前正在传的那个文件只留作底部一行小字。卡片右侧
++ 有「暂停」和「停止」；暂停后换成「继续」，并提示「备份已暂停，已上传的文件
++ 不会重复」。备份自己的上传不经过传输队列，两页因此共用同一份 `/backup`
++ 进度，跳过去看到的是同一个正在跑的备份。
++- **备份可以暂停 / 继续**：`POST /api/backup/pause` 取消当前运行的上下文并置
++ `BackupStatus.paused`，`POST /api/backup/resume` 起一次新的运行；引擎是增量
++ 的，已经上传过的文件记在状态文件里不会再传，只有暂停时正在传的那个文件会重
++ 来一遍。运行收尾（`finishRunLocked`）从不改 `paused`，所以「调用取消后
++ goroutine 才收尾」不会把暂停状态冲掉；桌面的 `App` 用 `finishing` /
++ `pendingResume` 保证暂停后立刻继续不会和收尾抢同一份状态。
+ - **传输时的刷新节奏**：`/api/events` 的 `transfers` 事件在核心侧最快 50 ms
+   一条（`transfer.changeEvery`）。界面不再逐条重建，而是先算一份可见签名
+   （任务的 `done`、取整到字节的速度、状态、错误，加 `down`/`up`/`queued` 与
+@@ -344,11 +352,6 @@ CMake 会把它装进 bundle 的 `lib/`。
+   - 本机目录（备份文件夹、下载位置、上传文件夹）桌面用 `/api/localfs`
+     列出的本机文件夹选择器（Go 读文件系统），Android 用系统 SAF；
+   - 上传文件桌面用同一个选择器选文件（可多选），Android 用 SAF。
+-- **挂载**（桌面侧栏「挂载」、手机更多页第 4 段）：把网盘文件夹显示成本机目录。
+-  只有 **Linux 桌面**支持（`internal/cloudfs` 的 FUSE，只读）；其他平台显示说明，
+-  按钮不出现。`GET /api/mounts` 给 `{supported,mounts}`，`POST /api/mounts`
+-  添加（网盘目录 + 本机目录都用选择器），`POST /api/mounts/action`
+-  `{action:"mount"|"unmount"|"remove",local}`。挂载配置存进 `settings.Mounts`。
+ - **撤销**：重命名 / 新建文件夹 / 移动 / 复制 / 删除到回收站 / 回收站还原 都能
+   撤销（内存栈最多 50 步，会话级）。Go 侧记录可逆闭包（[undo.go]），
+   `GET /api/undo` 给「还能撤销几步、撤销哪一步」，`POST /api/undo` 执行；界面
+@@ -430,10 +433,6 @@ CMake 会把它装进 bundle 的 `lib/`。
+   （以前它会滑出屏幕，只在右边缘留一条蓝色）。
+ - 启动时核心要联网校验已保存的 Cookie，这段仍是 `booting`，界面给启动页；
+   不会先闪一下登录页再跳进文件页（`main.dart` 的 `bngHome`）。
+-- 挂载是 Linux 桌面专属：`internal/cloudfs` 的 FUSE 实现加了
+-  `//go:build linux && !android`（Go 的 `linux` 约束也覆盖 Android），
+-  Android 走 `mount_other.go` 的桩，`/api/mounts` 报 `supported:false`，
+-  更多页第 4 段只显示说明。
+ 
+ ### 调试/截图用环境变量（桌面）
+ 
+@@ -455,8 +454,7 @@ keystore），`adb install -r` 直接装上。
+ | 手机号登录（官方页面 + 自动抓 Cookie） | 正常：应用内 WebView 打开 `wappass.baidu.com`，短信验证码走完后自动存会话，重启直接进文件页 |
+ | 文件页 | 正常：列表/网格、面包屑、搜索（当前文件夹 / 全盘）、排序、多选与选择条 |
+ | 返回键 | 正常：登录页/WebView、子目录、多选、搜索都按预期逐级返回，根目录再按才退出 |
+-| 更多页 | 正常：分享 / 回收站 / 离线下载 / 挂载四段都能切换，空状态文案正确 |
+-| 挂载 | 正常：Android 上只显示「不支持挂载」的说明（修 build tag 之前会给出「添加挂载」按钮） |
++| 更多页 | 正常：分享 / 回收站 / 离线下载三段都能切换，空状态文案正确 |
+ | 文件列表与真实账号 | 正常：打开的是账号里真实的目录（`Auto-Backup/Videos` 等） |
+ | APK 体积 / ABI | 22.8 MB，只带 arm64-v8a（先 33.4 MB，因为把用不上的 x86_64 核心库也打了进去） |
+ | 长按详情 | 正常：位置 / 大小 / 修改 / 创建时间 / 类型，下面是打开、分享、重命名、复制路径、删除 |
+diff --git a/flutter/lib/core/api.dart b/flutter/lib/core/api.dart
+index f88f174..b925fd6 100644
+--- a/flutter/lib/core/api.dart
++++ b/flutter/lib/core/api.dart
+@@ -286,44 +286,6 @@ class ApiClient {
+   Future<void> delete(List<String> paths) async =>
+       post('/api/delete', body: {'paths': paths});
+ 
+-  Future<({bool supported, List<MountInfo> mounts})> mounts() async {
+-    final j = asMap(await get('/api/mounts'));
+-    return (
+-      supported: asBool(j['supported']),
+-      mounts: asMapList(j['mounts']).map(MountInfo.fromJson).toList(),
+-    );
+-  }
+-
+-  Future<List<MountInfo>> mountAction(String action, String local) async {
+-    final j = asMap(
+-      await post(
+-        '/api/mounts/action',
+-        body: {'action': action, 'local': local},
+-      ),
+-    );
+-    return asMapList(j['mounts']).map(MountInfo.fromJson).toList();
+-  }
+-
+-  Future<List<MountInfo>> addMount(
+-    String remote,
+-    String local, {
+-    bool readOnly = true,
+-    bool auto = false,
+-  }) async {
+-    final j = asMap(
+-      await post(
+-        '/api/mounts',
+-        body: {
+-          'remote': remote,
+-          'local': local,
+-          'readOnly': readOnly,
+-          'auto': auto,
+-        },
+-      ),
+-    );
+-    return asMapList(j['mounts']).map(MountInfo.fromJson).toList();
+-  }
+-
+   Future<({int depth, String label})> undoStatus() async {
+     final j = asMap(await get('/api/undo'));
+     return (depth: asInt(j['depth']), label: asString(j['label']));
+@@ -460,6 +422,10 @@ class ApiClient {
+       );
+   Future<BackupStatus> cancelBackup() async =>
+       BackupStatus.fromJson(asMap(await post('/api/backup/cancel')));
++  Future<BackupStatus> pauseBackup() async =>
++      BackupStatus.fromJson(asMap(await post('/api/backup/pause')));
++  Future<BackupStatus> resumeBackup() async =>
++      BackupStatus.fromJson(asMap(await post('/api/backup/resume')));
+   Future<BackupStatus> setBackupPassphrase(String passphrase) async =>
+       BackupStatus.fromJson(
+         asMap(
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index 1195fda..7c2e6b4 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -578,6 +578,8 @@ class BackupKey {
+ /// 备份页状态。
+ class BackupStatus {
+   final bool running;
++  /// 备份被用户暂停：还在跑，但暂时不传新文件（已传的不会重来）。
++  final bool paused;
+   final BackupProgress progress;
+   /// 当前正在上传的文件（并发，最多「同时上传数」条）；没在跑时为空。
+   final List<BackupFileProgress> files;
+@@ -596,6 +598,7 @@ class BackupStatus {
+ 
+   const BackupStatus({
+     this.running = false,
++    this.paused = false,
+     this.progress = const BackupProgress(),
+     this.files = const [],
+     this.lastRun = '',
+@@ -614,6 +617,7 @@ class BackupStatus {
+ 
+   factory BackupStatus.fromJson(Map<String, dynamic> j) => BackupStatus(
+     running: asBool(j['running']),
++    paused: asBool(j['paused']),
+     progress: j['progress'] is Map
+         ? BackupProgress.fromJson(
+             (j['progress'] as Map).cast<String, dynamic>(),
+@@ -1052,33 +1056,6 @@ class UpdateInfo {
+   );
+ }
+ 
+-/// 一个挂载点。
+-class MountInfo {
+-  final String remote;
+-  final String local;
+-  final bool readOnly;
+-  final bool auto;
+-  final bool active;
+-  final String error;
+-  const MountInfo({
+-    this.remote = '/',
+-    this.local = '',
+-    this.readOnly = true,
+-    this.auto = false,
+-    this.active = false,
+-    this.error = '',
+-  });
+-
+-  factory MountInfo.fromJson(Map<String, dynamic> j) => MountInfo(
+-    remote: asString(j['remote'], '/'),
+-    local: asString(j['local']),
+-    readOnly: asBool(j['readOnly'], true),
+-    auto: asBool(j['auto']),
+-    active: asBool(j['active']),
+-    error: asString(j['error']),
+-  );
+-}
+-
+ /// PDF 文档的页信息。
+ class PdfDoc {
+   final int count;
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index afdedd6..f701fd6 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -83,8 +83,6 @@ class AppStore extends ChangeNotifier {
+   String updateInstallState = '';
+   String updateInstallMessage = '';
+   ConflictRequest? conflictRequest;
+-  bool mountsSupported = false;
+-  List<MountInfo> mounts = const [];
+   int undoDepth = 0;
+   String undoLabel = '';
+ 
+@@ -849,39 +847,6 @@ class AppStore extends ChangeNotifier {
+     _notify();
+   }
+ 
+-  Future<void> refreshMounts() async {
+-    if (_api == null) return;
+-    try {
+-      final r = await api.mounts();
+-      mountsSupported = r.supported;
+-      mounts = r.mounts;
+-      _notify();
+-    } catch (_) {}
+-  }
+-
+-  Future<void> mountAction(String action, String local) async {
+-    await run(
+-      () async {
+-        mounts = await api.mountAction(action, local);
+-      },
+-      success: switch (action) {
+-        'mount' => '已挂载',
+-        'unmount' => '已卸载',
+-        _ => '已移除挂载',
+-      },
+-    );
+-  }
+-
+-  Future<void> addMount(
+-    String remote,
+-    String local, {
+-    bool auto = false,
+-  }) async {
+-    await run(() async {
+-      mounts = await api.addMount(remote, local, auto: auto);
+-    }, success: '已添加挂载');
+-  }
+-
+   Future<void> refreshUndo() async {
+     if (_api == null) return;
+     try {
+@@ -966,6 +931,18 @@ class AppStore extends ChangeNotifier {
+     });
+   }
+ 
++  Future<void> pauseBackup() async {
++    await run(() async {
++      backup = await api.pauseBackup();
++    }, success: '已暂停备份');
++  }
++
++  Future<void> resumeBackup() async {
++    await run(() async {
++      backup = await api.resumeBackup();
++    }, success: '继续备份');
++  }
++
+   Future<void> setBackupPassphrase(String passphrase) async {
+     await run(() async {
+       backup = await api.setBackupPassphrase(passphrase);
+diff --git a/flutter/lib/design/backup_status_card.dart b/flutter/lib/design/backup_status_card.dart
+index f6216fe..aa7d008 100644
+--- a/flutter/lib/design/backup_status_card.dart
++++ b/flutter/lib/design/backup_status_card.dart
+@@ -1,7 +1,8 @@
+-/// 备份进行中的进度卡片。
++/// 备份进行中的进度卡片：显示整个备份的总进度。
+ ///
+ /// 备份页把它放在标题下面，点一下打开传输页；传输页自己也放一张，这样
+ /// 备份跑起来的时候「传输」页里不是空的，备份页的进度跳过去正好看到它。
++/// 传输页那张还带暂停 / 停止按钮；暂停后按钮换成「继续」并给一行提示。
+ library;
+ 
+ import 'package:flutter/material.dart';
+@@ -16,6 +17,8 @@ class BackupProgressCard extends StatelessWidget {
+     required this.backup,
+     this.onTap,
+     this.onStop,
++    this.onPause,
++    this.onResume,
+   });
+ 
+   final BackupStatus backup;
+@@ -23,9 +26,15 @@ class BackupProgressCard extends StatelessWidget {
+   /// 点整张卡片时调用；给了它就显示「查看传输 ›」。
+   final VoidCallback? onTap;
+ 
+-  /// 给卡片右侧的停止按钮；备份页顶部已有「停止」，那里不用再给。
++  /// 卡片右侧的停止按钮；备份页顶部已有「停止」，那里不用再给。
+   final VoidCallback? onStop;
+ 
++  /// 运行中时卡片的「暂停」；给了它才显示暂停按钮。
++  final VoidCallback? onPause;
++
++  /// 已暂停时卡片的「继续」；给了它才显示继续按钮。
++  final VoidCallback? onResume;
++
+   @override
+   Widget build(BuildContext context) {
+     final p = backup.progress;
+@@ -34,7 +43,10 @@ class BackupProgressCard extends StatelessWidget {
+     final overall = totalFiles <= 0
+         ? 0.0
+         : (finished / totalFiles).clamp(0.0, 1.0);
+-    final hasFile = p.total > 0;
++    final percent = (overall * 100).round();
++    final paused = backup.paused;
++    final showPause = !paused && onPause != null;
++    final showResume = paused && onResume != null;
+     return BngCard(
+       onTap: onTap,
+       child: Column(
+@@ -43,9 +55,9 @@ class BackupProgressCard extends StatelessWidget {
+           Row(
+             children: [
+               BngChip(
+-                label: '备份进行中',
+-                color: c.accent,
+-                icon: Icons.sync_rounded,
++                label: paused ? '备份已暂停' : '备份进行中',
++                color: paused ? c.warning : c.accent,
++                icon: paused ? Icons.pause_rounded : Icons.sync_rounded,
+               ),
+               const SizedBox(width: BngSpace.sm),
+               Expanded(
+@@ -57,49 +69,54 @@ class BackupProgressCard extends StatelessWidget {
+                   style: BngType.tiny.copyWith(color: c.muted),
+                 ),
+               ),
+-              if (onStop != null) ...[
+-                const SizedBox(width: BngSpace.xs),
+-                BngIconButton(
+-                  Icons.stop_rounded,
+-                  tooltip: '停止备份',
+-                  color: c.danger,
+-                  onPressed: onStop,
+-                ),
+-              ],
+             ],
+           ),
+           const SizedBox(height: BngSpace.md),
++          // 卡片主体：整个备份的总进度，而不是当前那一个文件的字节数。
+           Row(
++            crossAxisAlignment: CrossAxisAlignment.center,
+             children: [
+-              Expanded(
+-                child: Text(
+-                  p.file.isEmpty ? '正在扫描文件夹…' : p.file,
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                  style: BngType.small.copyWith(color: c.text),
+-                ),
++              Text(
++                '$percent%',
++                style: BngType.display.copyWith(color: c.text),
+               ),
+-              if (hasFile) ...[
+-                const SizedBox(width: BngSpace.sm),
+-                Text(
+-                  '${formatBytesText(p.done)} / ${formatBytesText(p.total)}',
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                  style: BngType.tiny.copyWith(color: c.muted),
+-                ),
++              const Spacer(),
++              if (showPause || showResume || onStop != null) ...[
++                if (showPause)
++                  BngButton(
++                    '暂停',
++                    filled: false,
++                    icon: Icons.pause_rounded,
++                    onPressed: onPause,
++                  )
++                else if (showResume)
++                  BngButton(
++                    '继续',
++                    filled: false,
++                    icon: Icons.play_arrow_rounded,
++                    onPressed: onResume,
++                  ),
++                if (onStop != null) ...[
++                  const SizedBox(width: BngSpace.sm),
++                  BngButton(
++                    '停止',
++                    filled: false,
++                    danger: true,
++                    icon: Icons.stop_rounded,
++                    onPressed: onStop,
++                  ),
++                ],
+               ],
+             ],
+           ),
+-          const SizedBox(height: 6),
++          const SizedBox(height: BngSpace.sm),
+           BngProgress(value: overall, height: 8),
+-          const SizedBox(height: 6),
++          const SizedBox(height: BngSpace.sm),
+           Row(
+             children: [
+               Expanded(
+                 child: Text(
+-                  totalFiles > 0
+-                      ? '已处理 $finished / $totalFiles 个文件'
+-                      : '正在统计文件…',
++                  '已处理 $finished / $totalFiles 个文件',
+                   maxLines: 1,
+                   overflow: TextOverflow.ellipsis,
+                   style: BngType.tiny.copyWith(color: c.muted),
+@@ -112,6 +129,23 @@ class BackupProgressCard extends StatelessWidget {
+               ],
+             ],
+           ),
++          if (paused) ...[
++            const SizedBox(height: BngSpace.sm),
++            Text(
++              '备份已暂停，已上传的文件不会重复',
++              style: BngType.tiny.copyWith(color: c.warning),
++            ),
++          ],
++          // 当前正在传的那个文件只留一行小字，说明进度条走到哪了。
++          if (p.file.isNotEmpty) ...[
++            const SizedBox(height: BngSpace.sm),
++            Text(
++              '正在上传 ${p.file}',
++              maxLines: 1,
++              overflow: TextOverflow.ellipsis,
++              style: BngType.tiny.copyWith(color: c.muted),
++            ),
++          ],
+         ],
+       ),
+     );
+diff --git a/flutter/lib/design/shell.dart b/flutter/lib/design/shell.dart
+index 1f267bf..e915572 100644
+--- a/flutter/lib/design/shell.dart
++++ b/flutter/lib/design/shell.dart
+@@ -11,7 +11,6 @@ import '../screens/backup.dart';
+ import '../screens/dedup.dart';
+ import '../screens/files.dart';
+ import '../screens/more.dart';
+-import '../screens/mounts.dart';
+ import '../screens/settings.dart';
+ import '../screens/transfers.dart';
+ 
+@@ -201,17 +200,6 @@ class _Sidebar extends StatelessWidget {
+               badge: _badge(store, i),
+               onTap: () => _select(store, i),
+             ),
+-          _NavItem(
+-            label: '挂载',
+-            icon: Icons.drive_file_move_rounded,
+-            selected: false,
+-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+-                  builder: (_) => Scaffold(
+-                    backgroundColor: c.background,
+-                    body: SafeArea(child: MountsPage(store: store)),
+-                  ),
+-                )),
+-          ),
+           _NavItem(
+             label: '更多',
+             icon: Icons.widgets_rounded,
+diff --git a/flutter/lib/screens/backup.dart b/flutter/lib/screens/backup.dart
+index 5d8d799..30c332a 100644
+--- a/flutter/lib/screens/backup.dart
++++ b/flutter/lib/screens/backup.dart
+@@ -46,13 +46,29 @@ class _BackupScreenState extends State<BackupScreen> {
+           children: [
+             Text('备份', style: BngType.display.copyWith(color: c.text)),
+             const Spacer(),
+-            if (backup.running)
++            if (backup.running || backup.paused) ...[
++              if (backup.paused)
++                BngButton(
++                  '继续',
++                  filled: false,
++                  icon: Icons.play_arrow_rounded,
++                  onPressed: store.resumeBackup,
++                )
++              else
++                BngButton(
++                  '暂停',
++                  filled: false,
++                  icon: Icons.pause_rounded,
++                  onPressed: store.pauseBackup,
++                ),
++              const SizedBox(width: BngSpace.sm),
+               BngButton(
+                 '停止',
+                 filled: false,
+                 icon: Icons.stop_rounded,
+                 onPressed: store.cancelBackup,
+-              )
++              ),
++            ]
+             else
+               BngButton(
+                 '立即备份',
+@@ -68,7 +84,7 @@ class _BackupScreenState extends State<BackupScreen> {
+             index: _segment,
+             onChanged: (i) => setState(() => _segment = i),
+           ),
+-        if (backup.running) ...[
++        if (backup.running || backup.paused) ...[
+           const SizedBox(height: BngSpace.lg),
+           BackupProgressCard(
+             backup: backup,
+diff --git a/flutter/lib/screens/more.dart b/flutter/lib/screens/more.dart
+index 020859d..9657ebb 100644
+--- a/flutter/lib/screens/more.dart
++++ b/flutter/lib/screens/more.dart
+@@ -9,7 +9,6 @@ import '../core/store.dart';
+ import '../design/pickers.dart';
+ import '../design/tokens.dart';
+ import '../design/widgets.dart';
+-import 'mounts.dart';
+ import 'share_open.dart';
+ 
+ class MoreScreen extends StatefulWidget {
+@@ -26,7 +25,7 @@ class _MoreScreenState extends State<MoreScreen> {
+   bool _loaded = false;
+ 
+   AppStore get store => widget.store;
+-  static const _labels = ['分享', '回收站', '离线下载', '挂载'];
++  static const _labels = ['分享', '回收站', '离线下载'];
+ 
+   @override
+   void didChangeDependencies() {
+@@ -45,8 +44,6 @@ class _MoreScreenState extends State<MoreScreen> {
+         store.refreshRecycle();
+       case 2:
+         store.refreshOfflines();
+-      case 3:
+-        store.refreshMounts();
+     }
+   }
+ 
+@@ -85,8 +82,7 @@ class _MoreScreenState extends State<MoreScreen> {
+           child: switch (_tab) {
+             0 => _shares(),
+             1 => _recycle(),
+-            2 => _offline(),
+-            _ => MountsPage(store: store),
++            _ => _offline(),
+           },
+         ),
+       ],
+diff --git a/flutter/lib/screens/mounts.dart b/flutter/lib/screens/mounts.dart
+deleted file mode 100644
+index bf3acf5..0000000
+--- a/flutter/lib/screens/mounts.dart
++++ /dev/null
+@@ -1,165 +0,0 @@
+-/// 挂载：把网盘文件夹显示成本机目录（仅 Linux 桌面用 FUSE 真实挂载；
+-/// 其他平台给出说明）。
+-library;
+-
+-import 'package:flutter/material.dart';
+-
+-import '../core/core_host.dart';
+-import '../core/models.dart';
+-import '../core/store.dart';
+-import '../design/pickers.dart';
+-import '../design/tokens.dart';
+-import '../design/widgets.dart';
+-
+-class MountsPage extends StatefulWidget {
+-  const MountsPage({super.key, required this.store});
+-  final AppStore store;
+-
+-  @override
+-  State<MountsPage> createState() => _MountsPageState();
+-}
+-
+-class _MountsPageState extends State<MountsPage> {
+-  AppStore get store => widget.store;
+-
+-  @override
+-  void initState() {
+-    super.initState();
+-    store.refreshMounts();
+-  }
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final wide = MediaQuery.of(context).size.width >= 820;
+-    return Column(
+-      crossAxisAlignment: CrossAxisAlignment.start,
+-      children: [
+-        Padding(
+-          padding: EdgeInsets.fromLTRB(
+-              wide ? BngSpace.lg : BngSpace.md,
+-              wide ? BngSpace.lg : BngSpace.md,
+-              BngSpace.md,
+-              0),
+-          child: Row(
+-            children: [
+-              Text('挂载',
+-                  style: (wide ? BngType.display : BngType.title)
+-                      .copyWith(color: c.text)),
+-              const Spacer(),
+-              if (store.mountsSupported)
+-                BngButton('添加挂载', icon: Icons.add_rounded, onPressed: _add),
+-            ],
+-          ),
+-        ),
+-        const SizedBox(height: BngSpace.md),
+-        if (!store.mountsSupported)
+-          Padding(
+-            padding: const EdgeInsets.symmetric(horizontal: BngSpace.lg),
+-            child: BngCard(
+-              child: Row(
+-                children: [
+-                  Icon(Icons.info_outline_rounded, color: c.warning),
+-                  const SizedBox(width: BngSpace.md),
+-                  Expanded(
+-                    child: Text(
+-                      PlatformBridge.isAndroid
+-                          ? 'Android 不支持把网盘挂成本机目录；请用文件页浏览、或下载到本机。'
+-                          : '当前平台不支持挂载，只有 Linux 桌面版可以用 FUSE 把网盘文件夹挂成本机目录。',
+-                      style: BngType.small.copyWith(color: c.muted),
+-                    ),
+-                  ),
+-                ],
+-              ),
+-            ),
+-          )
+-        else if (store.mounts.isEmpty)
+-          BngEmptyState(
+-            icon: Icons.drive_file_move_rounded,
+-            title: '还没有挂载',
+-            subtitle: '添加一个网盘文件夹，把它显示成本机目录（只读）',
+-            action: BngButton('添加挂载', icon: Icons.add_rounded, onPressed: _add),
+-          )
+-        else
+-          Expanded(
+-            child: ListView.builder(
+-              padding: const EdgeInsets.fromLTRB(
+-                  BngSpace.lg, 0, BngSpace.lg, 140),
+-              itemCount: store.mounts.length,
+-              itemBuilder: (context, i) => _mountCard(store.mounts[i]),
+-            ),
+-          ),
+-      ],
+-    );
+-  }
+-
+-  Widget _mountCard(MountInfo m) {
+-    return Padding(
+-      padding: const EdgeInsets.only(bottom: BngSpace.sm),
+-      child: BngCard(
+-        padding: const EdgeInsets.all(BngSpace.md),
+-        child: Column(
+-          crossAxisAlignment: CrossAxisAlignment.start,
+-          children: [
+-            Row(
+-              children: [
+-                Icon(
+-                  m.active
+-                      ? Icons.folder_special_rounded
+-                      : Icons.folder_off_rounded,
+-                  color: m.active ? c.success : c.muted,
+-                ),
+-                const SizedBox(width: BngSpace.md),
+-                Expanded(
+-                  child: Column(
+-                    crossAxisAlignment: CrossAxisAlignment.start,
+-                    children: [
+-                      SelectableText(m.local,
+-                          maxLines: 2,
+-                          style: BngType.small
+-                              .copyWith(color: c.text, fontWeight: FontWeight.w600)),
+-                      Text('← ${m.remote}${m.readOnly ? '（只读）' : ''}',
+-                          style: BngType.tiny.copyWith(color: c.muted)),
+-                    ],
+-                  ),
+-                ),
+-                BngChip(
+-                    label: m.active ? '已挂载' : '未挂载',
+-                    color: m.active ? c.success : c.muted),
+-              ],
+-            ),
+-            if (m.error.isNotEmpty) ...[
+-              const SizedBox(height: 6),
+-              Text(m.error, style: BngType.tiny.copyWith(color: c.danger)),
+-            ],
+-            const SizedBox(height: BngSpace.sm),
+-            Row(
+-              children: [
+-                if (m.active)
+-                  BngButton('卸载', filled: false, compact: true,
+-                      onPressed: () => store.mountAction('unmount', m.local))
+-                else
+-                  BngButton('挂载', compact: true,
+-                      onPressed: () => store.mountAction('mount', m.local)),
+-                const SizedBox(width: 6),
+-                BngIconButton(Icons.delete_outline_rounded,
+-                    tooltip: '移除挂载',
+-                    color: c.danger,
+-                    onPressed: () => store.mountAction('remove', m.local)),
+-              ],
+-            ),
+-          ],
+-        ),
+-      ),
+-    );
+-  }
+-
+-  Future<void> _add() async {
+-    final remote = await showNetdiskDirPicker(context, store,
+-        initial: '/', title: '挂载哪个网盘文件夹');
+-    if (remote == null) return;
+-    final local = await showLocalDirPicker(context, store,
+-        title: '挂到本机哪个空文件夹');
+-    if (local == null) return;
+-    await store.addMount(remote, local);
+-  }
+-}
+diff --git a/flutter/lib/screens/transfers.dart b/flutter/lib/screens/transfers.dart
+index 0ab7c2c..3378e69 100644
+--- a/flutter/lib/screens/transfers.dart
++++ b/flutter/lib/screens/transfers.dart
+@@ -126,12 +126,14 @@ class _TransfersScreenState extends State<TransfersScreen> {
+             ],
+           ),
+         ),
+-        if (store.backup.running)
++        if (store.backup.running || store.backup.paused)
+           Padding(
+             padding: const EdgeInsets.fromLTRB(
+                 BngSpace.lg, BngSpace.sm, BngSpace.lg, 0),
+             child: BackupProgressCard(
+               backup: store.backup,
++              onPause: store.pauseBackup,
++              onResume: store.resumeBackup,
+               onStop: store.cancelBackup,
+             ),
+           ),
+@@ -152,7 +154,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
+         subtitle: '在文件页上传或下载，任务会出现在这里',
+       );
+     }
+-    // 卡片只显示「当前那一个」文件，备份是并发的，这里把同时在传的都列出来；
++    // 卡片只说总进度，备份是并发传文件的，这里把同时在传的都列出来；
+     // 它和任务卡片一起滚，窄窗口 / 小屏上不会把下面的列表挤爆。
+     final lead = backupUploading ? 1 : 0;
+     return ListView.builder(
+@@ -186,8 +188,8 @@ class _TransfersScreenState extends State<TransfersScreen> {
+ 
+ /// 备份并发上传的文件列表。
+ ///
+-/// 传输页顶部那张 [BackupProgressCard] 只说「当前正在传的那一个」，备份同时
+-/// 会传 2–4 个文件，用户想看见它们在各自走到哪了。列表最多显示 [maxRows] 条，
++/// 传输页顶部那张 [BackupProgressCard] 只说整个备份的总进度，备份同时会传
++/// 2–4 个文件，用户想看见它们在各自走到哪了。列表最多显示 [maxRows] 条，
+ /// 再多只留一行「还有 N 个文件」。
+ class _BackupUploadFiles extends StatelessWidget {
+   const _BackupUploadFiles({required this.files});
+diff --git a/flutter/test/backup_pause_test.dart b/flutter/test/backup_pause_test.dart
+new file mode 100644
+index 0000000..3677c93
+--- /dev/null
++++ b/flutter/test/backup_pause_test.dart
+@@ -0,0 +1,205 @@
++/// 备份暂停 / 继续：
++///
++/// - 卡片主体是整个备份的总进度（大号百分比 + 「已处理 X / Y 个文件」）；
++/// - 运行中卡片和备份页顶部都给「暂停」，暂停后换成「继续」并提示已上传的
++///   文件不会重复；
++/// - 点这两个按钮会走 store 的 pauseBackup / resumeBackup（假客户端记录调用）。
++import 'package:baidunetgo/core/api.dart';
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/backup.dart';
++import 'package:baidunetgo/screens/transfers.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++const _running = BackupStatus(
++  running: true,
++  progress: BackupProgress(
++    folder: '照片',
++    file: '照片/IMG_001.jpg',
++    remote: '/备份/照片/IMG_001.jpg',
++    done: 3 << 20,
++    total: 5 << 20,
++    files: 100,
++    uploaded: 40,
++    skipped: 2,
++    failed: 0,
++  ),
++);
++
++const _paused = BackupStatus(
++  running: false,
++  paused: true,
++  progress: BackupProgress(
++    folder: '照片',
++    file: '照片/IMG_001.jpg',
++    remote: '/备份/照片/IMG_001.jpg',
++    done: 3 << 20,
++    total: 5 << 20,
++    files: 100,
++    uploaded: 40,
++    skipped: 2,
++    failed: 0,
++  ),
++);
++
++/// 记录 pause / resume 的假客户端；返回的总是最新的备份状态。
++class _FakeApi extends ApiClient {
++  _FakeApi(this.current) : super(const CoreEndpoint(1, 'test-token'));
++
++  BackupStatus current;
++  int pauses = 0;
++  int resumes = 0;
++
++  @override
++  Future<BackupStatus> backupStatus() async => current;
++
++  @override
++  Future<TransferState> transfers() async => const TransferState();
++
++  @override
++  Future<BackupStatus> pauseBackup() async {
++    pauses++;
++    current = _paused;
++    return current;
++  }
++
++  @override
++  Future<BackupStatus> resumeBackup() async {
++    resumes++;
++    current = _running;
++    return current;
++  }
++}
++
++AppStore makeStore(_FakeApi api, BackupStatus backup) =>
++    AppStore(api: api)
++      ..status = const CoreStatus(phase: CorePhase.ready, version: 'test')
++      ..backup = backup;
++
++Future<void> pumpScreen(
++  WidgetTester tester,
++  Widget Function(AppStore) build,
++  AppStore store,
++) async {
++  bngTheme = BngTheme(
++    BngColors.dark(const Color(0xFF5B8DEF)),
++    AppThemeMode.dark,
++  );
++  const size = Size(430, 900);
++  await tester.binding.setSurfaceSize(size);
++  addTearDown(() => tester.binding.setSurfaceSize(null));
++  await tester.pumpWidget(MaterialApp(
++    theme: bngTheme.toThemeData(),
++    home: MediaQuery(
++      data: const MediaQueryData(size: size),
++      child: ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => Scaffold(body: build(store)),
++      ),
++    ),
++  ));
++  await tester.pump();
++  await tester.pump();
++}
++
++void main() {
++  testWidgets('运行中的备份页：顶部是暂停 + 停止，卡片显示总进度', (tester) async {
++    final api = _FakeApi(_running);
++    final store = makeStore(api, _running);
++    await pumpScreen(tester, (s) => BackupScreen(store: s), store);
++
++    expect(find.text('备份进行中'), findsOneWidget);
++    expect(find.text('42%'), findsOneWidget);
++    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
++    expect(find.textContaining('40 上传 · 2 跳过 · 0 失败'), findsOneWidget);
++
++    // 运行中：顶部有暂停和停止，没有继续，也没有「立即备份」。
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
++    expect(find.text('继续'), findsNothing);
++    expect(find.text('立即备份'), findsNothing);
++
++    await tester.tap(find.text('暂停'));
++    await tester.pump();
++    expect(api.pauses, 1);
++    // 假客户端返回已暂停：界面换成继续，并出现那句提示。
++    expect(find.text('继续'), findsOneWidget);
++    expect(find.text('暂停'), findsNothing);
++    expect(find.text('备份已暂停'), findsOneWidget);
++    expect(find.text('备份已暂停，已上传的文件不会重复'), findsOneWidget);
++    store.dispose();
++  });
++
++  testWidgets('暂停中的备份页：继续 + 停止和暂停提示', (tester) async {
++    final api = _FakeApi(_paused);
++    final store = makeStore(api, _paused);
++    await pumpScreen(tester, (s) => BackupScreen(store: s), store);
++
++    expect(find.text('备份已暂停'), findsOneWidget);
++    expect(find.text('继续'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
++    expect(find.text('暂停'), findsNothing);
++    expect(find.text('立即备份'), findsNothing);
++    expect(find.text('备份已暂停，已上传的文件不会重复'), findsOneWidget);
++    expect(find.text('42%'), findsOneWidget);
++    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
++
++    await tester.tap(find.text('继续'));
++    await tester.pump();
++    expect(api.resumes, 1);
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('继续'), findsNothing);
++    store.dispose();
++  });
++
++  testWidgets('传输页卡片：运行中显示暂停 / 停止，点暂停后变继续', (tester) async {
++    final api = _FakeApi(_running);
++    final store = makeStore(api, _running);
++    await pumpScreen(tester, (s) => TransfersScreen(store: s), store);
++
++    expect(find.text('备份进行中'), findsOneWidget);
++    expect(find.text('42%'), findsOneWidget);
++    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
++    expect(find.text('继续'), findsNothing);
++    expect(find.text('备份已暂停，已上传的文件不会重复'), findsNothing);
++
++    await tester.tap(find.text('暂停'));
++    await tester.pump();
++    expect(api.pauses, 1);
++    expect(find.text('继续'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
++    expect(find.text('暂停'), findsNothing);
++    expect(find.text('备份已暂停，已上传的文件不会重复'), findsOneWidget);
++    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
++    store.dispose();
++  });
++
++  testWidgets('传输页卡片：暂停中显示继续 / 停止与提示', (tester) async {
++    final api = _FakeApi(_paused);
++    final store = makeStore(api, _paused);
++    await pumpScreen(tester, (s) => TransfersScreen(store: s), store);
++
++    expect(find.text('备份已暂停'), findsOneWidget);
++    expect(find.text('继续'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
++    expect(find.text('暂停'), findsNothing);
++    expect(find.text('备份已暂停，已上传的文件不会重复'), findsOneWidget);
++
++    await tester.tap(find.text('继续'));
++    await tester.pump();
++    expect(api.resumes, 1);
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('继续'), findsNothing);
++    store.dispose();
++  });
++
++  test('BackupStatus 解析 paused 字段', () {
++    expect(BackupStatus.fromJson(const {'paused': true}).paused, isTrue);
++    expect(BackupStatus.fromJson(const {}).paused, isFalse);
++    expect(const BackupStatus().paused, isFalse);
++  });
++}
+diff --git a/flutter/test/backup_progress_jump_test.dart b/flutter/test/backup_progress_jump_test.dart
+index 7229e9b..80255a1 100644
+--- a/flutter/test/backup_progress_jump_test.dart
++++ b/flutter/test/backup_progress_jump_test.dart
+@@ -63,16 +63,23 @@ void main() {
+     final chip = tester.widget<Text>(find.text('备份进行中'));
+     expect(chip.style?.color?.a, greaterThan(0.0));
+     expect(find.text('查看传输'), findsOneWidget);
++    // 卡片主体是整个备份的总进度：大号百分比 + 已处理文件数。
++    expect(find.text('42%'), findsOneWidget);
+     expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
+-    expect(find.textContaining('3.0 MB / 5.0 MB'), findsOneWidget);
++    // 计数那一行留在卡片顶部。
++    expect(find.textContaining('40 上传 · 2 跳过 · 0 失败'), findsOneWidget);
++    // 备份页顶部的按钮：运行中是暂停 + 停止。
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
+ 
+     await tester.tap(find.text('查看传输'));
+     await tester.pump();
+ 
+     expect(store.selectedTab, 1);
+-    // 传输页里仍是同一张卡片，还有一个停止按钮。
++    // 传输页里仍是同一张卡片，这次带暂停 / 停止按钮。
+     expect(find.text('备份进行中'), findsOneWidget);
+-    expect(find.byTooltip('停止备份'), findsOneWidget);
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
+     store.dispose();
+   });
+ 
+@@ -88,7 +95,8 @@ void main() {
+ 
+     expect(find.text('备份进行中'), findsOneWidget);
+     expect(find.textContaining('IMG_001.jpg'), findsOneWidget);
+-    expect(find.byTooltip('停止备份'), findsOneWidget);
++    expect(find.text('暂停'), findsOneWidget);
++    expect(find.text('停止'), findsOneWidget);
+     // 没有传输任务时也不该只剩一张卡片以外的东西。
+     expect(find.text('还没有传输任务'), findsOneWidget);
+     store.dispose();
+@@ -105,7 +113,8 @@ void main() {
+     await tester.pump();
+ 
+     expect(find.text('备份进行中'), findsNothing);
+-    expect(find.byTooltip('停止备份'), findsNothing);
++    expect(find.text('暂停'), findsNothing);
++    expect(find.text('停止'), findsNothing);
+     store.dispose();
+   });
+ }
+diff --git a/go.mod b/go.mod
+index 3107219..fc5bc63 100644
+--- a/go.mod
++++ b/go.mod
+@@ -5,7 +5,6 @@ go 1.27.3
+ require (
+ 	github.com/ProtonMail/go-crypto v1.5.2
+ 	github.com/egoist/mygo v0.11.1
+-	github.com/hanwen/go-fuse/v2 v2.12.1
+ 	github.com/klippa-app/go-pdfium v1.21.3
+ 	github.com/qjfoidnh/BaiduPCS-Go v0.0.0-20260909034501-1b9131817aaf
+ 	github.com/qjfoidnh/baidu-tools v1.2.0
+diff --git a/go.sum b/go.sum
+index c4de8ff..2f9302c 100644
+--- a/go.sum
++++ b/go.sum
+@@ -98,8 +98,6 @@ github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+
+ github.com/hajimehoshi/go-mp3 v0.3.4 h1:NUP7pBYH8OguP4diaTZ9wJbUbk3tC0KlfzsEpWmYj68=
+ github.com/hajimehoshi/go-mp3 v0.3.4/go.mod h1:fRtZraRFcWb0pu7ok0LqyFhCUrPeMsGRSVop0eemFmo=
+ github.com/hajimehoshi/oto/v2 v2.3.1/go.mod h1:seWLbgHH7AyUMYKfKYT9pg7PhUu9/SisyJvNTT+ASQo=
+-github.com/hanwen/go-fuse/v2 v2.12.1 h1:b6NXOPCraS9NvN4vtHZXDN1nsNKdoDlyafWxWnuO30Q=
+-github.com/hanwen/go-fuse/v2 v2.12.1/go.mod h1:Jhm1VRAQoI4MYiawzVhc0K3StCLBob07TTT37CwmNpM=
+ github.com/hashicorp/golang-lru v0.5.4/go.mod h1:iADmTwqILo4mZ8BN3D2Q6+9jd8WM5uGBxy+E8yxSoD4=
+ github.com/hpcloud/tail v1.0.0/go.mod h1:ab1qPbhIpdTxEkNHXyeSf5vhxWSCs/tWer42PpOxQnU=
+ github.com/iikira/Baidu-Login v1.2.2-0.20180427090606-ecf146973528/go.mod h1:oMWxZOoEMgQG+0rq8xhEIdxvXwkyG4aN3sZoOQ59R4Q=
+@@ -129,8 +127,6 @@ github.com/kr/pretty v0.1.0/go.mod h1:dAy3ld7l9f0ibDNOQOHHMYYIIbhfbHSm3C4ZsoJORN
+ github.com/kr/pty v1.1.1/go.mod h1:pFQYn66WHrOpPYNljwOMqo10TkYh1fy3cYio2l3bCsQ=
+ github.com/kr/text v0.1.0 h1:45sCR5RtlFHMR4UwH9sdQ5TC8v0qDQCHnXt+kaKSTVE=
+ github.com/kr/text v0.1.0/go.mod h1:4Jbv+DJW3UT/LiOwJeYQe1efqtUx/iVham/4vfdArNI=
+-github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
+-github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
+ github.com/ledisdb/ledisdb v0.0.0-20200510135210-d35789ec47e6/go.mod h1:n931TsDuKuq+uX4v1fulaMbA/7ZLLhjc85h7chZGBCQ=
+ github.com/lib/pq v1.0.0/go.mod h1:5WUZQaWbwv1U+lTReE5YruASi9Al49XbQIvNi/34Woo=
+ github.com/mattn/go-colorable v0.1.13 h1:fFA4WZxdEF4tXPZVKMLwD8oUnCTTo08duU7wxecdEvA=
+@@ -146,8 +142,6 @@ github.com/mattn/go-runewidth v0.0.9 h1:Lm995f3rfxdpd6TSmuVCHVb/QhupuXlYr8sCI/Qd
+ github.com/mattn/go-runewidth v0.0.9/go.mod h1:H031xJmbD/WCDINGzjvQ9THkh0rPKHF+m2gUSrubnMI=
+ github.com/mattn/go-sqlite3 v2.0.3+incompatible/go.mod h1:FPy6KqzDD04eiIsT53CuJW3U88zkxoIYsOqkbpncsNc=
+ github.com/matttproud/golang_protobuf_extensions v1.0.1/go.mod h1:D8He9yQNgCq6Z5Ld7szi9bcBfOoFv/3dc6xSMkL2PC0=
+-github.com/moby/sys/mountinfo v0.7.2 h1:1shs6aH5s4o5H2zQLn796ADW1wMrIwHsyJ2v9KouLrg=
+-github.com/moby/sys/mountinfo v0.7.2/go.mod h1:1YOa8w8Ih7uW0wALDUgT1dTTSBrZ+HiBLGws92L2RU4=
+ github.com/modern-go/concurrent v0.0.0-20180228061459-e0a39a4cb421/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
+ github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd h1:TRLaZ9cD/w8PVh93nsPXa1VrQ6jlwL5oN8l14QlcNfg=
+ github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
+diff --git a/internal/cloudfs/cache.go b/internal/cloudfs/cache.go
+deleted file mode 100644
+index cac291a..0000000
+--- a/internal/cloudfs/cache.go
++++ /dev/null
+@@ -1,72 +0,0 @@
+-package cloudfs
+-
+-import (
+-	"context"
+-	"sync"
+-	"time"
+-)
+-
+-// dirCache keeps folder listings for a few seconds. A file manager walks a
+-// folder one name at a time (stat "a", open "a", stat "b", …), and the
+-// netdisk would otherwise be listed once per name. It is safe from any
+-// goroutine: FUSE issues reads and lookups in parallel.
+-type dirCache struct {
+-	src Source
+-	ttl time.Duration
+-	max int
+-
+-	mu   sync.Mutex
+-	dirs map[string]cachedDir
+-}
+-
+-// cachedDir is one folder's listing and when it was read.
+-type cachedDir struct {
+-	at      time.Time
+-	entries []Entry
+-}
+-
+-// maxCachedDirs bounds the cache. A read-only mount visits few folders, and
+-// a browse of a huge tree should not keep every listing alive: when the
+-// cap is reached the whole cache is dropped, which costs one listing per
+-// folder and needs no LRU bookkeeping.
+-const maxCachedDirs = 256
+-
+-func newDirCache(src Source, ttl time.Duration) *dirCache {
+-	if ttl <= 0 {
+-		ttl = DefaultCacheTTL
+-	}
+-	return &dirCache{src: src, ttl: ttl, max: maxCachedDirs, dirs: map[string]cachedDir{}}
+-}
+-
+-// list returns dir's entries, reading them when they are not cached or are
+-// older than the TTL. The slice is shared with the cache and with other
+-// callers, so callers must treat it as read-only.
+-func (c *dirCache) list(ctx context.Context, dir string) ([]Entry, error) {
+-	now := time.Now()
+-	c.mu.Lock()
+-	if d, ok := c.dirs[dir]; ok && now.Sub(d.at) < c.ttl {
+-		c.mu.Unlock()
+-		return d.entries, nil
+-	}
+-	c.mu.Unlock()
+-
+-	entries, err := c.src.List(ctx, dir)
+-	if err != nil {
+-		return nil, err
+-	}
+-
+-	c.mu.Lock()
+-	if len(c.dirs) >= c.max {
+-		c.dirs = map[string]cachedDir{}
+-	}
+-	c.dirs[dir] = cachedDir{at: time.Now(), entries: entries}
+-	c.mu.Unlock()
+-	return entries, nil
+-}
+-
+-// invalidate forgets dir's listing, so the next lookup reads it again.
+-func (c *dirCache) invalidate(dir string) {
+-	c.mu.Lock()
+-	delete(c.dirs, dir)
+-	c.mu.Unlock()
+-}
+diff --git a/internal/cloudfs/cache_test.go b/internal/cloudfs/cache_test.go
+deleted file mode 100644
+index d570b90..0000000
+--- a/internal/cloudfs/cache_test.go
++++ /dev/null
+@@ -1,94 +0,0 @@
+-package cloudfs
+-
+-import (
+-	"context"
+-	"sync"
+-	"testing"
+-	"time"
+-)
+-
+-// countingSource is a Source that counts List calls, for the cache tests.
+-type countingSource struct {
+-	mu    sync.Mutex
+-	calls int
+-	entry Entry
+-}
+-
+-func (s *countingSource) List(ctx context.Context, dir string) ([]Entry, error) {
+-	s.mu.Lock()
+-	s.calls++
+-	s.mu.Unlock()
+-	return []Entry{s.entry}, nil
+-}
+-
+-func (s *countingSource) Open(ctx context.Context, path string, size int64) (Reader, error) {
+-	return nil, ErrUnsupported
+-}
+-
+-func (s *countingSource) count() int {
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	return s.calls
+-}
+-
+-func TestDirCacheReusesListings(t *testing.T) {
+-	src := &countingSource{entry: Entry{Name: "照片", IsDir: true}}
+-	c := newDirCache(src, time.Hour)
+-
+-	for range 3 {
+-		entries, err := c.list(context.Background(), "/")
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		if len(entries) != 1 || entries[0].Name != "照片" {
+-			t.Fatalf("entries %+v", entries)
+-		}
+-	}
+-	if got := src.count(); got != 1 {
+-		t.Errorf("listed %d times, want 1", got)
+-	}
+-
+-	c.invalidate("/")
+-	if _, err := c.list(context.Background(), "/"); err != nil {
+-		t.Fatal(err)
+-	}
+-	if got := src.count(); got != 2 {
+-		t.Errorf("after invalidate, listed %d times, want 2", got)
+-	}
+-}
+-
+-func TestDirCacheExpires(t *testing.T) {
+-	src := &countingSource{entry: Entry{Name: "a"}}
+-	c := newDirCache(src, time.Millisecond)
+-
+-	if _, err := c.list(context.Background(), "/"); err != nil {
+-		t.Fatal(err)
+-	}
+-	time.Sleep(5 * time.Millisecond)
+-	if _, err := c.list(context.Background(), "/"); err != nil {
+-		t.Fatal(err)
+-	}
+-	if got := src.count(); got != 2 {
+-		t.Errorf("listed %d times, want 2: the TTL passed", got)
+-	}
+-}
+-
+-// TestDirCacheBounded checks that the cache drops everything at the cap
+-// rather than growing with the tree browsed.
+-func TestDirCacheBounded(t *testing.T) {
+-	src := &countingSource{}
+-	c := newDirCache(src, time.Hour)
+-	c.max = 2
+-
+-	for _, dir := range []string{"/a", "/b", "/c"} {
+-		if _, err := c.list(context.Background(), dir); err != nil {
+-			t.Fatal(err)
+-		}
+-	}
+-	c.mu.Lock()
+-	n := len(c.dirs)
+-	c.mu.Unlock()
+-	if n != 1 {
+-		t.Errorf("cache holds %d listings after the cap, want 1", n)
+-	}
+-}
+diff --git a/internal/cloudfs/cloudfs.go b/internal/cloudfs/cloudfs.go
+deleted file mode 100644
+index 0a7628d..0000000
+--- a/internal/cloudfs/cloudfs.go
++++ /dev/null
+@@ -1,121 +0,0 @@
+-// Package cloudfs mounts a netdisk folder as a local directory over FUSE,
+-// read-only and in pure Go: no cgo, and no macFUSE or WinFsp. It is Linux
+-// only; the other platforms build a stub that reports ErrUnsupported, so
+-// the app and its tests compile everywhere.
+-//
+-// Version 1 is read-only on purpose. A writable mount would have to mirror
+-// every rename, truncate and partial write back to a Web API that has no
+-// file handles and no atomic replace, and a mistake there loses data
+-// rather than failing a read. The mount therefore serves browsing, opening
+-// and copying files; writing stays in the app's own file browser, where
+-// the netdisk's rules (replaced files to the recycle bin, names asked
+-// about) are already implemented.
+-package cloudfs
+-
+-import (
+-	"context"
+-	"errors"
+-	"io"
+-	"sync"
+-	"time"
+-)
+-
+-// Entry is one item of a netdisk folder, as a listing tells it.
+-type Entry struct {
+-	Name  string
+-	Size  int64
+-	IsDir bool
+-	MTime time.Time
+-}
+-
+-// Source is the netdisk tree a mount reads. It is deliberately small, so
+-// the app can adapt *baidu.Client to it and tests can stand a memory tree
+-// in for the netdisk.
+-type Source interface {
+-	// List returns the entries of the netdisk folder dir, an absolute
+-	// path ("/" is the netdisk's root).
+-	List(ctx context.Context, dir string) ([]Entry, error)
+-	// Open returns a reader over the whole file at path, whose size the
+-	// listing gave. The mount reads it with ReadAt only, and the disk's
+-	// download hosts serve bounded ranges: an open-ended request is
+-	// refused with 403, so a reader must never ask for "the rest".
+-	Open(ctx context.Context, path string, size int64) (Reader, error)
+-}
+-
+-// Reader is what Source.Open returns: random access for FUSE's reads, and
+-// a Close the mount calls when the kernel closes the file.
+-type Reader interface {
+-	io.ReaderAt
+-	io.Closer
+-}
+-
+-// ErrUnsupported is what Mount returns on platforms without FUSE.
+-var ErrUnsupported = errors.New("仅 Linux 支持挂载")
+-
+-// Options are one mount's settings.
+-type Options struct {
+-	// Root is the netdisk folder mounted, absolute; "/" mounts the whole
+-	// netdisk.
+-	Root string
+-	// CacheTTL is how long a folder's listing is reused; zero means
+-	// DefaultCacheTTL.
+-	CacheTTL time.Duration
+-}
+-
+-// DefaultCacheTTL is how long a folder's listing is reused by default.
+-// Read-only means a listing can be seconds old without harm, and the
+-// netdisk would otherwise be asked for the same folder once per name a
+-// file manager walks.
+-const DefaultCacheTTL = 3 * time.Second
+-
+-// Supported reports whether this build can mount netdisk folders at all.
+-func Supported() bool { return supported }
+-
+-// Filesystem is a netdisk folder mounted on a local directory. Mount makes
+-// one and returns once it serves; Unmount is the platform's, since taking
+-// a FUSE mount down needs the platform's helpers.
+-type Filesystem struct {
+-	point string
+-	root  string
+-	srv   server
+-	done  chan struct{}
+-	once  sync.Once
+-}
+-
+-// server is the running FUSE server: go-fuse's *fuse.Server on Linux. It
+-// is an interface here so that this bookkeeping does not import go-fuse,
+-// which would tie the package's common files to Linux.
+-type server interface {
+-	Unmount() error
+-	Wait()
+-}
+-
+-// newMount starts watching srv, which is already serving point, and hands
+-// back the mount.
+-func newMount(point, root string, srv server) *Filesystem {
+-	m := &Filesystem{point: point, root: root, srv: srv, done: make(chan struct{})}
+-	// A mount can end without the app asking: fusermount -u by hand, or a
+-	// server that dies. Closing done is how the app learns that, and then
+-	// offers 挂载 again rather than believing a mount that is gone.
+-	go func() {
+-		srv.Wait()
+-		m.finish()
+-	}()
+-	return m
+-}
+-
+-// finish closes done once, however the mount ended.
+-func (m *Filesystem) finish() { m.once.Do(func() { close(m.done) }) }
+-
+-// Point is the local directory the netdisk folder is mounted on.
+-func (m *Filesystem) Point() string { return m.point }
+-
+-// Root is the netdisk folder mounted.
+-func (m *Filesystem) Root() string { return m.root }
+-
+-// Done is closed when the mount ends, whether the app unmounted it or
+-// something else did.
+-func (m *Filesystem) Done() <-chan struct{} { return m.done }
+-
+-// Wait blocks until the mount ends.
+-func (m *Filesystem) Wait() { <-m.done }
+diff --git a/internal/cloudfs/mount_linux.go b/internal/cloudfs/mount_linux.go
+deleted file mode 100644
+index 8faf27b..0000000
+--- a/internal/cloudfs/mount_linux.go
++++ /dev/null
+@@ -1,536 +0,0 @@
+-//go:build linux && !android
+-
+-package cloudfs
+-
+-import (
+-	"context"
+-	"errors"
+-	"fmt"
+-	"io"
+-	"os"
+-	"os/exec"
+-	"path"
+-	"path/filepath"
+-	"strings"
+-	"sync"
+-	"syscall"
+-	"time"
+-
+-	"github.com/hanwen/go-fuse/v2/fs"
+-	"github.com/hanwen/go-fuse/v2/fuse"
+-)
+-
+-// supported is what Supported reports on Linux.
+-const supported = true
+-
+-// Mount mounts the netdisk folder opts.Root at point, read-only, and
+-// returns once the mount is serving. It does not block: the filesystem
+-// answers on go-fuse's goroutines until Unmount.
+-func Mount(point string, src Source, opts Options) (*Filesystem, error) {
+-	if src == nil {
+-		return nil, errors.New("没有可挂载的网盘")
+-	}
+-	root, err := cleanRemote(opts.Root)
+-	if err != nil {
+-		return nil, err
+-	}
+-	point, err = checkMountPoint(point)
+-	if err != nil {
+-		return nil, err
+-	}
+-	if err := checkFuse(); err != nil {
+-		return nil, err
+-	}
+-
+-	ttl := opts.CacheTTL
+-	if ttl <= 0 {
+-		ttl = DefaultCacheTTL
+-	}
+-	rootNode := newRootNode(src, root, ttl)
+-
+-	// Attributes and names are cached for a second: the listing is the
+-	// truth for the TTL the dirCache keeps, and a shorter kernel cache
+-	// would ask the same questions again in between.
+-	oneSecond := time.Second
+-	mountOpts := &fs.Options{
+-		MountOptions: fuse.MountOptions{
+-			AllowOther: false,
+-			Debug:      false,
+-			Name:       "baidunetgo",
+-			FsName:     root,
+-			// ro makes the kernel itself refuse every write, so an app
+-			// that opens a file for writing gets EROFS before any of this
+-			// package's checks run. Version 1 mounts nothing writable.
+-			Options:       []string{"ro"},
+-			DisableXAttrs: true,
+-		},
+-		EntryTimeout:   &oneSecond,
+-		AttrTimeout:    &oneSecond,
+-		RootStableAttr: &fs.StableAttr{Ino: 1},
+-	}
+-	srv, err := fs.Mount(point, rootNode, mountOpts)
+-	if err != nil {
+-		return nil, fmt.Errorf("挂载失败：%w", mountErr(err))
+-	}
+-	return newMount(point, root, srv), nil
+-}
+-
+-// newRootNode makes the node the mount serves as "/". Its mtime is the
+-// mount's time: a listing never tells a folder's own mtime, only the
+-// mtimes of what is in it.
+-func newRootNode(src Source, remote string, ttl time.Duration) *node {
+-	return &node{
+-		tree: &tree{
+-			src:     src,
+-			cache:   newDirCache(src, ttl),
+-			inos:    map[string]uint64{},
+-			nextIno: 2, // 1 is the mount's root
+-		},
+-		path:  remote,
+-		entry: Entry{Name: "/", IsDir: true, MTime: time.Now()},
+-	}
+-}
+-
+-// tree is what every node of one mount shares: the netdisk access, the
+-// listing cache and the inode numbers handed to the kernel.
+-type tree struct {
+-	src   Source
+-	cache *dirCache
+-
+-	inoMu   sync.Mutex
+-	inos    map[string]uint64
+-	nextIno uint64
+-}
+-
+-// ino returns the inode number a netdisk path keeps for this mount's
+-// lifetime. A stable number is what lets go-fuse use one inode for one
+-// file: two lookups racing on a name resolve to the same node, and the
+-// kernel's attribute cache stays useful. A path that went away and came
+-// back keeps its number, which is why numbers start above the root's 1 and
+-// are never handed to another path.
+-func (t *tree) ino(p string) uint64 {
+-	t.inoMu.Lock()
+-	defer t.inoMu.Unlock()
+-	if n, ok := t.inos[p]; ok {
+-		return n
+-	}
+-	n := t.nextIno
+-	t.nextIno++
+-	t.inos[p] = n
+-	return n
+-}
+-
+-// node is one directory or file of the mount.
+-type node struct {
+-	fs.Inode
+-	tree  *tree
+-	path  string // the netdisk path it stands for
+-	entry Entry  // what the listing said; entry.IsDir decides its kind
+-}
+-
+-// The interfaces a node and its file handles answer are asserted here, so
+-// a signature changing under go-fuse's nose fails the build.
+-var (
+-	_ fs.NodeGetattrer = (*node)(nil)
+-	_ fs.NodeLookuper  = (*node)(nil)
+-	_ fs.NodeReaddirer = (*node)(nil)
+-	_ fs.NodeOpener    = (*node)(nil)
+-	_ fs.NodeStatfser  = (*node)(nil)
+-	_ fs.FileReader    = (*fileHandle)(nil)
+-	_ fs.FileReleaser  = (*fileHandle)(nil)
+-)
+-
+-// Getattr reports the attributes the listing gave. They do not change
+-// under a read-only mount, so no extra request is made.
+-func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+-	n.fillAttr(&out.Attr)
+-	return 0
+-}
+-
+-// fillAttr writes a node's metadata. A read-only mount shows files 0444
+-// and folders 0555, which is what tells a person why nothing can be
+-// changed there.
+-func (n *node) fillAttr(a *fuse.Attr) {
+-	if n.entry.IsDir {
+-		a.Mode = syscall.S_IFDIR | 0o555
+-		a.Nlink = 2
+-	} else {
+-		a.Mode = syscall.S_IFREG | 0o444
+-		a.Nlink = 1
+-		a.Size = uint64(max(n.entry.Size, 0))
+-		a.Blocks = (a.Size + 511) / 512
+-	}
+-	a.Blksize = 4096
+-	if sec := n.entry.MTime.Unix(); sec > 0 {
+-		a.Mtime, a.Ctime, a.Atime = uint64(sec), uint64(sec), uint64(sec)
+-	}
+-}
+-
+-// Lookup finds a child by the name the kernel asks for. Names are the
+-// netdisk's: Chinese, spaces and anything else but "/" and NUL, matched
+-// exactly, as the netdisk matches them.
+-func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+-	if !n.entry.IsDir {
+-		return nil, syscall.ENOTDIR
+-	}
+-	entries, err := n.tree.cache.list(ctx, n.path)
+-	if err != nil {
+-		return nil, errnoOf(err)
+-	}
+-	for _, e := range entries {
+-		if e.Name != name {
+-			continue
+-		}
+-		child := n.child(ctx, e)
+-		if cn, ok := child.Operations().(*node); ok {
+-			cn.fillAttr(&out.Attr)
+-		}
+-		return child, 0
+-	}
+-	return nil, syscall.ENOENT
+-}
+-
+-// child returns the inode for e, creating it the first time, so a name
+-// looked up twice is one inode with one stable number.
+-func (n *node) child(ctx context.Context, e Entry) *fs.Inode {
+-	if child := n.GetChild(e.Name); child != nil {
+-		return child
+-	}
+-	c := &node{tree: n.tree, path: joinRemote(n.path, e.Name), entry: e}
+-	mode := uint32(fuse.S_IFREG)
+-	if e.IsDir {
+-		mode = fuse.S_IFDIR
+-	}
+-	return n.NewInode(ctx, c, fs.StableAttr{Mode: mode, Ino: n.tree.ino(c.path)})
+-}
+-
+-// Readdir lists the folder, from the cache when it is fresh.
+-func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
+-	if !n.entry.IsDir {
+-		return nil, syscall.ENOTDIR
+-	}
+-	entries, err := n.tree.cache.list(ctx, n.path)
+-	if err != nil {
+-		return nil, errnoOf(err)
+-	}
+-	list := make([]fuse.DirEntry, 0, len(entries))
+-	for _, e := range entries {
+-		mode := uint32(fuse.S_IFREG)
+-		if e.IsDir {
+-			mode = fuse.S_IFDIR
+-		}
+-		// No inode number here: a folder of 100,000 files should not
+-		// make the mount allocate numbers for all of them just because
+-		// something listed it. Lookup hands out the stable number when
+-		// the kernel actually asks about a name.
+-		list = append(list, fuse.DirEntry{Name: e.Name, Mode: mode})
+-	}
+-	return fs.NewListDirStream(list), 0
+-}
+-
+-// Statfs answers the usual filesystem questions. The size is not this
+-// mount's to tell: the account's quota belongs to the whole netdisk and
+-// the app shows it elsewhere, so zero is reported rather than a made-up
+-// capacity that df would print.
+-func (n *node) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {
+-	const block = 4096
+-	out.Bsize, out.Frsize = block, block
+-	out.NameLen = 255
+-	return 0
+-}
+-
+-// Open opens a file read-only. The reader lives until the kernel closes
+-// the file, so it gets a context of its own rather than the request's,
+-// which is canceled as soon as Open returns.
+-func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
+-	if n.entry.IsDir {
+-		return nil, 0, syscall.EISDIR
+-	}
+-	if flags&syscall.O_ACCMODE != syscall.O_RDONLY {
+-		return nil, 0, syscall.EROFS
+-	}
+-	readCtx, cancel := context.WithCancel(context.Background())
+-	r, err := n.tree.src.Open(readCtx, n.path, n.entry.Size)
+-	if err != nil {
+-		cancel()
+-		return nil, 0, errnoOf(err)
+-	}
+-	return &fileHandle{r: r, size: n.entry.Size, cancel: cancel}, 0, 0
+-}
+-
+-// fileHandle is one open file: the source's reader and the context it may
+-// use, canceled when the kernel releases it.
+-type fileHandle struct {
+-	r      Reader
+-	size   int64
+-	cancel context.CancelFunc
+-}
+-
+-// Read serves a read at an offset with ReadAt, which is what makes bounded
+-// ranges from the netdisk possible at all.
+-func (h *fileHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+-	if off < 0 || off >= h.size {
+-		// At or past the end: an empty read, not an error.
+-		return fuse.ReadResultData(nil), 0
+-	}
+-	n, err := h.r.ReadAt(dest, off)
+-	if n > 0 {
+-		// A short read at the end of the file comes back with io.EOF
+-		// beside the bytes; those bytes are the answer.
+-		return fuse.ReadResultData(dest[:n]), 0
+-	}
+-	if err == nil || errors.Is(err, io.EOF) {
+-		return fuse.ReadResultData(nil), 0
+-	}
+-	return nil, errnoOf(err)
+-}
+-
+-// Release closes the reader and stops the requests it might still make.
+-func (h *fileHandle) Release(ctx context.Context) syscall.Errno {
+-	h.cancel()
+-	if err := h.r.Close(); err != nil {
+-		return errnoOf(err)
+-	}
+-	return 0
+-}
+-
+-// errnoOf maps a Go error to the errno the kernel understands.
+-func errnoOf(err error) syscall.Errno {
+-	switch {
+-	case err == nil:
+-		return 0
+-	case errors.Is(err, os.ErrNotExist):
+-		return syscall.ENOENT
+-	case errors.Is(err, os.ErrPermission):
+-		return syscall.EACCES
+-	case errors.Is(err, context.Canceled):
+-		return syscall.EINTR
+-	case errors.Is(err, context.DeadlineExceeded):
+-		return syscall.ETIMEDOUT
+-	}
+-	return syscall.EIO
+-}
+-
+-// cleanRemote normalizes a netdisk path: absolute, no trailing slash
+-// (except the root) and no "." or "..".
+-func cleanRemote(p string) (string, error) {
+-	p = strings.TrimSpace(p)
+-	if p == "" {
+-		return "/", nil
+-	}
+-	if !strings.HasPrefix(p, "/") {
+-		p = "/" + p
+-	}
+-	p = path.Clean(p)
+-	if strings.ContainsRune(p, 0) {
+-		return "", fmt.Errorf("网盘路径不合法：%s", p)
+-	}
+-	return p, nil
+-}
+-
+-// joinRemote is the netdisk path of name in dir. It uses path, not
+-// filepath: a netdisk path is always "/"-separated, whatever the system
+-// running the mount.
+-func joinRemote(dir, name string) string {
+-	if dir == "/" || dir == "" {
+-		return "/" + name
+-	}
+-	return path.Join(dir, name)
+-}
+-
+-// checkMountPoint makes sure point is a directory this mount can use and
+-// returns it absolute. The directory must be empty: FUSE would hide what
+-// is under it. A mount left behind by an earlier run (the app was killed,
+-// or its server died) is put down first — such a directory only looks
+-// non-empty because the kernel still shows the old tree.
+-func checkMountPoint(point string) (string, error) {
+-	point = strings.TrimSpace(point)
+-	if point == "" {
+-		return "", errors.New("还没有选择本地文件夹")
+-	}
+-	abs, err := filepath.Abs(point)
+-	if err != nil {
+-		return "", fmt.Errorf("无法解析挂载点 %s：%w", point, err)
+-	}
+-	st, err := os.Stat(abs)
+-	switch {
+-	case os.IsNotExist(err):
+-		return "", fmt.Errorf("挂载点不存在：%s", abs)
+-	case err != nil:
+-		return "", fmt.Errorf("无法访问挂载点 %s：%w", abs, err)
+-	case !st.IsDir():
+-		return "", fmt.Errorf("挂载点不是文件夹：%s", abs)
+-	}
+-	entries, err := os.ReadDir(abs)
+-	if err != nil {
+-		return "", fmt.Errorf("无法读取挂载点 %s：%w", abs, err)
+-	}
+-	if len(entries) == 0 {
+-		return abs, nil
+-	}
+-	if !mountedAt(abs) {
+-		return "", fmt.Errorf("挂载点不是空的：%s，请换一个空文件夹", abs)
+-	}
+-	if err := unmountWithHelper(abs, false); err != nil {
+-		return "", fmt.Errorf("挂载点 %s 上还挂着上次的挂载，无法卸载：%w", abs, err)
+-	}
+-	entries, err = os.ReadDir(abs)
+-	if err != nil {
+-		return "", fmt.Errorf("无法读取挂载点 %s：%w", abs, err)
+-	}
+-	if len(entries) > 0 {
+-		return "", fmt.Errorf("挂载点不是空的：%s，请换一个空文件夹", abs)
+-	}
+-	return abs, nil
+-}
+-
+-// checkFuse says, in words a person can act on, why this system cannot
+-// mount: no FUSE kernel module, no fusermount helper.
+-func checkFuse() error {
+-	st, err := os.Stat("/dev/fuse")
+-	if err != nil {
+-		if os.IsNotExist(err) {
+-			return errors.New("系统没有 FUSE：找不到 /dev/fuse，请安装 fuse3（或 fuse），并确认内核已加载 fuse 模块")
+-		}
+-		return fmt.Errorf("无法访问 /dev/fuse：%w", err)
+-	}
+-	if st.Mode()&os.ModeCharDevice == 0 {
+-		return errors.New("/dev/fuse 不是字符设备，FUSE 不可用：请安装 fuse3（或 fuse）")
+-	}
+-	if _, err := findFusermount(); err != nil {
+-		return err
+-	}
+-	return nil
+-}
+-
+-// findFusermount returns the unmount helper's path: fusermount3 on systems
+-// with fuse3, the older fusermount elsewhere.
+-func findFusermount() (string, error) {
+-	for _, name := range []string{"fusermount3", "fusermount"} {
+-		if p, err := exec.LookPath(name); err == nil {
+-			return p, nil
+-		}
+-	}
+-	return "", errors.New("找不到 fusermount：请安装 fuse3（或 fuse）")
+-}
+-
+-// unmountWithHelper unmounts point with fusermount, which works when the
+-// app's own server is gone — after a crash, or for a mount a previous run
+-// left. lazy passes -z, which detaches at once and lets the kernel free
+-// the mount when the last open file closes; a quit uses it as a last
+-// resort so it never leaves a dead mount behind.
+-func unmountWithHelper(point string, lazy bool) error {
+-	fm, err := findFusermount()
+-	if err != nil {
+-		return err
+-	}
+-	args := []string{"-u"}
+-	if lazy {
+-		args = append(args, "-z")
+-	}
+-	args = append(args, point)
+-	out, err := exec.Command(fm, args...).CombinedOutput()
+-	if err == nil {
+-		return nil
+-	}
+-	msg := strings.TrimSpace(string(out))
+-	low := strings.ToLower(msg)
+-	// Already gone is the outcome we wanted.
+-	if strings.Contains(low, "not mounted") || strings.Contains(low, "not found in") {
+-		return nil
+-	}
+-	if msg == "" {
+-		return err
+-	}
+-	return fmt.Errorf("%v：%s", err, msg)
+-}
+-
+-// mountedAt reports whether point is a mount point now, from the kernel's
+-// mount table. It is how a FUSE mount left behind by a crash is told from
+-// a folder that simply has files in it.
+-func mountedAt(point string) bool {
+-	data, err := os.ReadFile("/proc/self/mountinfo")
+-	if err != nil {
+-		// Without mountinfo, a mounted directory cannot be told from one
+-		// that is not; reporting "not mounted" gives the safe error (the
+-		// mount point is not empty) rather than unmounting a stranger.
+-		return false
+-	}
+-	for _, line := range strings.Split(string(data), "\n") {
+-		fields := strings.Fields(line)
+-		if len(fields) < 5 {
+-			continue
+-		}
+-		if unescapeMount(fields[4]) == point {
+-			return true
+-		}
+-	}
+-	return false
+-}
+-
+-// unescapeMount turns the octal escapes mountinfo uses for spaces, tabs,
+-// newlines and backslashes back into bytes, so a path with a space in it
+-// compares equal to the one the user chose.
+-func unescapeMount(s string) string {
+-	if !strings.Contains(s, `\`) {
+-		return s
+-	}
+-	var b strings.Builder
+-	b.Grow(len(s))
+-	for i := 0; i < len(s); i++ {
+-		if s[i] == '\\' && i+3 < len(s) && isOctal(s[i+1]) && isOctal(s[i+2]) && isOctal(s[i+3]) {
+-			b.WriteByte((s[i+1]-'0')<<6 | (s[i+2]-'0')<<3 | (s[i+3] - '0'))
+-			i += 3
+-			continue
+-		}
+-		b.WriteByte(s[i])
+-	}
+-	return b.String()
+-}
+-
+-func isOctal(c byte) bool { return c >= '0' && c <= '7' }
+-
+-// mountErr adds a Chinese hint to the errors go-fuse and the system report
+-// in English: those errors name the missing piece but not what to do.
+-func mountErr(err error) error {
+-	msg := err.Error()
+-	low := strings.ToLower(msg)
+-	switch {
+-	case strings.Contains(low, "permission denied"), strings.Contains(low, "operation not permitted"):
+-		return fmt.Errorf("%v（当前用户没有挂载权限：FUSE 需要能读写 /dev/fuse）", err)
+-	case strings.Contains(low, "device or resource busy"):
+-		return fmt.Errorf("%v（挂载点正被占用）", err)
+-	case strings.Contains(low, "fusermount"):
+-		return fmt.Errorf("%v（请安装 fuse3，并确认 fusermount 可用）", err)
+-	}
+-	return err
+-}
+-
+-// Unmount takes the mount down. go-fuse asks fusermount itself and waits
+-// for the mount's open files; when that fails — a stuck helper, a process
+-// that died holding the mount — fusermount is run here, and at last
+-// lazily, so quitting never leaves a dead mount behind.
+-func (m *Filesystem) Unmount() error {
+-	if m == nil || m.srv == nil {
+-		return nil
+-	}
+-	err := m.srv.Unmount()
+-	if err == nil {
+-		m.finish()
+-		return nil
+-	}
+-	if err := unmountWithHelper(m.point, false); err == nil {
+-		m.finish()
+-		return nil
+-	}
+-	if err := unmountWithHelper(m.point, true); err == nil {
+-		m.finish()
+-		return nil
+-	}
+-	return fmt.Errorf("卸载失败：%w", err)
+-}
+-
+-// Check reports whether this system can mount at all: a FUSE device and a
+-// fusermount helper. The 挂载 page asks once, so the reason shows before a
+-// mount fails; Mount checks again because /dev/fuse can go away.
+-func Check() error { return checkFuse() }
+diff --git a/internal/cloudfs/mount_linux_test.go b/internal/cloudfs/mount_linux_test.go
+deleted file mode 100644
+index 046624a..0000000
+--- a/internal/cloudfs/mount_linux_test.go
++++ /dev/null
+@@ -1,528 +0,0 @@
+-//go:build linux && !android
+-
+-package cloudfs
+-
+-import (
+-	"context"
+-	"errors"
+-	"io"
+-	"os"
+-	"path/filepath"
+-	"strings"
+-	"sync"
+-	"syscall"
+-	"testing"
+-	"time"
+-
+-	"github.com/hanwen/go-fuse/v2/fs"
+-	"github.com/hanwen/go-fuse/v2/fuse"
+-)
+-
+-// fakeSource is a netdisk tree in memory: listings by folder, contents by
+-// path. It counts List calls, so the cache is observable.
+-type fakeSource struct {
+-	mu    sync.Mutex
+-	tree  map[string][]Entry
+-	files map[string][]byte
+-	lists int
+-	opens []string
+-	read  []*fakeReader
+-}
+-
+-func newFakeSource() *fakeSource {
+-	return &fakeSource{tree: map[string][]Entry{}, files: map[string][]byte{}}
+-}
+-
+-func (f *fakeSource) addDir(dir, name string, mtime time.Time) {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	f.tree[dir] = append(f.tree[dir], Entry{Name: name, IsDir: true, MTime: mtime})
+-	f.tree[joinRemote(dir, name)] = []Entry{}
+-}
+-
+-func (f *fakeSource) addFile(dir, name string, data []byte, mtime time.Time) {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	f.tree[dir] = append(f.tree[dir], Entry{Name: name, Size: int64(len(data)), MTime: mtime})
+-	f.files[joinRemote(dir, name)] = data
+-}
+-
+-func (f *fakeSource) List(ctx context.Context, dir string) ([]Entry, error) {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	f.lists++
+-	entries, ok := f.tree[dir]
+-	if !ok {
+-		return nil, os.ErrNotExist
+-	}
+-	return append([]Entry(nil), entries...), nil
+-}
+-
+-func (f *fakeSource) Open(ctx context.Context, path string, size int64) (Reader, error) {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	data, ok := f.files[path]
+-	if !ok {
+-		return nil, os.ErrNotExist
+-	}
+-	r := &fakeReader{data: data}
+-	f.opens = append(f.opens, path)
+-	f.read = append(f.read, r)
+-	return r, nil
+-}
+-
+-func (f *fakeSource) listCount() int {
+-	f.mu.Lock()
+-	defer f.mu.Unlock()
+-	return f.lists
+-}
+-
+-// fakeReader is a file's bytes with the ReaderAt FUSE's reads need.
+-type fakeReader struct {
+-	mu     sync.Mutex
+-	data   []byte
+-	closed bool
+-}
+-
+-func (r *fakeReader) ReadAt(p []byte, off int64) (int, error) {
+-	r.mu.Lock()
+-	defer r.mu.Unlock()
+-	if off >= int64(len(r.data)) {
+-		return 0, io.EOF
+-	}
+-	n := copy(p, r.data[off:])
+-	if n < len(p) {
+-		return n, io.EOF
+-	}
+-	return n, nil
+-}
+-
+-func (r *fakeReader) Close() error {
+-	r.mu.Lock()
+-	defer r.mu.Unlock()
+-	r.closed = true
+-	return nil
+-}
+-
+-// testRoot makes a root node over a small tree and initializes it the way
+-// a mount does, so NewInode works — no /dev/fuse is involved: the node
+-// methods are called directly.
+-func testRoot(t *testing.T, ttl time.Duration) (*node, *fakeSource) {
+-	t.Helper()
+-	at := time.Unix(1_700_000_000, 0)
+-	src := newFakeSource()
+-	src.addDir("/", "照片", at)
+-	src.addDir("/", "空文件夹", at)
+-	src.addFile("/", "报告 2024.pdf", []byte("第一百页：只读挂载"), at)
+-	src.addFile("/", "日本語.txt", []byte("こんにちは、網盤。"), at)
+-	src.addFile("/照片", "IMG_2310.jpg", []byte("jpeg bytes"), at)
+-	src.addDir("/照片", "子文件夹", at)
+-	src.addFile("/照片/子文件夹", "深.txt", []byte("deep"), at)
+-
+-	root := newRootNode(src, "/", ttl)
+-	fs.NewNodeFS(root, &fs.Options{RootStableAttr: &fs.StableAttr{Ino: 1}})
+-	return root, src
+-}
+-
+-func TestSupported(t *testing.T) {
+-	if !Supported() {
+-		t.Fatal("Supported on Linux")
+-	}
+-}
+-
+-func TestLookupAndGetattr(t *testing.T) {
+-	root, _ := testRoot(t, time.Hour)
+-	ctx := context.Background()
+-
+-	var dirOut fuse.EntryOut
+-	ino, errno := root.Lookup(ctx, "照片", &dirOut)
+-	if errno != 0 {
+-		t.Fatalf("Lookup 照片: %v", errno)
+-	}
+-	if want := uint32(syscall.S_IFDIR | 0o555); dirOut.Attr.Mode != want {
+-		t.Errorf("dir mode %#o, want %#o", dirOut.Attr.Mode, want)
+-	}
+-	if dirOut.Attr.Size != 0 {
+-		t.Errorf("dir size %d", dirOut.Attr.Size)
+-	}
+-
+-	var fileOut fuse.EntryOut
+-	fileIno, errno := root.Lookup(ctx, "报告 2024.pdf", &fileOut)
+-	if errno != 0 {
+-		t.Fatalf("Lookup file: %v", errno)
+-	}
+-	if want := uint32(syscall.S_IFREG | 0o444); fileOut.Attr.Mode != want {
+-		t.Errorf("file mode %#o, want %#o", fileOut.Attr.Mode, want)
+-	}
+-	if got, want := fileOut.Attr.Size, uint64(len("第一百页：只读挂载")); got != want {
+-		t.Errorf("file size %d, want %d", got, want)
+-	}
+-	if got, want := fileOut.Attr.Mtime, uint64(1_700_000_000); got != want {
+-		t.Errorf("mtime %d, want %d", got, want)
+-	}
+-
+-	// Getattr answers the same as Lookup, which the kernel calls when it
+-	// did not cache the attributes.
+-	n, ok := fileIno.Operations().(*node)
+-	if !ok {
+-		t.Fatalf("child operations %T", fileIno.Operations())
+-	}
+-	var attr fuse.AttrOut
+-	if errno := n.Getattr(ctx, nil, &attr); errno != 0 {
+-		t.Fatalf("Getattr: %v", errno)
+-	}
+-	if attr.Attr.Size != fileOut.Attr.Size || attr.Attr.Mode != fileOut.Attr.Mode {
+-		t.Errorf("Getattr %+v differs from Lookup %+v", attr.Attr, fileOut.Attr)
+-	}
+-
+-	// The same name resolves to the same inode number, which is what the
+-	// kernel sees; the bridge attaches the first inode to the parent when
+-	// a real lookup returns. (These calls go straight to the node, so the
+-	// test attaches it by hand, as the bridge would.)
+-	again, errno := root.Lookup(ctx, "照片", &fuse.EntryOut{})
+-	if errno != 0 {
+-		t.Fatalf("second Lookup: %v", errno)
+-	}
+-	if again.StableAttr().Ino != ino.StableAttr().Ino {
+-		t.Errorf("second Lookup inode %d, first %d", again.StableAttr().Ino, ino.StableAttr().Ino)
+-	}
+-	root.AddChild("照片", ino, false)
+-	if ch := root.GetChild("照片"); ch != ino {
+-		t.Errorf("GetChild %p, added %p", ch, ino)
+-	}
+-	if same, errno := root.Lookup(ctx, "照片", &fuse.EntryOut{}); errno != 0 || same != ino {
+-		t.Errorf("Lookup after attachment: inode %p (errno %v), want %p", same, errno, ino)
+-	}
+-	if got := ino.Operations().(*node).path; got != "/照片" {
+-		t.Errorf("dir node path %q", got)
+-	}
+-
+-	if _, errno := root.Lookup(ctx, "不存在", &fuse.EntryOut{}); errno != syscall.ENOENT {
+-		t.Errorf("missing name errno %v, want ENOENT", errno)
+-	}
+-	if _, errno := n.Lookup(ctx, "x", &fuse.EntryOut{}); errno != syscall.ENOTDIR {
+-		t.Errorf("lookup in a file errno %v, want ENOTDIR", errno)
+-	}
+-}
+-
+-func TestReaddir(t *testing.T) {
+-	root, _ := testRoot(t, time.Hour)
+-	ctx := context.Background()
+-
+-	stream, errno := root.Readdir(ctx)
+-	if errno != 0 {
+-		t.Fatalf("Readdir: %v", errno)
+-	}
+-	defer stream.Close()
+-	got := map[string]uint32{}
+-	var names []string
+-	for stream.HasNext() {
+-		e, errno := stream.Next()
+-		if errno != 0 {
+-			t.Fatalf("Next: %v", errno)
+-		}
+-		got[e.Name] = e.Mode
+-		names = append(names, e.Name)
+-	}
+-	if len(names) != 4 {
+-		t.Fatalf("entries %q", names)
+-	}
+-	for _, name := range []string{"照片", "空文件夹", "报告 2024.pdf", "日本語.txt"} {
+-		if _, ok := got[name]; !ok {
+-			t.Errorf("%q missing from %q", name, names)
+-		}
+-	}
+-	if got["照片"] != fuse.S_IFDIR {
+-		t.Errorf("照片 mode %#o, want a directory", got["照片"])
+-	}
+-	if got["报告 2024.pdf"] != fuse.S_IFREG {
+-		t.Errorf("file mode %#o, want a regular file", got["报告 2024.pdf"])
+-	}
+-}
+-
+-func TestRead(t *testing.T) {
+-	root, src := testRoot(t, time.Hour)
+-	ctx := context.Background()
+-
+-	ino, errno := root.Lookup(ctx, "日本語.txt", &fuse.EntryOut{})
+-	if errno != 0 {
+-		t.Fatalf("Lookup: %v", errno)
+-	}
+-	n := ino.Operations().(*node)
+-	fh, _, errno := n.Open(ctx, syscall.O_RDONLY)
+-	if errno != 0 {
+-		t.Fatalf("Open: %v", errno)
+-	}
+-	h, ok := fh.(*fileHandle)
+-	if !ok {
+-		t.Fatalf("handle %T", fh)
+-	}
+-
+-	read := func(off int64, size int) string {
+-		t.Helper()
+-		buf := make([]byte, size)
+-		res, errno := h.Read(ctx, buf, off)
+-		if errno != 0 {
+-			t.Fatalf("Read at %d: %v", off, errno)
+-		}
+-		data, status := res.Bytes(buf)
+-		if status != fuse.OK {
+-			t.Fatalf("Read at %d: status %v", off, status)
+-		}
+-		return string(data)
+-	}
+-	text := "こんにちは、網盤。"
+-	if got := read(0, 12); got != text[:12] {
+-		t.Errorf("read at 0 = %q", got)
+-	}
+-	if got := read(15, 64); got != text[15:] {
+-		t.Errorf("read at 15 = %q", got)
+-	}
+-	// At and past the end, an empty read is the end, not an error.
+-	if got := read(int64(len(text)), 8); got != "" {
+-		t.Errorf("read at the end = %q", got)
+-	}
+-	if got := read(1<<30, 8); got != "" {
+-		t.Errorf("read past the end = %q", got)
+-	}
+-
+-	if _, _, errno := n.Open(ctx, syscall.O_WRONLY); errno != syscall.EROFS {
+-		t.Errorf("Open O_WRONLY errno %v, want EROFS", errno)
+-	}
+-	if _, _, errno := n.Open(ctx, syscall.O_RDWR); errno != syscall.EROFS {
+-		t.Errorf("Open O_RDWR errno %v, want EROFS", errno)
+-	}
+-	if errno := h.Release(ctx); errno != 0 {
+-		t.Fatalf("Release: %v", errno)
+-	}
+-	src.mu.Lock()
+-	closed := src.read[0].closed
+-	src.mu.Unlock()
+-	if !closed {
+-		t.Error("Release did not close the source reader")
+-	}
+-}
+-
+-func TestNestedLookupReads(t *testing.T) {
+-	root, src := testRoot(t, time.Hour)
+-	ctx := context.Background()
+-
+-	dirIno, errno := root.Lookup(ctx, "照片", &fuse.EntryOut{})
+-	if errno != 0 {
+-		t.Fatalf("Lookup 照片: %v", errno)
+-	}
+-	fileIno, errno := dirIno.Operations().(*node).Lookup(ctx, "子文件夹", &fuse.EntryOut{})
+-	if errno != 0 {
+-		t.Fatalf("Lookup 子文件夹: %v", errno)
+-	}
+-	deepIno, errno := fileIno.Operations().(*node).Lookup(ctx, "深.txt", &fuse.EntryOut{})
+-	if errno != 0 {
+-		t.Fatalf("Lookup 深.txt: %v", errno)
+-	}
+-	n := deepIno.Operations().(*node)
+-	if got, want := n.path, "/照片/子文件夹/深.txt"; got != want {
+-		t.Errorf("path %q, want %q", got, want)
+-	}
+-	fh, _, errno := n.Open(ctx, syscall.O_RDONLY)
+-	if errno != 0 {
+-		t.Fatalf("Open: %v", errno)
+-	}
+-	defer fh.(*fileHandle).Release(ctx)
+-	buf := make([]byte, 4)
+-	res, errno := fh.(*fileHandle).Read(ctx, buf, 1)
+-	if errno != 0 {
+-		t.Fatalf("Read: %v", errno)
+-	}
+-	if got := string(buf[:res.Size()]); got != "eep" {
+-		t.Errorf("read %q", got)
+-	}
+-
+-	src.mu.Lock()
+-	opens := append([]string(nil), src.opens...)
+-	src.mu.Unlock()
+-	if len(opens) == 0 || opens[0] != "/照片/子文件夹/深.txt" {
+-		t.Errorf("opened %q", opens)
+-	}
+-}
+-
+-func TestListingCache(t *testing.T) {
+-	root, src := testRoot(t, time.Hour)
+-	ctx := context.Background()
+-
+-	for range 3 {
+-		if _, errno := root.Lookup(ctx, "照片", &fuse.EntryOut{}); errno != 0 {
+-			t.Fatalf("Lookup: %v", errno)
+-		}
+-	}
+-	if got := src.listCount(); got != 1 {
+-		t.Errorf("listed %d times, want 1 within the TTL", got)
+-	}
+-	root.tree.cache.invalidate("/")
+-	if _, errno := root.Lookup(ctx, "照片", &fuse.EntryOut{}); errno != 0 {
+-		t.Fatalf("Lookup: %v", errno)
+-	}
+-	if got := src.listCount(); got != 2 {
+-		t.Errorf("listed %d times, want 2 after invalidate", got)
+-	}
+-}
+-
+-func TestStatfs(t *testing.T) {
+-	root, _ := testRoot(t, time.Hour)
+-	var out fuse.StatfsOut
+-	if errno := root.Statfs(context.Background(), &out); errno != 0 {
+-		t.Fatalf("Statfs: %v", errno)
+-	}
+-	if out.Bsize != 4096 || out.NameLen != 255 {
+-		t.Errorf("statfs %+v", out)
+-	}
+-}
+-
+-func TestMountPointValidation(t *testing.T) {
+-	src := newFakeSource()
+-	base := t.TempDir()
+-
+-	missing := filepath.Join(base, "没有这个文件夹")
+-	if _, err := Mount(missing, src, Options{}); err == nil || !strings.Contains(err.Error(), "挂载点不存在") {
+-		t.Errorf("Mount %q: %v, want 挂载点不存在", missing, err)
+-	}
+-
+-	file := filepath.Join(base, "文件.txt")
+-	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+-		t.Fatal(err)
+-	}
+-	if _, err := Mount(file, src, Options{}); err == nil || !strings.Contains(err.Error(), "不是文件夹") {
+-		t.Errorf("Mount %q: %v, want 不是文件夹", file, err)
+-	}
+-
+-	full := filepath.Join(base, "非空")
+-	if err := os.Mkdir(full, 0o755); err != nil {
+-		t.Fatal(err)
+-	}
+-	if err := os.WriteFile(filepath.Join(full, "留在里面"), []byte("x"), 0o600); err != nil {
+-		t.Fatal(err)
+-	}
+-	if _, err := Mount(full, src, Options{}); err == nil || !strings.Contains(err.Error(), "不是空的") {
+-		t.Errorf("Mount %q: %v, want 不是空的", full, err)
+-	}
+-
+-	if _, err := Mount("", src, Options{}); err == nil || !strings.Contains(err.Error(), "还没有选择") {
+-		t.Errorf("Mount with no point: %v", err)
+-	}
+-	if _, err := Mount(base, nil, Options{}); err == nil || !strings.Contains(err.Error(), "没有可挂载") {
+-		t.Errorf("Mount with no source: %v", err)
+-	}
+-}
+-
+-// TestMountWithoutDevFuse checks the readable error a machine without the
+-// FUSE device gets. The sandbox has no /dev/fuse; where one exists the
+-// test steps aside rather than mounting for real.
+-func TestMountWithoutDevFuse(t *testing.T) {
+-	if _, err := os.Stat("/dev/fuse"); err == nil {
+-		t.Skip("/dev/fuse exists: a real mount would need the kernel")
+-	}
+-	empty := t.TempDir()
+-	_, err := Mount(empty, newFakeSource(), Options{Root: "/照片"})
+-	if err == nil || !strings.Contains(err.Error(), "FUSE") {
+-		t.Errorf("Mount without /dev/fuse: %v, want a FUSE error", err)
+-	}
+-	if !cloudfsTextOK(err.Error()) {
+-		t.Errorf("error %q is not in Chinese", err)
+-	}
+-}
+-
+-// cloudfsTextOK reports whether s carries Chinese text, so a person
+-// reading the mount error is not shown only an English syscall message.
+-func cloudfsTextOK(s string) bool {
+-	for _, r := range s {
+-		if r >= 0x4e00 && r <= 0x9fff {
+-			return true
+-		}
+-	}
+-	return false
+-}
+-
+-func TestCleanRemote(t *testing.T) {
+-	tests := []struct{ in, want string }{
+-		{"", "/"},
+-		{"/", "/"},
+-		{"照片", "/照片"},
+-		{"/照片/", "/照片"},
+-		{"/照片/2024", "/照片/2024"},
+-		{"/照片/../代码", "/代码"},
+-	}
+-	for _, tt := range tests {
+-		got, err := cleanRemote(tt.in)
+-		if err != nil || got != tt.want {
+-			t.Errorf("cleanRemote(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+-		}
+-	}
+-}
+-
+-func TestJoinRemote(t *testing.T) {
+-	tests := []struct{ dir, name, want string }{
+-		{"/", "照片", "/照片"},
+-		{"", "照片", "/照片"},
+-		{"/照片", "a.jpg", "/照片/a.jpg"},
+-		{"/照片/", "a.jpg", "/照片/a.jpg"},
+-	}
+-	for _, tt := range tests {
+-		if got := joinRemote(tt.dir, tt.name); got != tt.want {
+-			t.Errorf("joinRemote(%q, %q) = %q, want %q", tt.dir, tt.name, got, tt.want)
+-		}
+-	}
+-}
+-
+-func TestUnescapeMount(t *testing.T) {
+-	tests := []struct{ in, want string }{
+-		{"/mnt/照片", "/mnt/照片"},
+-		{`/mnt/a\040b`, "/mnt/a b"},
+-		{`/mnt/a\134b`, `/mnt/a\b`},
+-		{`/mnt/a\011b`, "/mnt/a\tb"},
+-	}
+-	for _, tt := range tests {
+-		if got := unescapeMount(tt.in); got != tt.want {
+-			t.Errorf("unescapeMount(%q) = %q, want %q", tt.in, got, tt.want)
+-		}
+-	}
+-}
+-
+-func TestErrUnsupportedText(t *testing.T) {
+-	if got, want := ErrUnsupported.Error(), "仅 Linux 支持挂载"; got != want {
+-		t.Errorf("ErrUnsupported = %q, want %q", got, want)
+-	}
+-}
+-
+-// TestErrnoOf keeps the errno mapping the kernel sees.
+-func TestErrnoOf(t *testing.T) {
+-	tests := []struct {
+-		err  error
+-		want syscall.Errno
+-	}{
+-		{nil, 0},
+-		{os.ErrNotExist, syscall.ENOENT},
+-		{os.ErrPermission, syscall.EACCES},
+-		{context.Canceled, syscall.EINTR},
+-		{context.DeadlineExceeded, syscall.ETIMEDOUT},
+-		{errors.New("boom"), syscall.EIO},
+-	}
+-	for _, tt := range tests {
+-		if got := errnoOf(tt.err); got != tt.want {
+-			t.Errorf("errnoOf(%v) = %v, want %v", tt.err, got, tt.want)
+-		}
+-	}
+-}
+-
+-// TestCheck reports the system's inability to mount in words, or nothing
+-// when this machine has FUSE.
+-func TestCheck(t *testing.T) {
+-	err := Check()
+-	if _, statErr := os.Stat("/dev/fuse"); statErr != nil {
+-		if err == nil || !strings.Contains(err.Error(), "FUSE") {
+-			t.Errorf("Check without /dev/fuse = %v, want a FUSE error", err)
+-		}
+-		return
+-	}
+-	if err != nil {
+-		t.Errorf("Check with /dev/fuse: %v", err)
+-	}
+-}
+diff --git a/internal/cloudfs/mount_other.go b/internal/cloudfs/mount_other.go
+deleted file mode 100644
+index b96282f..0000000
+--- a/internal/cloudfs/mount_other.go
++++ /dev/null
+@@ -1,20 +0,0 @@
+-//go:build !linux || android
+-
+-package cloudfs
+-
+-// supported is what Supported reports without Linux.
+-const supported = false
+-
+-// Mount reports that mounting a netdisk folder needs Linux. Windows and
+-// macOS keep compiling, and their page says 仅 Linux 支持挂载; reaching the
+-// mount another way would need macFUSE or WinFsp, which a pure-Go build
+-// cannot use.
+-func Mount(point string, src Source, opts Options) (*Filesystem, error) {
+-	return nil, ErrUnsupported
+-}
+-
+-// Unmount has nothing to take down here.
+-func (m *Filesystem) Unmount() error { return nil }
+-
+-// Check reports that only Linux mounts netdisk folders.
+-func Check() error { return ErrUnsupported }
+diff --git a/internal/cloudfs/mount_other_test.go b/internal/cloudfs/mount_other_test.go
+deleted file mode 100644
+index 2d4dac7..0000000
+--- a/internal/cloudfs/mount_other_test.go
++++ /dev/null
+@@ -1,39 +0,0 @@
+-//go:build !linux || android
+-
+-package cloudfs
+-
+-import (
+-	"context"
+-	"errors"
+-	"testing"
+-)
+-
+-// TestUnsupportedOnThisPlatform is what Windows and macOS builds run: the
+-// page says so and Mount refuses, without touching a FUSE helper.
+-func TestUnsupportedOnThisPlatform(t *testing.T) {
+-	if Supported() {
+-		t.Fatal("Supported outside Linux")
+-	}
+-	if _, err := Mount(t.TempDir(), nil, Options{}); !errors.Is(err, ErrUnsupported) {
+-		t.Errorf("Mount error %v, want ErrUnsupported", err)
+-	}
+-	if err := new(Filesystem).Unmount(); err != nil {
+-		t.Errorf("Unmount on a stub mount: %v", err)
+-	}
+-}
+-
+-// TestErrUnsupportedText keeps the wording the page shows.
+-func TestErrUnsupportedText(t *testing.T) {
+-	if got, want := ErrUnsupported.Error(), "仅 Linux 支持挂载"; got != want {
+-		t.Errorf("ErrUnsupported = %q, want %q", got, want)
+-	}
+-}
+-
+-var _ Source = (*noSource)(nil)
+-
+-type noSource struct{}
+-
+-func (noSource) List(context.Context, string) ([]Entry, error) { return nil, ErrUnsupported }
+-func (noSource) Open(context.Context, string, int64) (Reader, error) {
+-	return nil, ErrUnsupported
+-}
+diff --git a/internal/service/backup.go b/internal/service/backup.go
+index a3f9cfe..d0f8a0d 100644
+--- a/internal/service/backup.go
++++ b/internal/service/backup.go
+@@ -52,9 +52,19 @@ type backupSecret struct {
+ 
+ // backupState is the 备份 page's state and the run under way.
+ type backupState struct {
+-	mu              sync.Mutex
+-	running         bool
+-	cancelFn        context.CancelFunc
++	mu      sync.Mutex
++	running bool
++	// paused marks a run the user paused: its context was canceled, so the
++	// goroutine ends with context.Canceled, and the flag is the user's until
++	// a run starts again. Resuming starts a fresh run, which skips what the
++	// stopped one already uploaded (the engine's state remembers it).
++	paused   bool
++	cancelFn context.CancelFunc
++	// done is closed by the goroutine of the run under way once it has
++	// written everything the run leaves behind. A paused run may still be
++	// winding down when the user resumes, and the two runs must not walk
++	// the engine's state at once, so a resume waits for it.
++	done            chan struct{}
+ 	progress        backup.Progress
+ 	lastPub         time.Time
+ 	inflight        backupInFlight
+@@ -181,7 +191,10 @@ type BackupKey struct {
+ 
+ // BackupStatus is what the 备份 page draws.
+ type BackupStatus struct {
+-	Running   bool           `json:"running"`
++	Running bool `json:"running"`
++	// Paused says the last run was paused and 继续 can carry it on: the
++	// files it already uploaded are not sent again.
++	Paused    bool           `json:"paused"`
+ 	Progress  BackupProgress `json:"progress"`
+ 	Files     []BackupFile   `json:"files,omitempty"`
+ 	LastRun   string         `json:"lastRun,omitempty"`
+@@ -209,6 +222,7 @@ func (s *Service) BackupStatus() BackupStatus {
+ 	s.loadBackupKeysLocked()
+ 	out := BackupStatus{
+ 		Running:    b.running,
++		Paused:     b.paused,
+ 		Progress:   progressDTO(b.progress),
+ 		Files:      b.inflight.snapshot(time.Now()),
+ 		LastRun:    timestamp(b.lastRun),
+@@ -365,11 +379,76 @@ func (s *Service) loadBackupKeysLocked() {
+ // StartBackup starts a run over folders (or the configured ones when empty)
+ // and returns once it is under way.
+ func (s *Service) StartBackup(folders []backup.Folder) error {
++	return s.startBackup(folders, false)
++}
++
++// ResumeBackup carries a paused run on: a fresh run over the configured
++// folders, which the engine's state lets skip everything the stopped run
++// already uploaded. Only the file in flight when the pause came is sent
++// again.
++func (s *Service) ResumeBackup() (BackupStatus, error) {
++	if err := s.startBackup(nil, true); err != nil {
++		return s.BackupStatus(), err
++	}
++	return s.BackupStatus(), nil
++}
++
++// PauseBackup stops the run under way without losing the pause: every file
++// it already uploaded stays recorded, so ResumeBackup picks up from there.
++// It is an error to pause when no run is going on.
++func (s *Service) PauseBackup() (BackupStatus, error) {
++	b := &s.backup
++	b.mu.Lock()
++	if !b.running {
++		b.mu.Unlock()
++		return s.BackupStatus(), errors.New("备份没有在运行")
++	}
++	cancel := b.cancelFn
++	b.cancelFn = nil
++	b.paused = true
++	b.running = false
++	// Nothing of the stopped run is still on its way: what it was sending
++	// goes again on 继续, and a conflict question it left open is dropped.
++	b.inflight.reset()
++	b.conflicts = nil
++	b.answer = nil
++	// No automatic run is due while it stays paused.
++	if b.scheduler != nil {
++		b.scheduler.Stop()
++		b.scheduler = nil
++		b.nextRun = time.Time{}
++	}
++	b.mu.Unlock()
++	if cancel != nil {
++		cancel()
++	}
++	s.publish("backup", s.BackupStatus())
++	return s.BackupStatus(), nil
++}
++
++// startBackup does the work of StartBackup and ResumeBackup: resume says the
++// call carries a paused run on, which makes a winding-down run be waited out
++// and clears the pause flag.
++func (s *Service) startBackup(folders []backup.Folder, resume bool) error {
+ 	c, err := s.client()
+ 	if err != nil {
+ 		return err
+ 	}
+ 	b := &s.backup
++	// A paused run's goroutine may still be winding down after its context
++	// was canceled. It is waited out before a new run starts: both walk the
++	// engine's state, and the state file would be written twice at once.
++	if resume {
++		b.mu.Lock()
++		running, prev := b.running, b.done
++		b.mu.Unlock()
++		if running {
++			return errors.New("备份正在进行")
++		}
++		if prev != nil {
++			<-prev
++		}
++	}
+ 	b.mu.Lock()
+ 	s.loadBackupStateLocked()
+ 	s.loadBackupKeysLocked()
+@@ -377,6 +456,10 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 		b.mu.Unlock()
+ 		return errors.New("备份正在进行")
+ 	}
++	if b.paused && !resume {
++		b.mu.Unlock()
++		return errors.New("备份已暂停")
++	}
+ 	set := s.Settings()
+ 	if len(folders) == 0 {
+ 		folders = set.Backup.Folders
+@@ -432,7 +515,10 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 	}
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	b.running = true
++	b.paused = false
+ 	b.cancelFn = cancel
++	done := make(chan struct{})
++	b.done = done
+ 	b.progress = backup.Progress{}
+ 	b.inflight.reset()
+ 	b.runID++
+@@ -456,6 +542,7 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 
+ 	cl := backupClient{c: c, parallel: cfg.Parallel}
+ 	go func() {
++		defer close(done)
+ 		report := func(p backup.Progress) {
+ 			b.mu.Lock()
+ 			b.progress = p
+@@ -472,27 +559,15 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 		startSet := s.Settings()
+ 		res, err := backup.Run(ctx, cl, cfg, st, pass, report)
+ 		b.mu.Lock()
+-		b.running = false
+-		b.cancelFn = nil
+-		b.lastRun = time.Now()
+-		b.uploaded, b.skipped, b.failed = res.Uploaded, res.Skipped, res.Failed
+-		b.conflictCount, b.conflictSkipped = res.Conflicts, res.ConflictSkipped
+-		b.errs = b.errs[:0]
+-		for _, fe := range res.Errors {
+-			b.errs = append(b.errs, fe.Error())
+-		}
+-		b.lastErr = ""
+-		if err != nil && !errors.Is(err, context.Canceled) {
+-			b.lastErr = err.Error()
+-		}
+-		b.conflicts = nil
+-		b.answer = nil
+-		b.inflight.reset()
+-		s.saveBackupStateLocked()
++		paused := s.finishRunLocked(res, err)
+ 		b.mu.Unlock()
+ 		s.publish("backup", s.BackupStatus())
+ 		switch {
+-		case err != nil && !errors.Is(err, context.Canceled):
++		case errors.Is(err, context.Canceled):
++			if paused {
++				s.notice("done", "备份已暂停，已上传的文件不会重复")
++			}
++		case err != nil:
+ 			s.notice("error", "备份失败："+err.Error())
+ 		case res.Failed > 0:
+ 			s.notice("warning", fmt.Sprintf("备份完成，%d 个文件失败", res.Failed))
+@@ -500,13 +575,42 @@ func (s *Service) StartBackup(folders []backup.Folder) error {
+ 			s.notice("done", fmt.Sprintf("备份完成：上传 %d，跳过 %d", res.Uploaded, res.Skipped))
+ 		}
+ 		// Arrange the next automatic run, if any.
+-		if startSet.Backup.Auto && startSet.Backup.Interval > 0 {
++		if !paused && startSet.Backup.Auto && startSet.Backup.Interval > 0 {
+ 			s.scheduleBackup()
+ 		}
+ 	}()
+ 	return nil
+ }
+ 
++// finishRunLocked records what a run left behind and reports whether it was
++// paused. The pause flag is the user's, set before the run's context was
++// canceled, so the winding down never clears it: a paused run must still
++// offer 继续 once its goroutine is gone. It runs with b.mu held.
++func (s *Service) finishRunLocked(res backup.Result, err error) (paused bool) {
++	b := &s.backup
++	b.running = false
++	b.cancelFn = nil
++	paused = b.paused
++	b.lastRun = time.Now()
++	b.uploaded, b.skipped, b.failed = res.Uploaded, res.Skipped, res.Failed
++	b.conflictCount, b.conflictSkipped = res.Conflicts, res.ConflictSkipped
++	b.errs = b.errs[:0]
++	for _, fe := range res.Errors {
++		b.errs = append(b.errs, fe.Error())
++	}
++	// A canceled run was stopped on purpose, by 停止 or by 暂停: neither is
++	// the error the page reports.
++	b.lastErr = ""
++	if err != nil && !errors.Is(err, context.Canceled) {
++		b.lastErr = err.Error()
++	}
++	b.conflicts = nil
++	b.answer = nil
++	b.inflight.reset()
++	s.saveBackupStateLocked()
++	return paused
++}
++
+ // foldersNeedEncryption says whether any folder of a run would actually be
+ // encrypted: a folder with its own choice uses it, one without follows the
+ // global backup switch. It decides whether the run needs the passphrase,
+@@ -625,6 +729,9 @@ func (b *backupState) cancel() {
+ 	b.mu.Lock()
+ 	cancel := b.cancelFn
+ 	b.cancelFn = nil
++	// Signing out or quitting gives up a paused run too: another account
++	// must not inherit 继续 for a backup it never saw.
++	b.paused = false
+ 	if b.scheduler != nil {
+ 		b.scheduler.Stop()
+ 		b.scheduler = nil
+diff --git a/internal/service/backup_pause_test.go b/internal/service/backup_pause_test.go
+new file mode 100644
+index 0000000..82e3f9d
+--- /dev/null
++++ b/internal/service/backup_pause_test.go
+@@ -0,0 +1,209 @@
++package service
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++)
++
++// pauseTestService builds the smallest Service the pause and resume calls
++// touch: a temporary data directory (where backup-state.json goes), the hub
++// they publish to, and no signed-in netdisk client, which is what makes a
++// resume fail before it can clear the pause flag.
++func pauseTestService(t *testing.T) *Service {
++	t.Helper()
++	return &Service{cfg: Config{DataDir: t.TempDir()}, hub: NewHub()}
++}
++
++// Pausing while nothing runs is the 暂停 button on a freshly launched app: the
++// call fails with 备份没有在运行 and leaves the status saying nothing runs.
++func TestPauseBackupNeedsARunningRun(t *testing.T) {
++	s := pauseTestService(t)
++	st, err := s.PauseBackup()
++	if err == nil {
++		t.Fatal("PauseBackup on an idle service returned no error")
++	}
++	if got, want := err.Error(), "备份没有在运行"; got != want {
++		t.Errorf("error = %q, want %q", got, want)
++	}
++	if st.Running || st.Paused {
++		t.Errorf("status running %v paused %v, want both false", st.Running, st.Paused)
++	}
++}
++
++// Pausing cancels the run, reports it paused rather than stopped, and clears
++// everything the stopped run left behind: the files it was sending, its
++// conflict question, its scheduler. The pause is what 继续 then offers.
++func TestPauseBackupStopsTheRunAndKeepsThePause(t *testing.T) {
++	s := pauseTestService(t)
++	b := &s.backup
++	id, events := s.hub.Subscribe()
++	defer s.hub.Unsubscribe(id)
++
++	canceled := false
++	b.running = true
++	b.cancelFn = func() { canceled = true }
++	b.inflight.note(backup.Progress{
++		Folder: "/sdcard/DCIM",
++		File:   "照片/a.heic",
++		Remote: "/备份/a.heic",
++		Done:   5,
++		Total:  10,
++	}, time.Now())
++	b.conflicts = []backup.Conflict{{
++		Folder: "/sdcard/DCIM",
++		Local:  "/sdcard/DCIM/照片/a.heic",
++		Remote: "/备份/a.heic",
++	}}
++	b.answer = make(chan []backup.Action, 1)
++	b.scheduler = time.AfterFunc(time.Hour, func() {})
++	b.nextRun = time.Now().Add(time.Hour)
++
++	st, err := s.PauseBackup()
++	if err != nil {
++		t.Fatalf("PauseBackup: %v", err)
++	}
++	if !canceled {
++		t.Error("the run's context was not canceled")
++	}
++	if !st.Paused || st.Running {
++		t.Errorf("status running %v paused %v, want running false and paused true", st.Running, st.Paused)
++	}
++	if files := b.inflight.snapshot(time.Now()); len(files) != 0 {
++		t.Errorf("in-flight files after pausing = %v, want none", files)
++	}
++	if b.conflicts != nil {
++		t.Errorf("conflicts after pausing = %v, want nil", b.conflicts)
++	}
++	if b.answer != nil {
++		t.Errorf("answer channel after pausing = %v, want nil", b.answer)
++	}
++	if b.cancelFn != nil {
++		t.Error("cancelFn was not cleared")
++	}
++	if b.scheduler != nil || !b.nextRun.IsZero() {
++		t.Errorf("scheduler %v nextRun %v, want the automatic run dropped", b.scheduler, b.nextRun)
++	}
++	// The page learns about the pause from the event, not the poll.
++	select {
++	case e := <-events:
++		if e.Type != "backup" {
++			t.Errorf("event type = %q, want backup", e.Type)
++		}
++	default:
++		t.Error("pausing published no event")
++	}
++}
++
++// finishRunLocked is what a run's goroutine does when it ends. A paused run
++// ends with context.Canceled, which is not an error to report, and the
++// winding down must not take the pause flag away: 继续 still has to be
++// offered after the goroutine is gone.
++func TestPausedSurvivesTheRunCleanup(t *testing.T) {
++	s := pauseTestService(t)
++	b := &s.backup
++
++	b.running = true
++	b.paused = true
++	b.inflight.note(backup.Progress{
++		Folder: "/sdcard/DCIM",
++		File:   "照片/b.heic",
++		Remote: "/备份/b.heic",
++		Done:   5,
++		Total:  10,
++	}, time.Now())
++	b.mu.Lock()
++	paused := s.finishRunLocked(backup.Result{Uploaded: 2, Skipped: 1}, context.Canceled)
++	b.mu.Unlock()
++
++	if !paused {
++		t.Error("finishRunLocked did not report the run paused")
++	}
++	if !b.paused {
++		t.Error("the pause flag was cleared by the run's own cleanup")
++	}
++	if b.running {
++		t.Error("running is still set after the run ended")
++	}
++	if b.lastErr != "" {
++		t.Errorf("lastErr = %q, want empty for a paused (canceled) run", b.lastErr)
++	}
++	if b.uploaded != 2 || b.skipped != 1 {
++		t.Errorf("uploaded %d skipped %d, want 2 and 1", b.uploaded, b.skipped)
++	}
++	if files := b.inflight.snapshot(time.Now()); len(files) != 0 {
++		t.Errorf("in-flight files after the run ended = %v, want none", files)
++	}
++
++	// A run that failed on its own records why, and reports no pause.
++	b.running = true
++	b.paused = false
++	b.mu.Lock()
++	paused = s.finishRunLocked(backup.Result{Uploaded: 3}, errors.New("broken"))
++	b.mu.Unlock()
++	if paused {
++		t.Error("a run that failed without a pause reported itself paused")
++	}
++	if b.paused {
++		t.Error("paused set by a run that was not paused")
++	}
++	if b.lastErr != "broken" {
++		t.Errorf("lastErr = %q, want %q", b.lastErr, "broken")
++	}
++}
++
++// 继续 before signing in cannot start anything, and it says so: the failure
++// comes before the pause flag would be cleared, so the run is still there to
++// carry on once the account is back.
++func TestResumeBackupAfterPauseKeepsThePauseWhenItCannotStart(t *testing.T) {
++	s := pauseTestService(t)
++	s.backup.paused = true
++
++	st, err := s.ResumeBackup()
++	if err == nil {
++		t.Fatal("ResumeBackup without a netdisk client returned no error")
++	}
++	if !errors.Is(err, ErrNotLoggedIn) {
++		t.Errorf("error = %v, want %v", err, ErrNotLoggedIn)
++	}
++	if !st.Paused {
++		t.Error("status lost the pause after a resume that could not start")
++	}
++	if st.Running {
++		t.Error("a resume that could not start reports a running backup")
++	}
++	if !s.backup.paused {
++		t.Error("the pause flag was cleared by a resume that could not start")
++	}
++}
++
++// The 备份 page reads the pause from the status JSON, so the field has to be
++// there under the name the clients decode.
++func TestPausedIsReportedInTheStatus(t *testing.T) {
++	s := pauseTestService(t)
++	s.backup.paused = true
++
++	st := s.BackupStatus()
++	if !st.Paused {
++		t.Fatal("BackupStatus().Paused is false, want true")
++	}
++	data, err := json.Marshal(st)
++	if err != nil {
++		t.Fatalf("marshal status: %v", err)
++	}
++	if !strings.Contains(string(data), `"paused":true`) {
++		t.Errorf("status JSON %s does not contain \"paused\":true", data)
++	}
++	var got map[string]any
++	if err := json.Unmarshal(data, &got); err != nil {
++		t.Fatalf("unmarshal status: %v", err)
++	}
++	if v, ok := got["paused"].(bool); !ok || !v {
++		t.Errorf("paused = %v, want true", got["paused"])
++	}
++}
+diff --git a/internal/service/mounts.go b/internal/service/mounts.go
+deleted file mode 100644
+index ae1b7c5..0000000
+--- a/internal/service/mounts.go
++++ /dev/null
+@@ -1,184 +0,0 @@
+-package service
+-
+-import (
+-	"context"
+-	"errors"
+-	"log"
+-	"sync"
+-	"time"
+-
+-	"github.com/pengstem/baidunetgo/internal/baidu"
+-	"github.com/pengstem/baidunetgo/internal/cloudfs"
+-	"github.com/pengstem/baidunetgo/internal/remote"
+-)
+-
+-// Mount is one netdisk folder shown as a local directory (Linux + FUSE
+-// only; other platforms report that it is unsupported).
+-type Mount struct {
+-	Remote   string `json:"remote"`
+-	Local    string `json:"local"`
+-	ReadOnly bool   `json:"readOnly"`
+-	Auto     bool   `json:"auto"`
+-	Active   bool   `json:"active"`
+-	Error    string `json:"error,omitempty"`
+-}
+-
+-// mountsState is the session's live mounts.
+-type mountsState struct {
+-	mu     sync.Mutex
+-	active map[string]*cloudfs.Filesystem // by local path
+-	errs   map[string]string
+-}
+-
+-func (m *mountsState) ensure() {
+-	if m.active == nil {
+-		m.active = map[string]*cloudfs.Filesystem{}
+-		m.errs = map[string]string{}
+-	}
+-}
+-
+-// mountSource adapts the signed-in client to cloudfs.Source.
+-type mountSource struct{ c *baidu.Client }
+-
+-func (s mountSource) List(ctx context.Context, dir string) ([]cloudfs.Entry, error) {
+-	files, err := s.c.List(ctx, dir, baidu.Order{By: "name"})
+-	if err != nil {
+-		return nil, err
+-	}
+-	out := make([]cloudfs.Entry, 0, len(files))
+-	for _, f := range files {
+-		out = append(out, cloudfs.Entry{
+-			Name: f.Name, Size: f.Size, IsDir: f.IsDir, MTime: time.Unix(f.Mtime, 0),
+-		})
+-	}
+-	return out, nil
+-}
+-
+-func (s mountSource) Open(ctx context.Context, p string, size int64) (cloudfs.Reader, error) {
+-	return remote.Open(ctx, s.c, baidu.Expired, p, size), nil
+-}
+-
+-// MountSupported reports whether this build can mount (Linux only).
+-func (s *Service) MountSupported() bool { return cloudfs.Supported() }
+-
+-// Mounts lists the configured mounts and whether each is up.
+-func (s *Service) Mounts() []Mount {
+-	set := s.Settings()
+-	s.mounts.ensure()
+-	s.mounts.mu.Lock()
+-	defer s.mounts.mu.Unlock()
+-	out := make([]Mount, 0, len(set.Mounts))
+-	for _, m := range set.Mounts {
+-		fs, ok := s.mounts.active[m.Local]
+-		active := ok && fs != nil
+-		out = append(out, Mount{
+-			Remote: m.Remote, Local: m.Local, ReadOnly: m.ReadOnly, Auto: m.Auto,
+-			Active: active, Error: s.mounts.errs[m.Local],
+-		})
+-	}
+-	return out
+-}
+-
+-// MountNow mounts one configured local path (Linux only).
+-func (s *Service) MountNow(local string) error {
+-	if !cloudfs.Supported() {
+-		return errors.New("仅 Linux 桌面版支持挂载")
+-	}
+-	c, err := s.client()
+-	if err != nil {
+-		return err
+-	}
+-	set := s.Settings()
+-	var spec *MountSpec
+-	for i := range set.Mounts {
+-		if set.Mounts[i].Local == local {
+-			spec = &set.Mounts[i]
+-			break
+-		}
+-	}
+-	if spec == nil {
+-		return errors.New("没有这个挂载配置")
+-	}
+-	s.mounts.ensure()
+-	s.mounts.mu.Lock()
+-	delete(s.mounts.errs, local)
+-	s.mounts.mu.Unlock()
+-
+-	// cloudfs 的挂载是只读的（Options 只有 Root 与 CacheTTL）。
+-	fs, err := cloudfs.Mount(spec.Local, mountSource{c: c}, cloudfs.Options{
+-		Root: spec.Remote,
+-	})
+-	if err != nil {
+-		s.mounts.mu.Lock()
+-		s.mounts.errs[local] = err.Error()
+-		s.mounts.mu.Unlock()
+-		return err
+-	}
+-	s.mounts.mu.Lock()
+-	s.mounts.active[local] = fs
+-	s.mounts.mu.Unlock()
+-	return nil
+-}
+-
+-// Unmount takes one mount down.
+-func (s *Service) Unmount(local string) error {
+-	s.mounts.ensure()
+-	s.mounts.mu.Lock()
+-	fs := s.mounts.active[local]
+-	delete(s.mounts.active, local)
+-	s.mounts.mu.Unlock()
+-	if fs == nil {
+-		return nil
+-	}
+-	return fs.Unmount()
+-}
+-
+-// AddMount stores one mount spec in the settings.
+-func (s *Service) AddMount(remote, local string, readOnly, auto bool) error {
+-	if remote == "" || local == "" {
+-		return errors.New("请选择网盘目录与本机挂载点")
+-	}
+-	if err := s.UpdateSettings(func(st *Settings) {
+-		for i := range st.Mounts {
+-			if st.Mounts[i].Local == local {
+-				st.Mounts[i] = MountSpec{Remote: remote, Local: local, ReadOnly: readOnly, Auto: auto}
+-				return
+-			}
+-		}
+-		st.Mounts = append(st.Mounts, MountSpec{Remote: remote, Local: local, ReadOnly: readOnly, Auto: auto})
+-	}); err != nil {
+-		return err
+-	}
+-	return nil
+-}
+-
+-// RemoveMount drops one mount spec and unmounts it if needed.
+-func (s *Service) RemoveMount(local string) error {
+-	_ = s.Unmount(local)
+-	return s.UpdateSettings(func(st *Settings) {
+-		kept := st.Mounts[:0]
+-		for _, m := range st.Mounts {
+-			if m.Local != local {
+-				kept = append(kept, m)
+-			}
+-		}
+-		st.Mounts = kept
+-	})
+-}
+-
+-// stopMounts takes every mount down (sign-out, quit).
+-func (s *Service) stopMounts() {
+-	s.mounts.ensure()
+-	s.mounts.mu.Lock()
+-	all := make([]*cloudfs.Filesystem, 0, len(s.mounts.active))
+-	for k, v := range s.mounts.active {
+-		all = append(all, v)
+-		delete(s.mounts.active, k)
+-	}
+-	s.mounts.mu.Unlock()
+-	for _, fs := range all {
+-		if err := fs.Unmount(); err != nil {
+-			log.Printf("service: unmount: %v", err)
+-		}
+-	}
+-}
+diff --git a/internal/service/mounts_test.go b/internal/service/mounts_test.go
+deleted file mode 100644
+index 9f17de2..0000000
+--- a/internal/service/mounts_test.go
++++ /dev/null
+@@ -1,44 +0,0 @@
+-package service
+-
+-import (
+-	"path/filepath"
+-	"testing"
+-)
+-
+-func TestMountsSettingsRoundTrip(t *testing.T) {
+-	dir := t.TempDir()
+-	s := Settings{}
+-	// Add two mounts and one duplicate local (should replace).
+-	specs := []MountSpec{
+-		{Remote: "/照片", Local: "/mnt/photos", ReadOnly: true, Auto: true},
+-		{Remote: "/文档", Local: "/mnt/docs"},
+-	}
+-	s.Mounts = specs
+-	if err := s.Save(dir); err != nil {
+-		t.Fatalf("save: %v", err)
+-	}
+-	got := LoadSettings(dir)
+-	if len(got.Mounts) != 2 {
+-		t.Fatalf("mounts = %+v", got.Mounts)
+-	}
+-	if got.Mounts[0].Remote != "/照片" || !got.Mounts[0].Auto || !got.Mounts[0].ReadOnly {
+-		t.Errorf("mount 0 = %+v", got.Mounts[0])
+-	}
+-	if got.Mounts[1].Local != "/mnt/docs" {
+-		t.Errorf("mount 1 = %+v", got.Mounts[1])
+-	}
+-	_ = filepath.Join // keep import
+-}
+-
+-func TestMountsUnsupportedOffLinux(t *testing.T) {
+-	// On non-Linux builds cloudfs.Supported() is false, and MountNow must
+-	// refuse with a clear message rather than panic.
+-	s, err := New(Config{DataDir: t.TempDir(), Version: "test"})
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	defer s.Close()
+-	if got := s.Mounts(); len(got) != 0 {
+-		t.Errorf("mounts = %+v", got)
+-	}
+-}
+diff --git a/internal/service/service.go b/internal/service/service.go
+index 1e3b487..7929ec5 100644
+--- a/internal/service/service.go
++++ b/internal/service/service.go
+@@ -65,7 +65,6 @@ type Service struct {
+ 	closed   bool
+ 
+ 	undoStack  []undoEntry
+-	mounts     mountsState
+ 	backup     backupState
+ 	dedup      dedupState
+ 	updates    updateState
+@@ -549,7 +548,6 @@ func (s *Service) SignOut() error {
+ 		}
+ 	}
+ 	s.clearUndo()
+-	s.stopMounts()
+ 	// Drop the account's in-memory index; the file stays for next time.
+ 	s.forgetIndex()
+ 	s.publish("status", s.Status())
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+index e9b9380..dc3d804 100644
+--- a/internal/service/settings.go
++++ b/internal/service/settings.go
+@@ -20,12 +20,11 @@ import (
+ // exactly the field names app/settings.go wrote, so a profile keeps its
+ // settings whichever UI opened it last.
+ type Settings struct {
+-	MPV          string      `json:"mpv,omitempty"`
+-	VideoApp     string      `json:"video_app,omitempty"`
+-	ImageApp     string      `json:"image_app,omitempty"`
+-	VideoQuality string      `json:"video_quality,omitempty"`
+-	Mounts       []MountSpec `json:"mounts,omitempty"`
+-	DownloadDir  string      `json:"download_dir,omitempty"`
++	MPV          string `json:"mpv,omitempty"`
++	VideoApp     string `json:"video_app,omitempty"`
++	ImageApp     string `json:"image_app,omitempty"`
++	VideoQuality string `json:"video_quality,omitempty"`
++	DownloadDir  string `json:"download_dir,omitempty"`
+ 	// DownloadTreeURI is an Android SAF folder picked as the download
+ 	// destination. Downloads still land in DownloadDir (the Go core cannot
+ 	// write a content:// tree), and the Flutter side copies each finished
+@@ -65,14 +64,6 @@ type Settings struct {
+ 	GalleryEncrypt *bool    `json:"gallery_encrypt,omitempty"`
+ }
+ 
+-// MountSpec is one netdisk folder mounted under a local directory.
+-type MountSpec struct {
+-	Remote   string `json:"remote"`
+-	Local    string `json:"local"`
+-	ReadOnly bool   `json:"read_only,omitempty"`
+-	Auto     bool   `json:"auto,omitempty"`
+-}
+-
+ // TuneRecord is the last measurement of download speeds.
+ type TuneRecord struct {
+ 	VIP    int          `json:"vip"`
+diff --git a/internal/webapi/server.go b/internal/webapi/server.go
+index 9af7c0e..6bf9cb0 100644
+--- a/internal/webapi/server.go
++++ b/internal/webapi/server.go
+@@ -137,8 +137,6 @@ func (s *Server) routes() {
+ 	m.HandleFunc("/api/video/session", s.handleVideoSession)
+ 	m.HandleFunc("/api/conflicts", s.handleConflicts)
+ 	m.HandleFunc("/api/undo", s.handleUndo)
+-	m.HandleFunc("/api/mounts", s.handleMounts)
+-	m.HandleFunc("/api/mounts/action", s.handleMountAction)
+ 	m.HandleFunc("/api/mkdir", s.handleMkdir)
+ 	m.HandleFunc("/api/rename", s.handleRename)
+ 	m.HandleFunc("/api/move", s.handleMove)
+@@ -168,6 +166,8 @@ func (s *Server) routes() {
+ 	m.HandleFunc("/api/backup", s.handleBackup)
+ 	m.HandleFunc("/api/backup/run", s.handleBackupRun)
+ 	m.HandleFunc("/api/backup/cancel", s.handleBackupCancel)
++	m.HandleFunc("/api/backup/pause", s.handleBackupPause)
++	m.HandleFunc("/api/backup/resume", s.handleBackupResume)
+ 	m.HandleFunc("/api/backup/passphrase", s.handleBackupPassphrase)
+ 	m.HandleFunc("/api/backup/keys/import", s.handleBackupKeyImport)
+ 	m.HandleFunc("/api/backup/keys/remove", s.handleBackupKeyRemove)
+@@ -563,67 +563,6 @@ func (s *Server) handlePathsOp(w http.ResponseWriter, r *http.Request, fn func([
+ 	writeJSON(w, map[string]bool{"ok": true})
+ }
+ 
+-// handleMounts serves the mount list (GET) and add (POST).
+-func (s *Server) handleMounts(w http.ResponseWriter, r *http.Request) {
+-	switch r.Method {
+-	case http.MethodGet:
+-		writeJSON(w, map[string]any{
+-			"supported": s.svc.MountSupported(),
+-			"mounts":    s.svc.Mounts(),
+-		})
+-	case http.MethodPost:
+-		var body struct {
+-			Remote   string `json:"remote"`
+-			Local    string `json:"local"`
+-			ReadOnly bool   `json:"readOnly"`
+-			Auto     bool   `json:"auto"`
+-		}
+-		if err := decode(r, &body); err != nil {
+-			fail(w, err)
+-			return
+-		}
+-		if err := s.svc.AddMount(body.Remote, body.Local, body.ReadOnly, body.Auto); err != nil {
+-			fail(w, err)
+-			return
+-		}
+-		writeJSON(w, map[string]any{"mounts": s.svc.Mounts()})
+-	default:
+-		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+-	}
+-}
+-
+-// handleMountAction mounts, unmounts or removes one mount.
+-func (s *Server) handleMountAction(w http.ResponseWriter, r *http.Request) {
+-	if !wantMethod(w, r, http.MethodPost) {
+-		return
+-	}
+-	var body struct {
+-		Action string `json:"action"`
+-		Local  string `json:"local"`
+-	}
+-	if err := decode(r, &body); err != nil {
+-		fail(w, err)
+-		return
+-	}
+-	var err error
+-	switch body.Action {
+-	case "mount":
+-		err = s.svc.MountNow(body.Local)
+-	case "unmount":
+-		err = s.svc.Unmount(body.Local)
+-	case "remove":
+-		err = s.svc.RemoveMount(body.Local)
+-	default:
+-		fail(w, errors.New("未知的挂载操作"))
+-		return
+-	}
+-	if err != nil {
+-		fail(w, err)
+-		return
+-	}
+-	writeJSON(w, map[string]any{"mounts": s.svc.Mounts()})
+-}
+-
+ // handleUndo reports the undo state (GET) or reverses the last step (POST).
+ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
+ 	switch r.Method {
+@@ -1006,6 +945,30 @@ func (s *Server) handleBackupCancel(w http.ResponseWriter, r *http.Request) {
+ 	writeJSON(w, s.svc.BackupStatus())
+ }
+ 
++func (s *Server) handleBackupPause(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	st, err := s.svc.PauseBackup()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, st)
++}
++
++func (s *Server) handleBackupResume(w http.ResponseWriter, r *http.Request) {
++	if !wantMethod(w, r, http.MethodPost) {
++		return
++	}
++	st, err := s.svc.ResumeBackup()
++	if err != nil {
++		fail(w, err)
++		return
++	}
++	writeJSON(w, st)
++}
++
+ func (s *Server) handleBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+ 	if !wantMethod(w, r, http.MethodPost) {
+ 		return
