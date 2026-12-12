@@ -1,0 +1,2119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 12:32:38 +0800
+Subject: [PATCH] =?UTF-8?q?Skip=20automatic=20backups=20and=20start=20vide?=
+ =?UTF-8?q?os=20at=20the=20lowest=20quality=20on=20mobile=20data=20(and=20?=
+ =?UTF-8?q?skip=20automatic=20backups=20in=20power=20saving=20mode):=20a?=
+ =?UTF-8?q?=20new=20networkState=20platform-channel=20method=20reports=20m?=
+ =?UTF-8?q?etered/wifi/powerSave=20and=20the=20frontend=20pushes=20it=20ov?=
+ =?UTF-8?q?er=20POST=20/api/network=20every=2010=20s=20plus=20on=20resume,?=
+ =?UTF-8?q?=20before=20opening=20a=20video=20and=20before=20a=20backup=20r?=
+ =?UTF-8?q?un,=20so=20the=20core=20can=20gate=20automatic=20runs=20on=20th?=
+ =?UTF-8?q?e=20wifi=5Fonly=20and=20no=5Fbackup=5Fon=5Fpower=5Fsave=20keys?=
+ =?UTF-8?q?=20(both=20default=20on,=20manual=20=E5=A4=87=E4=BB=BD/?=
+ =?UTF-8?q?=E7=BB=A7=E7=BB=AD=20never=20blocked)=20and=20report=20the=20re?=
+ =?UTF-8?q?ason=20as=20BackupStatus.autoBlocked,=20while=20a=20new=20lowes?=
+ =?UTF-8?q?t=5Fon=5Fcellular=20switch=20makes=20the=20video=20page=20open?=
+ =?UTF-8?q?=20on=20the=20last=20(lowest)=20quality=20with=20a=20=E3=80=8C?=
+ =?UTF-8?q?=E7=A7=BB=E5=8A=A8=E6=B5=81=E9=87=8F=E4=B8=8B=E5=B7=B2=E9=80=89?=
+ =?UTF-8?q?=E6=9C=80=E4=BD=8E=E7=94=BB=E8=B4=A8=E3=80=8D=20hint=20that=20l?=
+ =?UTF-8?q?eaves=20manual=20switching=20alone,=20attach()=20finally=20arms?=
+ =?UTF-8?q?=20the=20launch=20automatic=20run=20the=20headless=20core=20was?=
+ =?UTF-8?q?=20missing,=20and=20a=20new=20=E8=AE=BE=E7=BD=AE=20=E2=86=92?=
+ =?UTF-8?q?=E3=80=8C=E7=BD=91=E7=BB=9C=E4=B8=8E=E7=9C=81=E7=94=B5=E3=80=8D?=
+ =?UTF-8?q?=20section=20(Android=20only,=20desktop=20is=20treated=20as=20u?=
+ =?UTF-8?q?nmetered)=20shows=20the=20live=20=E5=BD=93=E5=89=8D=E7=BD=91?=
+ =?UTF-8?q?=E7=BB=9C=20row=20with=20the=20three=20switches=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                                  |  15 +
+ docs/FLUTTER.md                               |  99 +++-
+ .../com/pengstem/baidunetgo/MainActivity.kt   |  47 ++
+ flutter/lib/core/api.dart                     |  10 +
+ flutter/lib/core/core_host.dart               |  64 +++
+ flutter/lib/core/models.dart                  |  14 +
+ flutter/lib/core/store.dart                   |  55 ++
+ flutter/lib/main.dart                         |   7 +
+ flutter/lib/screens/backup.dart               |  23 +
+ flutter/lib/screens/files.dart                |  13 +-
+ flutter/lib/screens/settings.dart             |  67 +++
+ flutter/lib/screens/video_player_page.dart    |  46 ++
+ flutter/test/network_power_test.dart          | 485 ++++++++++++++++++
+ internal/service/backup.go                    |  59 ++-
+ internal/service/network.go                   |  74 +++
+ internal/service/network_test.go              | 280 ++++++++++
+ internal/service/service.go                   |  29 +-
+ internal/service/service_test.go              |  30 ++
+ internal/service/settings.go                  |  40 +-
+ internal/webapi/server.go                     |  21 +
+ internal/webapi/server_test.go                | 116 ++++-
+ 21 files changed, 1567 insertions(+), 27 deletions(-)
+ create mode 100644 flutter/test/network_power_test.dart
+ create mode 100644 internal/service/network.go
+ create mode 100644 internal/service/network_test.go
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 830688b..2b094e6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,21 @@
+ 
+ ### 新增
+ 
++- 移动流量与省电模式现在会管住「费流量 / 费电」的两件事：Android 侧新增
++  `networkState` 平台通道方法（`ConnectivityManager` 的
++  `NET_CAPABILITY_NOT_METERED` 判断是不是计费网络，`PowerManager.isPowerSaveMode`
++  读省电模式），检测到**移动流量**时打开视频会直接以**最低画质**开始（画质列表
++  的最后一档，例如 360P），播放页底栏用一行小字说明「移动流量下已选最低画质」，
++  之后手动换画质仍照常、不会被改回去；同时**自动备份不再运行**（手动「立即备份」
++  与「继续」不受影响），备份页写明「当前是移动流量，自动备份不会运行」。**省电
++  模式**同样跳过自动备份（连着 Wi-Fi 也一样），但不再影响画质——Wi-Fi + 省电仍
++  按原画播放。这些都可以在设置页新增的「网络与省电」分组里改：一行当前网络
++  （Wi-Fi / 移动流量 / 无网络 + 省电模式开关）和三个开关——流量下播放最低画质
++  （`lowest_on_cellular`）、流量下不自动备份（`wifi_only`）、省电模式下不自动
++  备份（`no_backup_on_power_save`），默认全开。界面把状态经新的
++  `POST /api/network` 推给 Go 核心（核心在 `BackupStatus.autoBlocked` 里回报
++  跳过原因），每 10 秒、回到前台、打开视频或开始备份前各刷新一次。桌面没有流量
++  与省电检测，一律当作不计流量、没有省电，设置页也不显示这一组。
+ - 音频文件可以直接在应用内播放了：`.mp3` / `.wav` / `.flac` / `.ogg` / `.m4a` /
+   `.aac` / `.opus` 在文件页点开不再提示「这种文件不能预览」，而是复用内置视频
+   播放器的音频模式（文件信息、播放/暂停、可拖动的进度条与已播/总时长，不显示
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index 7ee431f..03fbeb9 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -89,6 +89,7 @@ GET/HEAD 也接受 `?token=<api token>`（常量时间比较）；写操作仍
+ | GET | `/events` | SSE：`status` / `transfers` / `backup` / `dedup` / `notice` |
+ | GET | `/user` | `{name,avatarUrl,vip,vipUntil,used,total}` |
+ | GET | `/settings` / PATCH `/settings` | 设置对象（见 §4） |
++| GET / POST | `/network` | 运行时网络状态 `{metered,powerSave}`，界面推送、核心读回（见 §4a） |
+ | GET | `/list?dir=/&by=name&desc=0` | `{files:[File]}` |
+ | GET | `/search?dir=/&q=…` | `{files,more,source:"cache"\|"netdisk",indexed,indexing,stale,crawledAt}`（缓存完整时本地搜索，最多 3000 条） |
+ | POST | `/mkdir` | `{dir,name}` |
+@@ -202,8 +203,8 @@ WebView 的 Cookie 是 Android 系统 WebView 的共享存储：设备上其他
+ `encrypt`；`album_dest` 是 bucket id 到网盘上传目录的映射，缺省跟随 `dest`。
+ Flutter 备份页每行文件夹/相册右侧的「更改」对话框同时写这两项（以及文件夹
+ 条目的 `encrypt`/`dest`）。Android 专有的键
+-（`wifi_only`、`gallery_auto`、`gallery_albums`、`gallery_encrypt`）追加在
+-同一个文件里，桌面版忽略未知键。
++（`wifi_only`、`lowest_on_cellular`、`no_backup_on_power_save`、`gallery_auto`、
++`gallery_albums`、`gallery_encrypt`）追加在同一个文件里，桌面版忽略未知键。
+ 
+ Android 的「下载位置」有三个选择：应用私有目录（默认，Go 核心直接写）、
+ 应用外部目录（`Android/data/<包名>/files/Download`，文件管理器可见，卸载时
+@@ -212,6 +213,95 @@ Android 的「下载位置」有三个选择：应用私有目录（默认，Go
+ 删除应用里的原件；`download_tree_uri` / `download_tree_name` 记住这个选择。
+ 桌面版仍用本机目录选择器直接改 `download_dir`。
+ 
++## 4a. 网络与省电（移动流量 / 省电模式）
++
++手机上的移动流量与省电模式决定了两件「别费流量、别费电」的事：**视频默认最低
++画质**和**自动备份不跑**。两件都能在设置页改，默认都是开启。**省电模式只影响
++自动备份，不影响画质**：Wi-Fi + 省电仍然按原画播放，走流量时（无论省不省电）
++才降画质。
++
++### 检测
++
++只有 Android 检测得到，桌面（Linux / macOS / Windows）没有这两样概念，一律当作
++不计流量、没有省电：
++
++- Kotlin `MainActivity` 的平台通道方法 `networkState` 返回
++  `{connected, wifi, metered, powerSave}`：`ConnectivityManager.getNetworkCapabilities(activeNetwork)`
++  判 `metered = !hasCapability(NET_CAPABILITY_NOT_METERED)`、
++  `wifi = hasTransport(WIFI) || hasTransport(ETHERNET)`、`connected` 表示拿得到
++  活动网络的能力；`PowerManager.isPowerSaveMode` 读系统省电模式。任何一步失败都
++  返回中性值，绝不抛给 Dart（`ACCESS_NETWORK_STATE` 已在 AndroidManifest 里）。
++- Dart 侧 `PlatformBridge.networkState()` 把它解析成 `NetworkStatus`；非 Android
++  立即返回中性值，通道报错也回落到中性值——检测失败不能挡住播放，也不该让自动
++  备份白白停掉。测试里用 `PlatformBridge.debugNetworkOverride` 直接给值。
++- `AppStore.network` 是界面读的那一份：`boot()` 里起一个 10 秒的轮询，
++  `dispose()` 取消；应用回到前台（`main.dart` 的 `WidgetsBindingObserver`）、
++  打开视频前、开始备份前各补问一次。值变了才 `notifyListeners()`，同时把完整
++  状态推给核心。
++
++### 设置键（同一个 settings.json，`*bool`，缺键 = true）
++
++| 键 | 默认 | 含义 |
++| --- | --- | --- |
++| `lowest_on_cellular` | 开 | 移动流量下打开视频从最低画质开始 |
++| `wifi_only` | 开 | 自动备份只在不计费的网络上跑（Android 旧键，复用） |
++| `no_backup_on_power_save` | 开 | 省电模式下不跑自动备份 |
++
++Go 侧对应 `Settings.WifiOnly` / `Settings.LowestOnCellular` /
++`Settings.NoBackupOnPowerSave`，各有 `...OrDefault()` 辅助函数（缺键读成 true）；
++Flutter 侧是 `AppSettings.wifiOnly` / `lowestOnCellular` / `noBackupOnPowerSave`。
++
++### `/api/network`
++
++界面把运行时状态推给核心（核心自己看不到手机的流量与省电）：
++
++```
++POST /api/network {"metered":true,"powerSave":true}
++GET  /api/network -> {"metered":true,"powerSave":true}
++```
++
++每次 POST 都是**完整状态**（核心不会留着上一次的旧值），返回存下来的状态；状态
++变了会顺带推一条 `backup` 事件，备份页的说明因此跟着变。核心刚启动时是中性的
++（不计流量、没有省电），所以「探测还没发生」永远不会挡住一次运行。
++
++### 视频：移动流量下从最低画质开始
++
++文件页 `_preview()` 的视频分支拿到画质列表后先 `await store.refreshNetwork()`，
++再按 `store.preferLowestVideo`（`onCellular && settings.lowestOnCellular`）决定
++初始画质：`lowestQualityIndex(qualities)` 就是列表最后一档（画质顺序是
++`[原画, ...转码从高到低]`，见 `Service.VideoSession`；只有原画时仍是 0）。播放页
++`VideoPlayerPage(initialQuality: …)` 用它给 `_quality` 起步，并在底栏进度条下面
++加一行小字「移动流量下已选最低画质」（`ValueKey('video-quality-hint')`），不挡
++画面、不挤占控件；用户手动换画质后这行字撤掉，**之后也不会被改回去**。音频模式
++与桌面的外部播放器路径不变。
++
++### 自动备份的门槛
++
++`internal/service/backup.go` 的定时器回调（`runScheduledBackup`）在真正开跑前先
++问 `autoBackupBlocked(settings)`：移动流量 + `wifi_only` 给 `mobile`，省电模式 +
++`no_backup_on_power_save` 给 `power-save`（两者都成立时先说流量）。被挡住时
++**不开跑**，推一条提示（「移动流量下已跳过自动备份」/「省电模式下已跳过自动
++备份」），并把下一次尝试排到一个完整间隔之后——不会因为 `backupFirstDelay` 变成
++几秒一次的重试。`BackupStatus.autoBlocked`（`mobile` / `power-save` / `""`，只在
++配置了 `backup.auto` 且 `interval > 0` 时才算）让备份页写「当前是移动流量 /
++省电模式，自动备份不会运行；手动备份不受影响」。
++
++手动 **备份** 与 **继续**（`StartBackup` / `ResumeBackup`）完全不经过这道门槛；
++暂停、进度、阶段这些行为都没动。
++
++**启动时的自动备份补上了**：以前无头核心只在一次运行结束后才排下一次，所以「打开
++应用时会先备份一次」并不成立。现在 `attach()`（登录成功、阶段变 ready 之后）在
++`backup.auto && interval > 0` 时调用 `scheduleBackup()`，沿用原来的
++`backupFirstDelay`（4 秒），第一次自动运行就在启动后几秒；退出登录与 `Close()`
++照旧取消排期。
++
++### 设置页
++
++设置 →「网络与省电」：一行「当前网络」写 Wi-Fi / 移动流量 / 无网络，连着的时候
++再写省电模式开 / 关（跟着 10 秒轮询实时变）；下面三个开关，样式与备份页「自动
++备份」那行相同，改动立刻写进 `settings.json`。这一组只在 Android 显示：桌面没有
++流量与省电检测，那边一直是「不计流量、没有省电」，自动备份照旧按间隔跑。
++
+ ## 5. Flutter 工程
+ 
+ ```
+@@ -248,6 +338,7 @@ flutter/
+ | `pickFiles` / `pickFolder` | Android SAF；桌面用系统对话框（桌面版可先只支持拖拽/路径输入） |
+ | `mediaAlbums` | Android MediaStore 相册列表（id/name/count/cover）；跳过 `.trashed-` / `.trash` / `.mediaTrash` 回收站条目 |
+ | `mediaItems(albumId)` | 相册里的图片/视频条目（path/size/mtime/name/mime）；同样跳过回收站条目 |
++| `networkState` | 当前网络与省电状态 `{connected,wifi,metered,powerSave}`（见 §4a） |
+ | `openFile` / `share` | 交给系统查看器 / 分享 |
+ | `notify` | 前台服务通知（备份进度） |
+ | `keepAwake` | 备份/传输进行中保持唤醒 |
+@@ -287,8 +378,8 @@ CMake 会把它装进 bundle 的 `lib/`。
+ 暂停/继续/取消/重试、清空）、
+ 备份（文件夹、相册、自动/间隔、加密密码/收件人/签名、进度、冲突询问、上次
+ 结果）、查重（扫描、按组/按文件夹、默认选择、移入回收站）、设置（账户与容量、
+-传输并发/限速/下载目录、主题与强调色、更新地址与检查/下载/安装更新、备份入口、
+-关于、退出）、
++传输并发/限速/下载目录、网络与省电、主题与强调色、更新地址与检查/下载/安装更新、
++备份入口、关于、退出）、
+ 回收站与离线下载的接口。
+ 
+ 界面细节（v1 之后补充）：
+diff --git a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+index 009575d..3476692 100644
+--- a/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
++++ b/flutter/android/app/src/main/kotlin/com/pengstem/baidunetgo/MainActivity.kt
+@@ -7,11 +7,14 @@ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
+ import android.database.Cursor
++import android.net.ConnectivityManager
++import android.net.NetworkCapabilities
+ import android.net.Uri
+ import android.os.Build
+ import android.os.Environment
+ import android.os.Handler
+ import android.os.Looper
++import android.os.PowerManager
+ import android.provider.DocumentsContract
+ import android.provider.MediaStore
+ import android.provider.OpenableColumns
+@@ -134,10 +137,54 @@ class MainActivity : FlutterActivity() {
+             "appVersion" -> result.success(packageVersionName())
+             "openInstallPermission" ->
+                 result.success(apkInstaller?.openPermissionSettings() ?: false)
++            "networkState" -> main.post { result.success(networkState()) }
+             else -> result.notImplemented()
+         }
+     }
+ 
++    // --- 网络与省电 -------------------------------------------------
++
++    /**
++     * 当前网络与省电状态，Flutter 用它决定视频的初始画质（移动流量下从最低
++     * 画质开始）和是否跳过自动备份。
++     *
++     * metered 看活动网络有没有 NET_CAPABILITY_NOT_METERED，wifi 看它是不是
++     * Wi-Fi / 以太网，connected 表示拿得到活动网络的能力；省电模式读
++     * PowerManager.isPowerSaveMode。任何一步失败都给中性值（不计流量、没有
++     * 省电），绝不抛给 Dart：检测失败不应挡住播放，也不该让自动备份白白
++     * 停掉。
++     */
++    private fun networkState(): Map<String, Any> {
++        var connected = false
++        var wifi = false
++        var metered = false
++        var powerSave = false
++        try {
++            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
++            val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
++            if (caps != null) {
++                connected = true
++                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
++                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
++                metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
++            }
++        } catch (_: Throwable) {
++            // 没有权限或系统拒绝查询：当作不计流量。
++        }
++        try {
++            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
++            powerSave = pm?.isPowerSaveMode ?: false
++        } catch (_: Throwable) {
++            // 省电模式读不到时当作没开。
++        }
++        return mapOf(
++            "connected" to connected,
++            "wifi" to wifi,
++            "metered" to metered,
++            "powerSave" to powerSave,
++        )
++    }
++
+     // --- 目录与权限 -------------------------------------------------
+ 
+     /** 安装包的 versionName，供设置页显示补丁版本（0.10.0-patchwork.N）。 */
+diff --git a/flutter/lib/core/api.dart b/flutter/lib/core/api.dart
+index b925fd6..734e77a 100644
+--- a/flutter/lib/core/api.dart
++++ b/flutter/lib/core/api.dart
+@@ -191,6 +191,16 @@ class ApiClient {
+   Future<AppSettings> saveSettings(AppSettings s) async =>
+       AppSettings.fromJson(asMap(await patch('/api/settings', body: s.raw)));
+ 
++  /// 把当前的网络/省电状态告诉核心：核心据此在移动流量或省电模式下跳过
++  /// 自动备份。每次发送完整状态，核心不会留着上一次的旧值。
++  Future<void> setNetworkState({
++    required bool metered,
++    required bool powerSave,
++  }) async => post(
++    '/api/network',
++    body: {'metered': metered, 'powerSave': powerSave},
++  );
++
+   Future<List<BngFile>> list(
+     String dir, {
+     String by = 'name',
+diff --git a/flutter/lib/core/core_host.dart b/flutter/lib/core/core_host.dart
+index f0518c6..e3fab5b 100644
+--- a/flutter/lib/core/core_host.dart
++++ b/flutter/lib/core/core_host.dart
+@@ -45,6 +45,48 @@ class CoreInfo extends CoreEndpoint {
+   const CoreInfo(super.port, super.token, this.version);
+ }
+ 
++/// 当前的网络与省电状态（Android 才有真正的检测）。
++///
++/// [metered] 是「走流量」：移动数据以及运营商计费的链路都算；[wifi] 表示
++/// 活动网络是 Wi-Fi 或以太网；[powerSave] 是系统的省电模式，不是应用自己的
++/// 选择。桌面没有这两样检测，一律当作不计流量、没有省电。
++class NetworkStatus {
++  /// 有没有活动网络（拿得到它的能力）。
++  final bool connected;
++  final bool wifi;
++  final bool metered;
++  final bool powerSave;
++  const NetworkStatus({
++    this.connected = false,
++    this.wifi = false,
++    this.metered = false,
++    this.powerSave = false,
++  });
++
++  factory NetworkStatus.fromJson(Map<String, dynamic> j) => NetworkStatus(
++    connected: j['connected'] == true,
++    wifi: j['wifi'] == true,
++    metered: j['metered'] == true,
++    powerSave: j['powerSave'] == true,
++  );
++
++  @override
++  bool operator ==(Object other) =>
++      other is NetworkStatus &&
++      other.connected == connected &&
++      other.wifi == wifi &&
++      other.metered == metered &&
++      other.powerSave == powerSave;
++
++  @override
++  int get hashCode => Object.hash(connected, wifi, metered, powerSave);
++
++  @override
++  String toString() =>
++      'NetworkStatus(connected: $connected, wifi: $wifi, '
++      'metered: $metered, powerSave: $powerSave)';
++}
++
+ /// FFI 签名。
+ typedef _StartNative = Pointer<Utf8> Function(Pointer<Utf8>);
+ typedef _StartDart = Pointer<Utf8> Function(Pointer<Utf8>);
+@@ -142,8 +184,30 @@ class PlatformBridge {
+   @visibleForTesting
+   static bool? debugIsAndroidOverride;
+ 
++  /// 测试里用来模拟网络状态；正式运行时保持 null，按平台通道的结果。
++  @visibleForTesting
++  static NetworkStatus? debugNetworkOverride;
++
+   static bool get isAndroid => debugIsAndroidOverride ?? Platform.isAndroid;
+ 
++  /// 当前网络与省电状态。
++  ///
++  /// 只有 Android 能检测：Kotlin 侧读 ConnectivityManager 与 PowerManager，
++  /// 桌面一律返回中性值（不计流量、没有省电）。通道不可用或报错也回落到中性
++  /// 值——检测失败不能挡住播放，也不该让自动备份白白停掉。
++  static Future<NetworkStatus> networkState() async {
++    final override = debugNetworkOverride;
++    if (override != null) return override;
++    if (!isAndroid) return const NetworkStatus();
++    try {
++      final j = await _channel.invokeMapMethod<String, dynamic>('networkState');
++      if (j != null) return NetworkStatus.fromJson(j);
++    } catch (_) {
++      // 旧的核心库没有这个方法，或通道报错：当作不计流量、没有省电。
++    }
++    return const NetworkStatus();
++  }
++
+   /// 安装包的 versionName；桌面没有包信息时返回空串。
+   static Future<String> appVersion() async {
+     if (!isAndroid) return '';
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index a9f1221..11f900d 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -441,6 +441,14 @@ class AppSettings {
+       raw['auto_update'] == null || asBool(raw['auto_update']);
+   String get updateUrl => asString(raw['update_url']);
+ 
++  /// 缺键（旧设置文件）读成开启：这三个开关默认都是「按省流量 / 省电来」。
++  bool get lowestOnCellular =>
++      raw['lowest_on_cellular'] == null || asBool(raw['lowest_on_cellular']);
++  bool get wifiOnly => raw['wifi_only'] == null || asBool(raw['wifi_only']);
++  bool get noBackupOnPowerSave =>
++      raw['no_backup_on_power_save'] == null ||
++      asBool(raw['no_backup_on_power_save']);
++
+   Map<String, dynamic> get backup => (raw['backup'] is Map)
+       ? (raw['backup'] as Map).cast<String, dynamic>()
+       : const {};
+@@ -623,6 +631,10 @@ class BackupStatus {
+   final List<String> errors;
+   final int conflicts;
+   final String nextRun;
++  /// 自动备份此刻为什么被跳过：`mobile`（移动流量 + 流量下不自动备份）或
++  /// `power-save`（省电模式 + 省电下不自动备份）；空串表示没被跳过（或没有
++  /// 配置自动备份）。手动备份不受影响。
++  final String autoBlocked;
+   final int entries;
+   final bool passSet;
+   final List<BackupKey> recipients;
+@@ -644,6 +656,7 @@ class BackupStatus {
+     this.errors = const [],
+     this.conflicts = 0,
+     this.nextRun = '',
++    this.autoBlocked = '',
+     this.entries = 0,
+     this.passSet = false,
+     this.recipients = const [],
+@@ -672,6 +685,7 @@ class BackupStatus {
+         (j['errors'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+     conflicts: asInt(j['conflicts']),
+     nextRun: asString(j['nextRun']),
++    autoBlocked: asString(j['autoBlocked']),
+     entries: asInt(j['entries']),
+     passSet: asBool(j['passSet']),
+     recipients: asMapList(j['recipients']).map(BackupKey.fromJson).toList(),
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index c66369d..084fd9b 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -47,6 +47,7 @@ class AppStore extends ChangeNotifier {
+   int _toastId = 0;
+   Timer? _toastTimer;
+   Timer? _transferTimer;
++  Timer? _networkTimer;
+   String _transferSig = '';
+   final List<Toast> _toasts = [];
+ 
+@@ -92,6 +93,14 @@ class AppStore extends ChangeNotifier {
+   int undoDepth = 0;
+   String undoLabel = '';
+ 
++  /// 当前网络与省电状态：Android 由 Kotlin 侧检测，桌面恒为「不计流量、
++  /// 没有省电」。视频初始画质与自动备份都以它为准。
++  NetworkStatus network = const NetworkStatus();
++
++  /// 网络状态的轮询间隔：换到 Wi-Fi 或拔掉 Wi-Fi 后几秒内就能反映出来，
++  /// 又不会每分钟都去问系统。
++  static const Duration networkPollInterval = Duration(seconds: 10);
++
+   // 备份页的相册选择
+   List<MediaAlbum> albums = const [];
+   final Set<String> selectedAlbums = {};
+@@ -119,6 +128,13 @@ class AppStore extends ChangeNotifier {
+   bool get isAndroid => PlatformBridge.isAndroid;
+   List<Toast> get toasts => List.unmodifiable(_toasts);
+ 
++  /// 正在走移动流量（只有 Android 检测得到）。
++  bool get onCellular => network.connected && network.metered;
++
++  /// 视频是否从最低画质开始：移动流量 + 设置里的「流量下播放最低画质」。
++  /// 省电模式不改变画质——Wi-Fi 下省电仍然按正常画质播放。
++  bool get preferLowestVideo => onCellular && settings.lowestOnCellular;
++
+   /// 启动核心、连接事件流、加载首屏。
+   Future<void> boot({required bool fake}) async {
+     _watchInstallStatuses();
+@@ -135,6 +151,8 @@ class AppStore extends ChangeNotifier {
+         await _api!.get('/api/ping', timeout: const Duration(seconds: 15));
+       }
+       await _refreshAll();
++      await refreshNetwork();
++      _startNetworkPolling();
+       await _ensureAndroidDownloadDir();
+     } catch (e) {
+       coreFailed = true;
+@@ -153,6 +171,7 @@ class AppStore extends ChangeNotifier {
+     _installSub?.cancel();
+     _toastTimer?.cancel();
+     _transferTimer?.cancel();
++    _networkTimer?.cancel();
+     _api?.close();
+     CoreLauncher.stop();
+     super.dispose();
+@@ -231,6 +250,38 @@ class AppStore extends ChangeNotifier {
+     _toast('下载完成后会自动复制到所选文件夹', 'done');
+   }
+ 
++  // --- 网络与省电 ------------------------------------------------------
++
++  /// 重新问一次当前网络与省电状态，并把它推给核心（核心据此跳过自动备份）。
++  ///
++  /// 每次发送完整状态，核心不会留着上一次的旧值；值变了才通知界面，10 秒
++  /// 一次的轮询不会因此重画整棵树。检测失败时 [PlatformBridge.networkState]
++  /// 给中性值（不计流量、没有省电），播放与备份都不会因为检测失败被卡住。
++  Future<void> refreshNetwork() async {
++    final next = await PlatformBridge.networkState();
++    final changed = next != network;
++    network = next;
++    final api = _api;
++    if (api != null) {
++      try {
++        await api.setNetworkState(
++          metered: next.connected && next.metered,
++          powerSave: next.powerSave,
++        );
++      } catch (_) {
++        // 后端还没起来或通道出错：下次轮询、打开视频前再推。
++      }
++    }
++    if (changed) _notify();
++  }
++
++  /// 每 [networkPollInterval] 问一次网络状态；只有 Android 有检测。
++  void _startNetworkPolling() {
++    if (!PlatformBridge.isAndroid) return;
++    _networkTimer?.cancel();
++    _networkTimer = Timer.periodic(networkPollInterval, (_) => refreshNetwork());
++  }
++
+   /// 第一次读到传输列表时，把已完成的旧任务记下来，避免启动后把上次的下载
+   /// 又重新复制一遍。
+   void _seedHandledDownloads() {
+@@ -928,6 +979,9 @@ class AppStore extends ChangeNotifier {
+   }
+ 
+   Future<void> startBackup() async {
++    // 先问一次网络：核心要按当前状态决定是否跳过自动备份、并在备份页写出
++    // 原因。
++    await refreshNetwork();
+     await run(() async {
+       backup = await api.runBackup();
+     });
+@@ -946,6 +1000,7 @@ class AppStore extends ChangeNotifier {
+   }
+ 
+   Future<void> resumeBackup() async {
++    await refreshNetwork();
+     await run(() async {
+       backup = await api.resumeBackup();
+     }, success: '继续备份');
+diff --git a/flutter/lib/main.dart b/flutter/lib/main.dart
+index 684ceab..29db0b5 100644
+--- a/flutter/lib/main.dart
++++ b/flutter/lib/main.dart
+@@ -63,6 +63,13 @@ class _BngAppState extends State<BngApp> with WidgetsBindingObserver {
+     if (mounted) setState(() {});
+   }
+ 
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    // 回到前台重新问一次网络与省电状态：从 Wi-Fi 走到移动数据之后，画质
++    // 与自动备份都要马上按新状态来。
++    if (state == AppLifecycleState.resumed) store.refreshNetwork();
++  }
++
+   /// 只有主题相关的设置变了才重建 MaterialApp；其余状态变化由树里的
+   /// ListenableBuilder 处理，避免每个 SSE 事件都重建整个路由树。
+   void _onStore() {
+diff --git a/flutter/lib/screens/backup.dart b/flutter/lib/screens/backup.dart
+index 30c332a..2aea98f 100644
+--- a/flutter/lib/screens/backup.dart
++++ b/flutter/lib/screens/backup.dart
+@@ -171,6 +171,13 @@ class _BackupScreenState extends State<BackupScreen> {
+     return '${local.month}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
+   }
+ 
++  /// 自动备份此刻被跳过时的说明：说清为什么、手动备份不受影响、去哪改。
++  String _autoBlockedText(String reason) {
++    final why = reason == 'power-save' ? '当前是省电模式' : '当前是移动流量';
++    return '$why，自动备份不会运行；手动备份不受影响。'
++        '可以在设置页「网络与省电」里更改。';
++  }
++
+   Widget _settingsCard(BackupStatus backup, AppSettings settings) {
+     return BngCard(
+       padding: EdgeInsets.zero,
+@@ -186,6 +193,22 @@ class _BackupScreenState extends State<BackupScreen> {
+               onChanged: (v) => store.patchBackup({'auto': v}),
+             ),
+           ),
++          // 移动流量 / 省电模式下自动备份会被跳过：写清原因，也写清手动不受
++          // 影响、去哪里改。
++          if (backup.autoBlocked.isNotEmpty)
++            Padding(
++              padding: const EdgeInsets.fromLTRB(
++                BngSpace.lg,
++                0,
++                BngSpace.lg,
++                BngSpace.md,
++              ),
++              child: Text(
++                _autoBlockedText(backup.autoBlocked),
++                key: const ValueKey('backup-auto-blocked'),
++                style: BngType.tiny.copyWith(color: c.warning),
++              ),
++            ),
+           const Divider(height: 1),
+           BngSettingRow(
+             title: '备份间隔',
+diff --git a/flutter/lib/screens/files.dart b/flutter/lib/screens/files.dart
+index b99e833..67aca7d 100644
+--- a/flutter/lib/screens/files.dart
++++ b/flutter/lib/screens/files.dart
+@@ -287,15 +287,24 @@ class _FilesScreenState extends State<FilesScreen> {
+       }
+       if (preview.kind == 'video') {
+         final qualities = await store.videoQualities(f.path);
++        // 打开之前先问一次网络：移动流量下按设置从最低画质开始，而不是等
++        // 10 秒一次的轮询。
++        await store.refreshNetwork();
+         if (!mounted) return;
+         final list = qualities.isEmpty
+             ? [VideoQuality(type: 'original', label: '原画', url: preview.url)]
+             : qualities;
++        // 画质列表是 [原画, ...转码从高到低]，最低画质就是最后一档。
++        final lowest = store.preferLowestVideo;
+         await Navigator.of(context).push(
+           MaterialPageRoute<void>(
+             fullscreenDialog: true,
+-            builder: (_) =>
+-                VideoPlayerPage(store: store, file: f, qualities: list),
++            builder: (_) => VideoPlayerPage(
++              store: store,
++              file: f,
++              qualities: list,
++              initialQuality: lowest ? lowestQualityIndex(list) : 0,
++            ),
+           ),
+         );
+         return;
+diff --git a/flutter/lib/screens/settings.dart b/flutter/lib/screens/settings.dart
+index e097e32..16c434e 100644
+--- a/flutter/lib/screens/settings.dart
++++ b/flutter/lib/screens/settings.dart
+@@ -110,6 +110,46 @@ class SettingsScreen extends StatelessWidget {
+           ),
+         ),
+         const SizedBox(height: BngSpace.lg),
++        // 流量 / 省电检测只有 Android 有（Kotlin 的 ConnectivityManager 与
++        // PowerManager），桌面不显示这一组：那边永远当作不计流量、没有省电。
++        if (store.isAndroid) ...[
++          _section('网络与省电'),
++          BngCard(
++            padding: EdgeInsets.zero,
++            child: Column(
++              children: [
++                BngSettingRow(
++                  title: '当前网络',
++                  subtitle: _networkText(),
++                  icon: Icons.network_check_rounded,
++                ),
++                const Divider(height: 1),
++                _switchRow(
++                  '流量下播放最低画质',
++                  '移动流量打开视频时从最低画质开始；Wi-Fi 仍是原画',
++                  store.settings.lowestOnCellular,
++                  (v) => store.patchSettings({'lowest_on_cellular': v}),
++                ),
++                const Divider(height: 1),
++                _switchRow(
++                  '流量下不自动备份',
++                  '只跳过自动备份，手动「立即备份」照常',
++                  store.settings.wifiOnly,
++                  (v) => store.patchSettings({'wifi_only': v}),
++                ),
++                const Divider(height: 1),
++                _switchRow(
++                  '省电模式下不自动备份',
++                  '省电模式只跳过自动备份，不影响画质',
++                  store.settings.noBackupOnPowerSave,
++                  (v) =>
++                      store.patchSettings({'no_backup_on_power_save': v}),
++                ),
++              ],
++            ),
++          ),
++          const SizedBox(height: BngSpace.lg),
++        ],
+         _section('外观'),
+         BngCard(
+           padding: EdgeInsets.zero,
+@@ -428,6 +468,33 @@ class SettingsScreen extends StatelessWidget {
+     ),
+   );
+ 
++  /// 「当前网络」这一行：Wi-Fi / 移动流量 / 无网络；连着的时候再写清省电
++  /// 模式开没开。值来自 [AppStore.network]，10 秒一次的轮询会刷新它。
++  String _networkText() {
++    final net = store.network;
++    if (!net.connected) return '无网络';
++    final base = net.wifi
++        ? 'Wi-Fi'
++        : (net.metered ? '移动流量' : '其他网络');
++    return '$base · 省电模式${net.powerSave ? '开启' : '关闭'}';
++  }
++
++  /// 开关行：和备份页的「自动备份」一行同样的写法。
++  Widget _switchRow(
++    String title,
++    String subtitle,
++    bool value,
++    ValueChanged<bool> onChanged,
++  ) => BngSettingRow(
++    title: title,
++    subtitle: subtitle,
++    trailing: Switch(
++      value: value,
++      activeThumbColor: c.accent,
++      onChanged: onChanged,
++    ),
++  );
++
+   Widget _accountCard(UserInfo? user, Quota? quota) {
+     return BngCard(
+       child: Column(
+diff --git a/flutter/lib/screens/video_player_page.dart b/flutter/lib/screens/video_player_page.dart
+index a659606..7a1a78d 100644
+--- a/flutter/lib/screens/video_player_page.dart
++++ b/flutter/lib/screens/video_player_page.dart
+@@ -79,6 +79,17 @@ int? nextFallbackQualityIndex(List<VideoQuality> qualities, int failed) {
+   return 0;
+ }
+ 
++/// 最低画质的序号：网盘给的画质列表是 [原画, ...转码从高到低]（Go 侧
++/// `Service.VideoSession` 的顺序），所以最后一档就是最低画质；只有原画、
++/// 或列表为空时仍是 0。
++///
++/// 移动流量下文件页用它给播放页挑初始画质，和设置里的「流量下播放最低画质」
++/// 一起生效；纯函数，方便单测。
++int lowestQualityIndex(List<VideoQuality> qualities) {
++  if (qualities.length <= 1) return 0;
++  return qualities.length - 1;
++}
++
+ /// 平台视图 `state` 通道的一次快照。抽成纯数据，方便单测解析。
+ class VideoPlaybackState {
+   final int position;
+@@ -247,6 +258,7 @@ class VideoPlayerPage extends StatefulWidget {
+     required this.store,
+     required this.file,
+     required this.qualities,
++    this.initialQuality = 0,
+     this.debugChannel,
+   }) : audio = false,
+        url = '',
+@@ -263,12 +275,17 @@ class VideoPlayerPage extends StatefulWidget {
+     this.mime = '',
+   }) : audio = true,
+        qualities = const [],
++       initialQuality = 0,
+        debugChannel = null;
+ 
+   final AppStore store;
+   final BngFile file;
+   final List<VideoQuality> qualities;
+ 
++  /// 打开时停在第几档画质。文件页在移动流量下（且设置允许）传最低画质，
++  /// 其余情况是 0（原画）。用户之后自己换画质，绝不被改回来。
++  final int initialQuality;
++
+   /// 音频流的回环地址与 MIME（只有 [audio] 模式用）。
+   final String url;
+   final String mime;
+@@ -289,6 +306,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+   final GlobalKey _viewKey = GlobalKey();
+   MethodChannel? _channel;
+   int _quality = 0;
++  /// 自动选了最低画质时的那句说明（空串表示没自动选）；用户手动换画质后
++  /// 就撤掉，因为它说的「已选」不再成立。
++  String _autoQualityHint = '';
+   bool _playing = true;
+   bool _buffering = true;
+   bool _ended = false;
+@@ -317,6 +337,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+   @override
+   void initState() {
+     super.initState();
++    // 移动流量下文件页已经按设置挑好初始画质；只有一档时它仍然是 0。
++    final initial = widget.qualities.isEmpty
++        ? 0
++        : widget.initialQuality.clamp(0, widget.qualities.length - 1);
++    _quality = initial;
++    if (!widget.audio && initial > 0) {
++      _autoQualityHint = '移动流量下已选最低画质';
++    }
+     if (widget.audio) {
+       _initAudio();
+       return;
+@@ -473,6 +501,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+     if (index == _quality) return;
+     // 一次只切一个：上一次还没落地时忽略新的选择，避免两条 setUrl 互相打架。
+     if (_switchTarget != null) return;
++    // 用户自己挑了画质：那句「移动流量下已选最低画质」不再成立。
++    if (_autoQualityHint.isNotEmpty) {
++      setState(() => _autoQualityHint = '');
++    }
+     // 手动选画质是新一轮尝试，重置自动退档的深度。
+     _fallbackDepth = 0;
+     if (!PlatformBridge.isAndroid) {
+@@ -1335,6 +1367,20 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
+                   ),
+               ],
+             ),
++            // 自动挑了最低画质时的一行小字：不挡画面、不挤占控件，换画质后
++            // 自己消失。
++            if (_autoQualityHint.isNotEmpty)
++              Padding(
++                padding: const EdgeInsets.only(top: 2),
++                child: Text(
++                  _autoQualityHint,
++                  key: const ValueKey('video-quality-hint'),
++                  textAlign: TextAlign.center,
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
++                  style: BngType.tiny.copyWith(color: Colors.white70),
++                ),
++              ),
+             if (widget.qualities.length > 1)
+               Padding(
+                 padding: const EdgeInsets.only(top: 4),
+diff --git a/flutter/test/network_power_test.dart b/flutter/test/network_power_test.dart
+new file mode 100644
+index 0000000..98bf4d9
+--- /dev/null
++++ b/flutter/test/network_power_test.dart
+@@ -0,0 +1,485 @@
++/// 流量 / 省电感知：
++///
++/// - Android 的 `networkState` 平台通道解析成 [NetworkStatus]，通道出错时
++///   回落到中性值（不计流量、没有省电）；
++/// - `AppStore.preferLowestVideo` 只由「移动流量 + 设置里的开关」决定，省电
++///   模式不影响画质；
++/// - 最低画质就是画质列表的最后一档；
++/// - 播放页按 `initialQuality` 起步并说明是自动选的，手动换画质后说明撤掉；
++/// - 设置页「网络与省电」的当前网络行与三个开关，桌面不显示这一组；
++/// - 备份页写出自动备份被跳过的原因。
++library;
++
++import 'package:baidunetgo/core/api.dart';
++import 'package:baidunetgo/core/core_host.dart';
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:baidunetgo/screens/backup.dart';
++import 'package:baidunetgo/screens/settings.dart';
++import 'package:baidunetgo/screens/video_player_page.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++const MethodChannel _platform = MethodChannel(
++  'com.pengstem.baidunetgo/platform',
++);
++
++/// 记录 setNetworkState 的假客户端。
++class _NetworkApi extends ApiClient {
++  _NetworkApi() : super(const CoreEndpoint(1, 'test-token'));
++
++  final List<Map<String, bool>> pushed = [];
++
++  @override
++  Future<void> setNetworkState({
++    required bool metered,
++    required bool powerSave,
++  }) async {
++    pushed.add({'metered': metered, 'powerSave': powerSave});
++  }
++
++  @override
++  Future<BackupStatus> backupStatus() async => const BackupStatus();
++
++  @override
++  Future<TransferState> transfers() async => const TransferState();
++}
++
++/// 记录设置写入的 store：不改后端，只记住键与值。
++class _SettingsStore extends AppStore {
++  _SettingsStore() {
++    status = const CoreStatus(phase: CorePhase.ready, version: 'test');
++  }
++
++  final List<Map<String, dynamic>> patches = [];
++
++  @override
++  Future<void> patchSettings(Map<String, dynamic> values) async {
++    patches.add(values);
++    var next = settings;
++    values.forEach((key, value) => next = next.withValue(key, value));
++    settings = next;
++    notifyListeners();
++  }
++}
++
++/// 备份页用的假客户端：状态由测试给定，其余动作返回它。
++class _BackupApi extends ApiClient {
++  _BackupApi(this.current) : super(const CoreEndpoint(1, 'test-token'));
++
++  BackupStatus current;
++
++  @override
++  Future<BackupStatus> backupStatus() async => current;
++
++  @override
++  Future<TransferState> transfers() async => const TransferState();
++}
++
++AppStore makeStore({
++  NetworkStatus network = const NetworkStatus(),
++  Map<String, dynamic> settings = const {},
++}) => AppStore()
++  ..network = network
++  ..settings = AppSettings(settings);
++
++Widget wrap(Widget child) {
++  bngTheme = BngTheme(
++    BngColors.dark(const Color(0xFF5B8DEF)),
++    AppThemeMode.dark,
++  );
++  return MaterialApp(
++    theme: bngTheme.toThemeData(),
++    home: Scaffold(body: child),
++  );
++}
++
++/// 设置页是长列表：给一块足够高的屏幕，让「网络与省电」进入首屏并被构建。
++void useTallScreen(WidgetTester tester) {
++  tester.view.physicalSize = const Size(1200, 5200);
++  tester.view.devicePixelRatio = 3.0;
++  addTearDown(tester.view.reset);
++}
++
++void main() {
++  const metered = NetworkStatus(connected: true, metered: true);
++  const wifi = NetworkStatus(connected: true, wifi: true);
++
++  setUp(() {
++    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++        .setMockMethodCallHandler(_platform, null);
++  });
++
++  tearDown(() {
++    PlatformBridge.debugIsAndroidOverride = null;
++    PlatformBridge.debugNetworkOverride = null;
++    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++        .setMockMethodCallHandler(_platform, null);
++  });
++
++  group('PlatformBridge.networkState', () {
++    test('解析 Android 通道给的状态', () async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      var calls = 0;
++      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++          .setMockMethodCallHandler(_platform, (call) async {
++        calls++;
++        expect(call.method, 'networkState');
++        return <String, dynamic>{
++          'connected': true,
++          'wifi': false,
++          'metered': true,
++          'powerSave': true,
++        };
++      });
++      final st = await PlatformBridge.networkState();
++      expect(calls, 1);
++      expect(st.connected, isTrue);
++      expect(st.wifi, isFalse);
++      expect(st.metered, isTrue);
++      expect(st.powerSave, isTrue);
++    });
++
++    test('通道失败时回落到中性值，不挡住播放', () async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++          .setMockMethodCallHandler(_platform, (call) async {
++        throw PlatformException(code: 'unavailable');
++      });
++      final st = await PlatformBridge.networkState();
++      expect(st.connected, isFalse);
++      expect(st.metered, isFalse);
++      expect(st.powerSave, isFalse);
++    });
++
++    test('桌面不问通道，直接给中性值', () async {
++      PlatformBridge.debugIsAndroidOverride = false;
++      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++          .setMockMethodCallHandler(_platform, (call) async {
++        fail('桌面不该调用 ${call.method}');
++      });
++      final st = await PlatformBridge.networkState();
++      expect(st, const NetworkStatus());
++    });
++
++    test('测试用的 debugNetworkOverride 优先', () async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      PlatformBridge.debugNetworkOverride = metered;
++      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++          .setMockMethodCallHandler(_platform, (call) async {
++        fail('有覆盖值时不该调用通道');
++      });
++      expect(await PlatformBridge.networkState(), metered);
++    });
++  });
++
++  group('AppSettings 的三个默认开启开关', () {
++    test('缺键读成开启，显式 false 才关', () {
++      final empty = AppSettings(const {});
++      expect(empty.lowestOnCellular, isTrue);
++      expect(empty.wifiOnly, isTrue);
++      expect(empty.noBackupOnPowerSave, isTrue);
++
++      final off = AppSettings(const {
++        'lowest_on_cellular': false,
++        'wifi_only': false,
++        'no_backup_on_power_save': false,
++      });
++      expect(off.lowestOnCellular, isFalse);
++      expect(off.wifiOnly, isFalse);
++      expect(off.noBackupOnPowerSave, isFalse);
++    });
++  });
++
++  group('AppStore.preferLowestVideo', () {
++    test('移动流量 + 默认开关 → 最低画质', () {
++      final store = makeStore(network: metered);
++      expect(store.onCellular, isTrue);
++      expect(store.preferLowestVideo, isTrue);
++      store.dispose();
++    });
++
++    test('移动流量但开关关掉 → 正常画质', () {
++      final store = makeStore(
++        network: metered,
++        settings: const {'lowest_on_cellular': false},
++      );
++      expect(store.preferLowestVideo, isFalse);
++      store.dispose();
++    });
++
++    test('Wi-Fi → 正常画质', () {
++      final store = makeStore(network: wifi);
++      expect(store.onCellular, isFalse);
++      expect(store.preferLowestVideo, isFalse);
++      store.dispose();
++    });
++
++    test('省电模式 + Wi-Fi → 仍是正常画质', () {
++      final store = makeStore(
++        network: const NetworkStatus(
++          connected: true,
++          wifi: true,
++          powerSave: true,
++        ),
++      );
++      expect(store.preferLowestVideo, isFalse);
++      store.dispose();
++    });
++
++    test('省电模式下走流量 → 仍然最低画质', () {
++      final store = makeStore(
++        network: const NetworkStatus(
++          connected: true,
++          metered: true,
++          powerSave: true,
++        ),
++      );
++      expect(store.preferLowestVideo, isTrue);
++      store.dispose();
++    });
++
++    test('没连网时不算流量', () {
++      final store = makeStore(
++        network: const NetworkStatus(metered: true),
++      );
++      expect(store.onCellular, isFalse);
++      expect(store.preferLowestVideo, isFalse);
++      store.dispose();
++    });
++  });
++
++  group('lowestQualityIndex', () {
++    test('只有原画时仍是 0', () {
++      expect(lowestQualityIndex(const []), 0);
++      expect(
++        lowestQualityIndex(const [VideoQuality(type: 'original')]),
++        0,
++      );
++    });
++
++    test('多档时是最后一档', () {
++      const qualities = [
++        VideoQuality(type: 'original', label: '原画'),
++        VideoQuality(type: 'M3U8_AUTO_1080', label: '超清 1080P'),
++        VideoQuality(type: 'M3U8_AUTO_720', label: '高清 720P'),
++        VideoQuality(type: 'M3U8_AUTO_480', label: '流畅 480P'),
++        VideoQuality(type: 'M3U8_AUTO_360', label: '省流 360P'),
++      ];
++      expect(lowestQualityIndex(qualities), 4);
++      expect(qualities[lowestQualityIndex(qualities)].label, '省流 360P');
++    });
++  });
++
++  group('AppStore.refreshNetwork', () {
++    test('推完整状态给核心，值没变不重复通知', () async {
++      final api = _NetworkApi();
++      final store = AppStore(api: api);
++      var notified = 0;
++      store.addListener(() => notified++);
++
++      PlatformBridge.debugNetworkOverride = metered;
++      await store.refreshNetwork();
++      expect(store.network, metered);
++      expect(api.pushed.last, {'metered': true, 'powerSave': false});
++      expect(notified, 1);
++
++      // 同一个值再来一次：不通知，但照旧推给核心（核心不留旧值）。
++      await store.refreshNetwork();
++      expect(notified, 1);
++      expect(api.pushed.length, 2);
++
++      PlatformBridge.debugNetworkOverride = const NetworkStatus(
++        connected: true,
++        wifi: true,
++        powerSave: true,
++      );
++      await store.refreshNetwork();
++      expect(api.pushed.last, {'metered': false, 'powerSave': true});
++      expect(notified, 2);
++      store.dispose();
++    });
++  });
++
++  group('播放页的初始画质', () {
++    const qualities = [
++      VideoQuality(type: 'original', label: '原画', url: 'http://127.0.0.1:1/a'),
++      VideoQuality(type: 'M3U8_AUTO_1080', label: '超清 1080P', url: 'http://127.0.0.1:1/b'),
++      VideoQuality(type: 'M3U8_AUTO_720', label: '高清 720P', url: 'http://127.0.0.1:1/c'),
++      VideoQuality(type: 'M3U8_AUTO_480', label: '流畅 480P', url: 'http://127.0.0.1:1/d'),
++      VideoQuality(type: 'M3U8_AUTO_360', label: '省流 360P', url: 'http://127.0.0.1:1/e'),
++    ];
++
++    testWidgets('按初始画质起步并说明是移动流量下自动选的', (tester) async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      final store = makeStore(network: metered);
++      final file = BngFile(
++        name: '影片.mp4',
++        path: '/影片.mp4',
++        isDir: false,
++        size: 1024,
++      );
++      await tester.pumpWidget(wrap(VideoPlayerPage(
++        store: store,
++        file: file,
++        qualities: qualities,
++        initialQuality: lowestQualityIndex(qualities),
++      )));
++      await tester.pump(const Duration(milliseconds: 200));
++
++      expect(
++        find.byKey(const ValueKey('video-quality-hint')),
++        findsOneWidget,
++      );
++      expect(find.text('移动流量下已选最低画质'), findsOneWidget);
++      final menu = tester.widget<PopupMenuButton<int>>(
++        find.byType(PopupMenuButton<int>),
++      );
++      expect(menu.initialValue, 4, reason: '应从最低画质开始');
++
++      // 手动换成原画：提示撤掉，画质停在用户选的那一档。
++      await tester.tap(find.text('原画'));
++      await tester.pump(const Duration(milliseconds: 50));
++      expect(find.byKey(const ValueKey('video-quality-hint')), findsNothing);
++      final after = tester.widget<PopupMenuButton<int>>(
++        find.byType(PopupMenuButton<int>),
++      );
++      expect(after.initialValue, 0, reason: '手动选的画质不应被改回来');
++
++      // 卸载页面，停掉进度轮询的 Timer。
++      await tester.pumpWidget(const SizedBox());
++      store.dispose();
++    });
++
++    testWidgets('没有自动挑选时不显示提示，从原画开始', (tester) async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      final store = makeStore(network: wifi);
++      final file = BngFile(
++        name: '影片.mp4',
++        path: '/影片.mp4',
++        isDir: false,
++        size: 1024,
++      );
++      await tester.pumpWidget(wrap(VideoPlayerPage(
++        store: store,
++        file: file,
++        qualities: qualities,
++      )));
++      await tester.pump(const Duration(milliseconds: 200));
++
++      expect(find.byKey(const ValueKey('video-quality-hint')), findsNothing);
++      final menu = tester.widget<PopupMenuButton<int>>(
++        find.byType(PopupMenuButton<int>),
++      );
++      expect(menu.initialValue, 0);
++
++      await tester.pumpWidget(const SizedBox());
++      store.dispose();
++    });
++  });
++
++  group('设置页「网络与省电」', () {
++    testWidgets('Android 上显示当前网络与三个开关，切换写入对应的键', (tester) async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      useTallScreen(tester);
++      final store = _SettingsStore()
++        ..network = const NetworkStatus(
++          connected: true,
++          metered: true,
++          powerSave: true,
++        );
++      await tester.pumpWidget(wrap(ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => SettingsScreen(store: store),
++      )));
++      await tester.pump();
++
++      expect(find.text('网络与省电'), findsOneWidget);
++      expect(find.text('当前网络'), findsOneWidget);
++      expect(find.textContaining('移动流量'), findsWidgets);
++      expect(find.textContaining('省电模式开启'), findsOneWidget);
++      for (final row in const [
++        '流量下播放最低画质',
++        '流量下不自动备份',
++        '省电模式下不自动备份',
++      ]) {
++        expect(find.text(row), findsOneWidget, reason: '缺少开关「$row」');
++      }
++
++      final switches = find.byType(Switch);
++      expect(switches, findsNWidgets(3));
++      expect(
++        tester.widgetList<Switch>(switches).every((s) => s.value),
++        isTrue,
++        reason: '三个开关默认都开着',
++      );
++
++      await tester.tap(switches.at(0));
++      await tester.pump();
++      expect(store.patches.last, {'lowest_on_cellular': false});
++
++      await tester.tap(find.byType(Switch).at(1));
++      await tester.pump();
++      expect(store.patches.last, {'wifi_only': false});
++
++      await tester.tap(find.byType(Switch).at(2));
++      await tester.pump();
++      expect(store.patches.last, {'no_backup_on_power_save': false});
++
++      store.dispose();
++    });
++
++    testWidgets('桌面不显示这一组', (tester) async {
++      PlatformBridge.debugIsAndroidOverride = false;
++      useTallScreen(tester);
++      final store = _SettingsStore();
++      await tester.pumpWidget(wrap(ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => SettingsScreen(store: store),
++      )));
++      await tester.pump();
++      expect(find.text('网络与省电'), findsNothing);
++      expect(find.text('当前网络'), findsNothing);
++      expect(find.byType(Switch), findsNothing);
++      store.dispose();
++    });
++  });
++
++  group('备份页的跳过说明', () {
++    Widget backupScreen(AppStore store) => wrap(ListenableBuilder(
++      listenable: store,
++      builder: (context, _) => BackupScreen(store: store),
++    ));
++
++    testWidgets('移动流量下说明自动备份不会运行、手动不受影响', (tester) async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      useTallScreen(tester);
++      final api = _BackupApi(const BackupStatus(autoBlocked: 'mobile'));
++      final store = AppStore(api: api)
++        ..status = const CoreStatus(phase: CorePhase.ready, version: 'test')
++        ..backup = api.current;
++      await tester.pumpWidget(backupScreen(store));
++      await tester.pump();
++
++      expect(find.byKey(const ValueKey('backup-auto-blocked')), findsOneWidget);
++      expect(find.textContaining('当前是移动流量'), findsOneWidget);
++      expect(find.textContaining('手动备份不受影响'), findsOneWidget);
++      expect(find.textContaining('网络与省电'), findsOneWidget);
++      store.dispose();
++    });
++
++    testWidgets('没有跳过时不显示说明', (tester) async {
++      PlatformBridge.debugIsAndroidOverride = true;
++      useTallScreen(tester);
++      final api = _BackupApi(const BackupStatus());
++      final store = AppStore(api: api)
++        ..status = const CoreStatus(phase: CorePhase.ready, version: 'test');
++      await tester.pumpWidget(backupScreen(store));
++      await tester.pump();
++      expect(find.byKey(const ValueKey('backup-auto-blocked')), findsNothing);
++      store.dispose();
++    });
++  });
++}
+diff --git a/internal/service/backup.go b/internal/service/backup.go
+index f58c353..98bac44 100644
+--- a/internal/service/backup.go
++++ b/internal/service/backup.go
+@@ -224,6 +224,12 @@ type BackupStatus struct {
+ 	Errors       []string `json:"errors,omitempty"`
+ 	Conflicts    int      `json:"conflicts,omitempty"`
+ 	NextRun      string   `json:"nextRun,omitempty"`
++	// AutoBlocked says why automatic runs are being skipped right now:
++	// "mobile" (metered network and wifi_only on) or "power-save" (power
++	// saving mode and no_backup_on_power_save on). "" means they may run, or
++	// that no automatic run is configured at all. Manual downloads never
++	// consult it.
++	AutoBlocked string `json:"autoBlocked,omitempty"`
+ 	// State sums what the engine has recorded, for the page's summary.
+ 	Entries int `json:"entries"`
+ 	// Keys the encrypted runs may use.
+@@ -235,6 +241,14 @@ type BackupStatus struct {
+ // BackupStatus returns the page's state, loading the state file and the
+ // keys once.
+ func (s *Service) BackupStatus() BackupStatus {
++	// Why automatic runs are skipped comes from the settings and the network
++	// state, not from the run: it is read before b.mu so no lock ordering
++	// with mu has to be reasoned about here.
++	set := s.Settings()
++	blocked := ""
++	if set.Backup.Auto && set.Backup.Interval > 0 {
++		blocked = s.autoBackupBlocked(set)
++	}
+ 	b := &s.backup
+ 	b.mu.Lock()
+ 	s.loadBackupStateLocked()
+@@ -254,6 +268,7 @@ func (s *Service) BackupStatus() BackupStatus {
+ 		LastError:    b.lastErr,
+ 		Errors:       append([]string(nil), b.errs...),
+ 		Conflicts:    b.conflictCount,
++		AutoBlocked:  blocked,
+ 		PassSet:      b.passSet,
+ 		Recipients:   keyInfos(b.recipients),
+ 	}
+@@ -790,18 +805,48 @@ func (s *Service) scheduleBackup() {
+ 	} else {
+ 		delay = time.Until(b.lastRun.Add(interval))
+ 	}
++	b.mu.Unlock()
++	s.scheduleBackupIn(delay)
++}
++
++// scheduleBackupIn arms the timer for one automatic attempt, a delay from
++// now. A skipped attempt (mobile data, power saving) comes back through the
++// same function with a whole interval, so it is not retried every few
++// seconds while the phone stays on mobile data.
++func (s *Service) scheduleBackupIn(delay time.Duration) {
++	set := s.Settings()
++	if !set.Backup.Auto || set.Backup.Interval <= 0 {
++		return
++	}
++	b := &s.backup
++	b.mu.Lock()
+ 	if b.scheduler != nil {
+ 		b.scheduler.Stop()
+ 	}
+ 	b.nextRun = time.Now().Add(delay)
+-	b.scheduler = time.AfterFunc(delay, func() {
+-		if err := s.StartBackup(nil); err != nil {
+-			log.Printf("service: automatic backup: %v", err)
+-		}
+-	})
+-	next := b.nextRun
++	b.scheduler = time.AfterFunc(delay, s.runScheduledBackup)
+ 	b.mu.Unlock()
+-	_ = next
++}
++
++// runScheduledBackup is what an armed timer does: start the run when the
++// network and power state allow it, else tell the user why it was skipped and
++// arrange the next attempt an interval from now.
++func (s *Service) runScheduledBackup() {
++	set := s.Settings()
++	if !set.Backup.Auto || set.Backup.Interval <= 0 {
++		return
++	}
++	if reason := s.autoBackupBlocked(set); reason != "" {
++		s.notice("info", autoBlockedNotice(reason))
++		s.scheduleBackupIn(time.Duration(set.Backup.Interval) * time.Minute)
++		// The page's line about automatic backups being paused, and when the
++		// next attempt is, come from the status.
++		s.publish("backup", s.BackupStatus())
++		return
++	}
++	if err := s.StartBackup(nil); err != nil {
++		log.Printf("service: automatic backup: %v", err)
++	}
+ }
+ 
+ // SetBackupPassphrase saves (or clears, when empty) the backup passphrase.
+diff --git a/internal/service/network.go b/internal/service/network.go
+new file mode 100644
+index 0000000..a76fec1
+--- /dev/null
++++ b/internal/service/network.go
+@@ -0,0 +1,74 @@
++package service
++
++// NetworkState is what the frontend reports about the device's network and
++// power state. A headless Go core cannot see a phone's mobile data or the
++// system's battery saver, so the Flutter side (Kotlin's ConnectivityManager
++// and PowerManager) pushes it here over POST /api/network; the core uses it
++// to gate automatic backups and to say why they are skipped.
++type NetworkState struct {
++	// Metered is true on mobile data (and on any other metered link).
++	Metered bool `json:"metered"`
++	// PowerSave is the system's power saving mode, not the app's own choice.
++	PowerSave bool `json:"powerSave"`
++}
++
++// Reasons an automatic backup is skipped, as BackupStatus.autoBlocked reports
++// them; "" means automatic runs may go ahead.
++const (
++	AutoBlockedMobile    = "mobile"
++	AutoBlockedPowerSave = "power-save"
++)
++
++// NetworkState returns the last state the frontend reported. Until it says
++// anything the core assumes an unmetered network and no power saving, so
++// nothing is ever skipped because detection has not happened yet.
++func (s *Service) NetworkState() NetworkState {
++	s.netMu.Lock()
++	defer s.netMu.Unlock()
++	return s.net
++}
++
++// SetNetworkState records the frontend's state and returns it. The caller
++// sends the full state every time, so the core never keeps a stale one.
++func (s *Service) SetNetworkState(metered, powerSave bool) NetworkState {
++	next := NetworkState{Metered: metered, PowerSave: powerSave}
++	s.netMu.Lock()
++	changed := s.net != next
++	s.net = next
++	s.netMu.Unlock()
++	if changed {
++		// The backup page's 「自动备份不会运行」 line is part of the backup
++		// status, so a change of network republishes it.
++		s.publish("backup", s.BackupStatus())
++	}
++	return next
++}
++
++// autoBackupBlocked says why an automatic backup may not start right now, ""
++// when it may: mobile data while wifi_only is on, or power saving mode while
++// no_backup_on_power_save is on. Manual runs never ask this: 备份 and 继续 are
++// always the user's own choice.
++//
++// The metered check comes first, so a phone on mobile data in power saving
++// mode tells the user about the data it is saving.
++func (s *Service) autoBackupBlocked(set Settings) string {
++	net := s.NetworkState()
++	if net.Metered && set.WifiOnlyOrDefault() {
++		return AutoBlockedMobile
++	}
++	if net.PowerSave && set.NoBackupOnPowerSaveOrDefault() {
++		return AutoBlockedPowerSave
++	}
++	return ""
++}
++
++// autoBlockedNotice says a skipped automatic run in words, for the toast.
++func autoBlockedNotice(reason string) string {
++	switch reason {
++	case AutoBlockedMobile:
++		return "移动流量下已跳过自动备份"
++	case AutoBlockedPowerSave:
++		return "省电模式下已跳过自动备份"
++	}
++	return ""
++}
+diff --git a/internal/service/network_test.go b/internal/service/network_test.go
+new file mode 100644
+index 0000000..4612605
+--- /dev/null
++++ b/internal/service/network_test.go
+@@ -0,0 +1,280 @@
++package service
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/pengstem/baidunetgo/internal/backup"
++)
++
++// networkTestService is a core signed in to the in-process fake netdisk with
++// automatic backups configured over a temporary folder: enough for the
++// automatic gate to have something it can start, or skip.
++func networkTestService(t *testing.T) *Service {
++	t.Helper()
++	dir := t.TempDir()
++	folder := filepath.Join(dir, "照片")
++	if err := os.MkdirAll(folder, 0o700); err != nil {
++		t.Fatalf("mkdir: %v", err)
++	}
++	if err := os.WriteFile(filepath.Join(folder, "a.txt"), []byte("hello"), 0o600); err != nil {
++		t.Fatalf("write: %v", err)
++	}
++	set := Settings{Backup: BackupSettings{Auto: true, Interval: 15}}
++	set.Backup.Folders = append(set.Backup.Folders, backup.Folder{Local: folder, Remote: "照片"})
++	if err := set.Save(dir); err != nil {
++		t.Fatalf("save settings: %v", err)
++	}
++	s, err := New(Config{DataDir: dir})
++	if err != nil {
++		t.Fatalf("service.New: %v", err)
++	}
++	// SignInFake goes through attach, which is also what schedules the launch
++	// run, and gives the backup a netdisk to upload to.
++	if err := s.SignInFake(); err != nil {
++		t.Fatalf("SignInFake: %v", err)
++	}
++	t.Cleanup(s.Close)
++	return s
++}
++
++// stopScheduledRun takes the launch's timer out of the way, so a test decides
++// when an automatic attempt happens instead of waiting four seconds for it.
++func stopScheduledRun(t *testing.T, s *Service) {
++	t.Helper()
++	b := &s.backup
++	b.mu.Lock()
++	if b.scheduler != nil {
++		b.scheduler.Stop()
++		b.scheduler = nil
++	}
++	b.nextRun = time.Time{}
++	b.mu.Unlock()
++}
++
++// nextAutomaticRun is when the armed timer will fire.
++func nextAutomaticRun(s *Service) time.Time {
++	b := &s.backup
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.nextRun
++}
++
++// backupRunning says whether a run is under way.
++func backupRunning(s *Service) bool {
++	return s.BackupStatus().Running
++}
++
++// waitRunEnds cancels the run under way and waits for its goroutine, so a
++// test does not leave one walking the state file behind it.
++func waitRunEnds(t *testing.T, s *Service) {
++	t.Helper()
++	b := &s.backup
++	b.mu.Lock()
++	done := b.done
++	b.mu.Unlock()
++	s.CancelBackup()
++	if done == nil {
++		return
++	}
++	select {
++	case <-done:
++	case <-time.After(60 * time.Second):
++		t.Error("the backup run never wound down")
++	}
++}
++
++// waitNotice looks for the toast text the core published.
++func waitNotice(t *testing.T, events <-chan Event, want string) {
++	t.Helper()
++	deadline := time.After(5 * time.Second)
++	for {
++		select {
++		case e := <-events:
++			if e.Type != "notice" {
++				continue
++			}
++			data, _ := e.Data.(map[string]string)
++			if strings.Contains(data["text"], want) {
++				return
++			}
++		case <-deadline:
++			t.Errorf("no notice containing %q was published", want)
++			return
++		}
++	}
++}
++
++// Opening the app schedules the first automatic run a few seconds out: attach
++// is what arms it, which the headless core was missing before.
++func TestAttachSchedulesTheFirstAutomaticRun(t *testing.T) {
++	s := networkTestService(t)
++	b := &s.backup
++	b.mu.Lock()
++	scheduled := b.scheduler != nil
++	next := b.nextRun
++	b.mu.Unlock()
++	if !scheduled {
++		t.Fatal("attach armed no automatic run")
++	}
++	if d := time.Until(next); d > backupFirstDelay+time.Second || d < 0 {
++		t.Errorf("first automatic run in %v, want about %v", d, backupFirstDelay)
++	}
++}
++
++// On mobile data the automatic attempt does not start a run: it says why and
++// arranges the next attempt a whole interval later, so a phone left on mobile
++// data is not asked every four seconds.
++func TestAutomaticBackupSkippedOnMobileData(t *testing.T) {
++	s := networkTestService(t)
++	stopScheduledRun(t, s)
++	id, events := s.hub.Subscribe()
++	defer s.hub.Unsubscribe(id)
++	s.SetNetworkState(true, false)
++
++	s.runScheduledBackup()
++	if backupRunning(s) {
++		t.Fatalf("a run started on mobile data")
++	}
++	waitNotice(t, events, "移动流量下已跳过自动备份")
++	if d := time.Until(nextAutomaticRun(s)); d < 10*time.Minute {
++		t.Errorf("next automatic attempt in %v, want an interval later", d)
++	}
++}
++
++// In power saving mode the automatic attempt is skipped too, whatever the
++// network: the switch is about the battery, not about mobile data.
++func TestAutomaticBackupSkippedInPowerSave(t *testing.T) {
++	s := networkTestService(t)
++	stopScheduledRun(t, s)
++	id, events := s.hub.Subscribe()
++	defer s.hub.Unsubscribe(id)
++	s.SetNetworkState(false, true)
++
++	s.runScheduledBackup()
++	if backupRunning(s) {
++		t.Fatalf("a run started in power saving mode")
++	}
++	waitNotice(t, events, "省电模式下已跳过自动备份")
++}
++
++// With the switch off, the same mobile data lets the run go ahead.
++func TestAutomaticBackupRunsWhenTheSwitchIsOff(t *testing.T) {
++	s := networkTestService(t)
++	stopScheduledRun(t, s)
++	if err := s.UpdateSettings(func(st *Settings) {
++		off := false
++		st.WifiOnly = &off
++	}); err != nil {
++		t.Fatalf("UpdateSettings: %v", err)
++	}
++	s.SetNetworkState(true, false)
++
++	s.runScheduledBackup()
++	if !backupRunning(s) {
++		t.Fatalf("no run started although 流量下不自动备份 is off")
++	}
++	waitRunEnds(t, s)
++}
++
++// An unmetered network is what automatic backups were always for: the
++// scheduled attempt starts a run.
++func TestAutomaticBackupRunsOnUnmeteredNetwork(t *testing.T) {
++	s := networkTestService(t)
++	stopScheduledRun(t, s)
++	s.SetNetworkState(false, false)
++
++	s.runScheduledBackup()
++	if !backupRunning(s) {
++		t.Fatalf("no run started on Wi-Fi")
++	}
++	waitRunEnds(t, s)
++}
++
++// 立即备份 / 继续 are the user's own choice: the gate is about automatic runs
++// only, so a manual run starts on mobile data in power saving mode.
++func TestManualBackupIgnoresTheAutomaticGate(t *testing.T) {
++	s := networkTestService(t)
++	stopScheduledRun(t, s)
++	s.SetNetworkState(true, true)
++
++	if err := s.StartBackup(nil); err != nil {
++		t.Fatalf("StartBackup on mobile data: %v", err)
++	}
++	if !backupRunning(s) {
++		t.Fatalf("a manual run did not start")
++	}
++	waitRunEnds(t, s)
++
++	if _, err := s.ResumeBackup(); err != nil {
++		t.Fatalf("ResumeBackup on mobile data: %v", err)
++	}
++	if !backupRunning(s) {
++		t.Fatalf("a resumed run did not start")
++	}
++	waitRunEnds(t, s)
++}
++
++// The backup page learns from the status why automatic runs are paused.
++func TestBackupStatusSaysWhyAutomaticRunsAreBlocked(t *testing.T) {
++	s := networkTestService(t)
++	stopScheduledRun(t, s)
++
++	if got := s.BackupStatus().AutoBlocked; got != "" {
++		t.Errorf("AutoBlocked on Wi-Fi = %q, want empty", got)
++	}
++	s.SetNetworkState(true, false)
++	if got := s.BackupStatus().AutoBlocked; got != AutoBlockedMobile {
++		t.Errorf("AutoBlocked on mobile data = %q, want %q", got, AutoBlockedMobile)
++	}
++	// Something to do first, so the power save reason is the only one left.
++	s.SetNetworkState(false, true)
++	if got := s.BackupStatus().AutoBlocked; got != AutoBlockedPowerSave {
++		t.Errorf("AutoBlocked in power save = %q, want %q", got, AutoBlockedPowerSave)
++	}
++	// Turning the switch off takes the reason away again.
++	if err := s.UpdateSettings(func(st *Settings) {
++		off := false
++		st.NoBackupOnPowerSave = &off
++	}); err != nil {
++		t.Fatalf("UpdateSettings: %v", err)
++	}
++	if got := s.BackupStatus().AutoBlocked; got != "" {
++		t.Errorf("AutoBlocked after turning 省电下不自动备份 off = %q, want empty", got)
++	}
++	// With no automatic run configured there is nothing to explain.
++	if err := s.UpdateSettings(func(st *Settings) { st.Backup.Auto = false }); err != nil {
++		t.Fatalf("UpdateSettings: %v", err)
++	}
++	s.SetNetworkState(true, true)
++	if got := s.BackupStatus().AutoBlocked; got != "" {
++		t.Errorf("AutoBlocked with no automatic backup = %q, want empty", got)
++	}
++}
++
++// Until the frontend says anything the core assumes an unmetered network and
++// no power saving, so a core that cannot detect either never blocks a run.
++func TestNetworkStateStartsNeutral(t *testing.T) {
++	s, err := New(Config{DataDir: t.TempDir()})
++	if err != nil {
++		t.Fatalf("service.New: %v", err)
++	}
++	if got := s.NetworkState(); got.Metered || got.PowerSave {
++		t.Errorf("initial network state = %+v, want neutral", got)
++	}
++	if got := s.autoBackupBlocked(Settings{}); got != "" {
++		t.Errorf("autoBackupBlocked on a neutral state = %q, want empty", got)
++	}
++	if got := s.SetNetworkState(true, false); !got.Metered || got.PowerSave {
++		t.Errorf("SetNetworkState returned %+v, want metered", got)
++	}
++	if got := s.NetworkState(); !got.Metered {
++		t.Errorf("NetworkState = %+v, want metered", got)
++	}
++	if got := s.autoBackupBlocked(Settings{}); got != AutoBlockedMobile {
++		t.Errorf("autoBackupBlocked on mobile data = %q, want %q", got, AutoBlockedMobile)
++	}
++}
+diff --git a/internal/service/service.go b/internal/service/service.go
+index 7929ec5..b871816 100644
+--- a/internal/service/service.go
++++ b/internal/service/service.go
+@@ -54,15 +54,19 @@ type Service struct {
+ 	settings Settings
+ 	store    *auth.Store
+ 	phase    Phase
+-	nd       *baidu.Client
+-	user     *baidu.User
+-	quota    baidu.Quota
+-	lastErr  string
+-	fakeSrv  *fakepan.Server
+-	xfer     *transfer.Manager
+-	stream   *stream.Server
+-	qr       *baidu.QRLogin
+-	closed   bool
++	// netMu guards net, the runtime network state the frontend reports. It
++	// is its own mutex so a poll of that state never waits on mu.
++	netMu   sync.Mutex
++	net     NetworkState
++	nd      *baidu.Client
++	user    *baidu.User
++	quota   baidu.Quota
++	lastErr string
++	fakeSrv *fakepan.Server
++	xfer    *transfer.Manager
++	stream  *stream.Server
++	qr      *baidu.QRLogin
++	closed  bool
+ 
+ 	undoStack  []undoEntry
+ 	backup     backupState
+@@ -368,6 +372,13 @@ func (s *Service) attach(c *baidu.Client, u *baidu.User) {
+ 	s.persistSession(c)
+ 	s.publish("status", s.Status())
+ 	s.publishTransfers()
++	// Opening the app backs up once: the first automatic run is due a few
++	// seconds from now (backupFirstDelay) and the interval after that. The
++	// timer itself decides at that moment whether the network and power state
++	// allow the run (see runScheduledBackup); sign-out and Close cancel it.
++	if set.Backup.Auto && set.Backup.Interval > 0 {
++		s.scheduleBackup()
++	}
+ }
+ 
+ // persistSession seals the credentials into the data directory.
+diff --git a/internal/service/service_test.go b/internal/service/service_test.go
+index cccc92d..d5a9fd0 100644
+--- a/internal/service/service_test.go
++++ b/internal/service/service_test.go
+@@ -128,3 +128,33 @@ func TestLoadMissingSettings(t *testing.T) {
+ 		t.Errorf("LoadSettings(missing) = %+v", got)
+ 	}
+ }
++
++// The network/power switches default to on: a settings file written by an
++// older build has none of the keys and must get the restrictive behaviour,
++// while an explicit off survives a save and a reload.
++func TestNetworkSettingsDefaults(t *testing.T) {
++	zero := Settings{}
++	if !zero.WifiOnlyOrDefault() || !zero.LowestOnCellularOrDefault() || !zero.NoBackupOnPowerSaveOrDefault() {
++		t.Errorf("defaults = wifi_only %v lowest_on_cellular %v no_backup_on_power_save %v, want all true",
++			zero.WifiOnlyOrDefault(), zero.LowestOnCellularOrDefault(), zero.NoBackupOnPowerSaveOrDefault())
++	}
++	dir := t.TempDir()
++	off := false
++	in := Settings{WifiOnly: &off, LowestOnCellular: &off, NoBackupOnPowerSave: &off}
++	if err := in.Save(dir); err != nil {
++		t.Fatalf("Save: %v", err)
++	}
++	got := LoadSettings(dir)
++	if got.WifiOnly == nil || *got.WifiOnly {
++		t.Errorf("wifi_only did not round-trip as false: %+v", got.WifiOnly)
++	}
++	if got.LowestOnCellular == nil || *got.LowestOnCellular {
++		t.Errorf("lowest_on_cellular did not round-trip as false: %+v", got.LowestOnCellular)
++	}
++	if got.NoBackupOnPowerSave == nil || *got.NoBackupOnPowerSave {
++		t.Errorf("no_backup_on_power_save did not round-trip as false: %+v", got.NoBackupOnPowerSave)
++	}
++	if got.WifiOnlyOrDefault() || got.LowestOnCellularOrDefault() || got.NoBackupOnPowerSaveOrDefault() {
++		t.Error("an explicit off was read back as on")
++	}
++}
+diff --git a/internal/service/settings.go b/internal/service/settings.go
+index dc3d804..e7c4a60 100644
+--- a/internal/service/settings.go
++++ b/internal/service/settings.go
+@@ -58,10 +58,17 @@ type Settings struct {
+ 
+ 	// Keys the Android client keeps in the same file; the desktop app
+ 	// ignored unknown keys and so does this layer.
+-	WifiOnly       *bool    `json:"wifi_only,omitempty"`
+-	GalleryAuto    *bool    `json:"gallery_auto,omitempty"`
+-	GalleryAlbums  []string `json:"gallery_albums,omitempty"`
+-	GalleryEncrypt *bool    `json:"gallery_encrypt,omitempty"`
++	//
++	// The network/power switches (wifi_only, lowest_on_cellular,
++	// no_backup_on_power_save) are nil when the settings file predates them,
++	// which reads as on: a profile opened by an old build keeps the
++	// restrictive behaviour.
++	WifiOnly            *bool    `json:"wifi_only,omitempty"`
++	LowestOnCellular    *bool    `json:"lowest_on_cellular,omitempty"`
++	NoBackupOnPowerSave *bool    `json:"no_backup_on_power_save,omitempty"`
++	GalleryAuto         *bool    `json:"gallery_auto,omitempty"`
++	GalleryAlbums       []string `json:"gallery_albums,omitempty"`
++	GalleryEncrypt      *bool    `json:"gallery_encrypt,omitempty"`
+ }
+ 
+ // TuneRecord is the last measurement of download speeds.
+@@ -204,6 +211,31 @@ func (s Settings) PreviewMBOrDefault() int {
+ 	return s.PreviewMB
+ }
+ 
++// boolOr reads a *bool setting whose missing value means yes, the way the
++// desktop app read its own *bool settings.
++func boolOr(v *bool, def bool) bool {
++	if v == nil {
++		return def
++	}
++	return *v
++}
++
++// WifiOnlyOrDefault says whether automatic backups run only on an unmetered
++// network: mobile data skips them, by hand they still run. Missing reads as
++// yes.
++func (s Settings) WifiOnlyOrDefault() bool { return boolOr(s.WifiOnly, true) }
++
++// LowestOnCellularOrDefault says whether a video opened on mobile data starts
++// at the lowest quality instead of 原画. Missing reads as yes.
++func (s Settings) LowestOnCellularOrDefault() bool { return boolOr(s.LowestOnCellular, true) }
++
++// NoBackupOnPowerSaveOrDefault says whether automatic backups are skipped
++// while the device is in the system's power saving mode. Missing reads as
++// yes.
++func (s Settings) NoBackupOnPowerSaveOrDefault() bool {
++	return boolOr(s.NoBackupOnPowerSave, true)
++}
++
+ // DownloadDirOrDefault is where downloads go when the user named none.
+ func (s Settings) DownloadDirOrDefault() string {
+ 	if d := strings.TrimSpace(s.DownloadDir); d != "" {
+diff --git a/internal/webapi/server.go b/internal/webapi/server.go
+index 6bf9cb0..f6997bd 100644
+--- a/internal/webapi/server.go
++++ b/internal/webapi/server.go
+@@ -124,6 +124,7 @@ func (s *Server) routes() {
+ 
+ 	m.HandleFunc("/api/user", s.handleUser)
+ 	m.HandleFunc("/api/settings", s.handleSettings)
++	m.HandleFunc("/api/network", s.handleNetwork)
+ 
+ 	m.HandleFunc("/api/list", s.handleList)
+ 	m.HandleFunc("/api/search", s.handleSearch)
+@@ -346,6 +347,26 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+ 	}
+ }
+ 
++// handleNetwork stores the runtime network state the frontend detects (the
++// phone's mobile data and power saving mode, which a headless core cannot
++// see) and returns it. GET is the stored state; POST/PUT replace all of it,
++// so the core never keeps a stale value.
++func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
++	switch r.Method {
++	case http.MethodGet:
++		writeJSON(w, s.svc.NetworkState())
++	case http.MethodPost, http.MethodPut:
++		var next service.NetworkState
++		if err := decode(r, &next); err != nil {
++			fail(w, err)
++			return
++		}
++		writeJSON(w, s.svc.SetNetworkState(next.Metered, next.PowerSave))
++	default:
++		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
++	}
++}
++
+ // --- files -----------------------------------------------------------
+ 
+ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+diff --git a/internal/webapi/server_test.go b/internal/webapi/server_test.go
+index 1330017..3d71a28 100644
+--- a/internal/webapi/server_test.go
++++ b/internal/webapi/server_test.go
+@@ -66,12 +66,24 @@ func getJSON(t *testing.T, api *Server, url string, v any) error {
+ 
+ // postJSON sends body as JSON with the token and decodes the answer.
+ func postJSON(t *testing.T, api *Server, url string, body, v any) error {
++	t.Helper()
++	return sendJSON(t, api, http.MethodPost, url, body, v)
++}
++
++// patchJSON sends body as JSON with the token and decodes the answer.
++func patchJSON(t *testing.T, api *Server, url string, body, v any) error {
++	t.Helper()
++	return sendJSON(t, api, http.MethodPatch, url, body, v)
++}
++
++// sendJSON sends body with method and decodes the answer.
++func sendJSON(t *testing.T, api *Server, method, url string, body, v any) error {
+ 	t.Helper()
+ 	data, err := json.Marshal(body)
+ 	if err != nil {
+ 		return err
+ 	}
+-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
++	req, err := http.NewRequest(method, url, bytes.NewReader(data))
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -85,6 +97,27 @@ func postJSON(t *testing.T, api *Server, url string, body, v any) error {
+ 	return json.NewDecoder(res.Body).Decode(v)
+ }
+ 
++// startCoreOnly starts a core with no signed-in account and its API: enough
++// for the settings and network endpoints, which need no session. It returns
++// the API, its base URL and the data directory.
++func startCoreOnly(t *testing.T) (*Server, string, string) {
++	t.Helper()
++	dir := t.TempDir()
++	svc, err := service.New(service.Config{DataDir: dir, Version: "test"})
++	if err != nil {
++		t.Fatalf("service.New: %v", err)
++	}
++	api, err := Start(svc)
++	if err != nil {
++		t.Fatalf("webapi.Start: %v", err)
++	}
++	t.Cleanup(func() {
++		api.Close()
++		svc.Close()
++	})
++	return api, api.URL(), dir
++}
++
+ func TestFakeCoreFiles(t *testing.T) {
+ 	api, _, base := startTestCore(t)
+ 
+@@ -693,3 +726,84 @@ func TestIndexMethodNotAllowed(t *testing.T) {
+ 		t.Errorf("Allow = %q, want \"GET, POST\"", allow)
+ 	}
+ }
++
++// The network endpoint is the frontend's only way to tell the headless core
++// that the phone is on mobile data or saving power: a fresh core reports the
++// neutral state, POST replaces all of it and GET reads it back.
++func TestNetworkEndpointKeepsTheState(t *testing.T) {
++	api, base, _ := startCoreOnly(t)
++
++	var st service.NetworkState
++	if err := getJSON(t, api, base+"/api/network", &st); err != nil {
++		t.Fatalf("GET /api/network: %v", err)
++	}
++	if st.Metered || st.PowerSave {
++		t.Errorf("a fresh core reports %+v, want the neutral state", st)
++	}
++
++	if err := postJSON(t, api, base+"/api/network", map[string]any{
++		"metered": true, "powerSave": true,
++	}, &st); err != nil {
++		t.Fatalf("POST /api/network: %v", err)
++	}
++	if !st.Metered || !st.PowerSave {
++		t.Errorf("POST answer = %+v, want metered and power save", st)
++	}
++	if err := getJSON(t, api, base+"/api/network", &st); err != nil {
++		t.Fatalf("GET /api/network after POST: %v", err)
++	}
++	if !st.Metered || !st.PowerSave {
++		t.Errorf("stored state = %+v, want metered and power save", st)
++	}
++
++	// The full state is replaced, never merged: leaving mobile data clears
++	// the metered flag even though power save was not mentioned.
++	if err := postJSON(t, api, base+"/api/network", map[string]any{
++		"metered": false, "powerSave": false,
++	}, &st); err != nil {
++		t.Fatalf("POST /api/network (clear): %v", err)
++	}
++	if st.Metered || st.PowerSave {
++		t.Errorf("state after clearing = %+v, want neutral", st)
++	}
++}
++
++// The three network/power switches are ordinary settings: PATCH writes them,
++// GET returns them, a reload from the same directory keeps them, and absent
++// keys read as on.
++func TestNetworkSettingsSurvivePatchAndReload(t *testing.T) {
++	api, base, dir := startCoreOnly(t)
++
++	var set service.Settings
++	if err := getJSON(t, api, base+"/api/settings", &set); err != nil {
++		t.Fatalf("GET /api/settings: %v", err)
++	}
++	if !set.WifiOnlyOrDefault() || !set.LowestOnCellularOrDefault() || !set.NoBackupOnPowerSaveOrDefault() {
++		t.Errorf("a fresh core's switches = wifi_only %v lowest_on_cellular %v no_backup_on_power_save %v, want all on",
++			set.WifiOnlyOrDefault(), set.LowestOnCellularOrDefault(), set.NoBackupOnPowerSaveOrDefault())
++	}
++
++	if err := patchJSON(t, api, base+"/api/settings", map[string]any{
++		"wifi_only":               false,
++		"lowest_on_cellular":      false,
++		"no_backup_on_power_save": false,
++	}, &set); err != nil {
++		t.Fatalf("PATCH /api/settings: %v", err)
++	}
++	if set.WifiOnly == nil || *set.WifiOnly {
++		t.Errorf("wifi_only after PATCH = %v, want an explicit false", set.WifiOnly)
++	}
++	if set.LowestOnCellular == nil || *set.LowestOnCellular {
++		t.Errorf("lowest_on_cellular after PATCH = %v, want an explicit false", set.LowestOnCellular)
++	}
++	if set.NoBackupOnPowerSave == nil || *set.NoBackupOnPowerSave {
++		t.Errorf("no_backup_on_power_save after PATCH = %v, want an explicit false", set.NoBackupOnPowerSave)
++	}
++
++	// A core restarted on the same profile reads the same choices back.
++	reloaded := service.LoadSettings(dir)
++	if reloaded.WifiOnlyOrDefault() || reloaded.LowestOnCellularOrDefault() || reloaded.NoBackupOnPowerSaveOrDefault() {
++		t.Errorf("reloaded switches = wifi_only %v lowest_on_cellular %v no_backup_on_power_save %v, want all off",
++			reloaded.WifiOnlyOrDefault(), reloaded.LowestOnCellularOrDefault(), reloaded.NoBackupOnPowerSaveOrDefault())
++	}
++}
