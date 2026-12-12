@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 09:14:05 +0800
+Subject: [PATCH] Redraw the Flutter UI at most five times a second while
+ transfers run instead of on every 50 ms queue event: the store now compares a
+ visible signature (task progress, speed rounded to whole bytes, state, error,
+ the counters) and drops pushes that change nothing, then coalesces the rest
+ into one notification per 200 ms, because every event used to notify the
+ single root ListenableBuilder and rebuild the whole tree on the phone
+
+---
+ CHANGELOG.md                                  | 10 +++
+ docs/FLUTTER.md                               |  8 +-
+ flutter/lib/core/models.dart                  | 14 +++
+ flutter/lib/core/store.dart                   | 20 ++++-
+ .../test/transfer_event_throttle_test.dart    | 90 +++++++++++++++++++
+ 5 files changed, 140 insertions(+), 2 deletions(-)
+ create mode 100644 flutter/test/transfer_event_throttle_test.dart
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 37b6f16..dab2464 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -72,6 +72,16 @@
+ 
+ ### 修复
+ 
++- 修复（Flutter / Android）传输时界面卡顿、偶尔停住一两秒的问题。后端队列每
++  50 ms 就可能推一次进度，界面此前每收到一条就 `notifyListeners()`，而整棵
++  界面树只有一个根 `ListenableBuilder`——于是每秒最多 20 次重建整个界面（外
++  壳、当前页、网速胶囊、提示一起重画），手机上大量时间花在重画上；再叠加 Go
++  核心与界面同进程、上传与备份要边读文件边算 MD5，长任务会把帧时间顶到 0.3～3
++  秒（实测备份上传 16 MB 照片时系统日志出现 `SurfaceView … didn't commit
++  buffer within 3000ms`，同一页静止滑动则不出现）。现在队列状态先比对一份
++  「可见签名」（每条任务的已传字节、取整后的速度、状态、错误，加各方向计数），
++  没变就不重画，变了也攒到 200 ms 一次，最多每秒 5 次；进度、速度、剩余时间
++  照旧刷新，只是不再为千分位以下的抖动重建整棵树。
+ - 修复 mpv 拖动进度条时长时间没反应、最终退出的问题。实测网盘转码的 1080P / 720P 分片是**自带 moov 的 fMP4**，mpv 播完第一片就停住（480P / 360P 是 MPEG-TS，拖动和播放都正常）；旧脚本还会在「提前 EOF / 解复用错误」时把它当成播完而退出。现在画质脚本会：加载后 8 秒（原画 25 秒）检查是否真的在走，没走就自动降到 480P / 360P（再不行用原画）并提示「画质 超清 1080P 无法播放，已切到 流畅 480P」；拖动后 12 秒（原画 20 秒）没有恢复就按目标位置重新载入；提前结束只原位重试一次，不再关闭播放器，实在无法恢复时停在画质菜单提示而不是退出（单画质片源仍会在提示后关闭）。分片地址也补上了 `.ts` 扩展名，FFmpeg 9 的 HLS 白名单不再拒绝。
+ - 修复 mpv 切换画质慢、以及切到某个画质（例如 360P）时 mpv 直接退出的问题。mpv 现在以 `--idle=yes` 启动，切换前记住正在播放的画质与进度：新画质加载失败时（网盘转码还没准备好、返回 31341 或 5xx 等）自动回到原来的画质并提示「画质 省流 360P 加载失败，已回到 流畅 480P」（还没开始播的第一路画质失败时则改用「原画」），不再因为 `loadfile replace` 后播放列表为空而整个退出；转码画质的 m3u8 在开始播放时就在后台预取并缓存 2 分钟，同一画质的并发请求合并成一次，切换时不再向网盘重复要播放列表，转码未就绪的临时错误也会退避重试；mpv 0.38 及以上用 `loadfile … start=<进度>` 直接在观看位置打开新流，省掉先打开第一段再 seek 的一轮。实测同一网络、同一 947 秒 1080P 视频在 600 秒处切换：每次切换的网盘播放列表请求从 2 次降到 0 次，按下快捷键到新流加载完成从 0.9–1.9 秒降到 0.5–1.5 秒（多数 0.5–0.8 秒）；失败时一两秒后回到原画质，播放器不再退出。`internal/stream` 新增缓存 / 合并 / 预热 / 重试测试，`internal/player` 的画质菜单脚本与参数测试同步更新。
+ - 修复上传的临时行排序进文件夹顶部时行滑动动画每帧重新启动、界面因此持续重绘的问题（改为记录滑动的目标位置来判断要不要继续，而不是用上一帧被自己改过的位置比）；
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index 198e6e2..e1bf640 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -302,10 +302,16 @@ CMake 会把它装进 bundle 的 `lib/`。
+   `parallel_download` / `parallel_upload`），单文件多连接仍是「下载连接数」
+   （`threads`）与「上传连接数」（`upload`）。
+ - **备份的进度点一下就进传输页**：备份（文件夹或相册）跑起来时，「备份」页
+-  顶部的「备份进行中」卡片点一下切到「传输」页；传输页顶部也有同一张卡片
++ 顶部的「备份进行中」卡片点一下切到「传输」页；传输页顶部也有同一张卡片
+   （文件名、已传 / 总量、整体进度、上传 / 跳过 / 失败计数）和一个「停止备份」
+   按钮。备份自己的上传不经过传输队列，两页因此共用同一份 `/backup` 进度，
+   跳过去看到的是同一个正在跑的备份。
++- **传输时的刷新节奏**：`/api/events` 的 `transfers` 事件在核心侧最快 50 ms
++  一条（`transfer.changeEvery`）。界面不再逐条重建，而是先算一份可见签名
++  （任务的 `done`、取整到字节的速度、状态、错误，加 `down`/`up`/`queued` 与
++  两个方向的速度），签名没变就丢掉这条事件，变了也最多 200 ms 重画一次
++  ——根组件只有一个 `ListenableBuilder`，一次 `notifyListeners()` 就是整棵树。
++  手机上因此最多每秒 5 次重画，而不是 20 次。
+ - 手机端**长按文件/文件夹 1 秒**直接打开「详细信息」对话框（不必松手，到点
+   就弹）：名称、位置、大小、修改/创建时间、MD5、类型，外加打开/预览/下载/
+   分享/重命名/复制路径/删除。信息过长时（长路径、MD5）整行换到标签下方显示，
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index e999f7e..f1b8ce4 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -366,6 +366,20 @@ class TransferState {
+ 
+   int get active => down + up;
+   bool get anyActive => active > 0 || queued > 0;
++
++  /// 界面看得见的那些数：进度、速度、状态、错误。
++  ///
++  /// 后端每 50 ms 就可能推一次队列，两次之间常常只有千分位以下的差别；
++  /// 签名不变就不必重画（手机上尤其重要：一次重画是整个界面树）。
++  String get visibleSignature => [
++    down,
++    up,
++    queued,
++    downSpeed.round(),
++    upSpeed.round(),
++    for (final t in tasks)
++      '${t.id}/${t.state}/${t.done}/${t.size}/${t.speed.round()}/${t.error}',
++  ].join('|');
+ }
+ 
+ /// 设置：保存为后端读写的原始 JSON，界面按需读写其中的键。
+diff --git a/flutter/lib/core/store.dart b/flutter/lib/core/store.dart
+index f48729f..afdedd6 100644
+--- a/flutter/lib/core/store.dart
++++ b/flutter/lib/core/store.dart
+@@ -40,6 +40,8 @@ class AppStore extends ChangeNotifier {
+   int _searchGeneration = 0;
+   int _toastId = 0;
+   Timer? _toastTimer;
++  Timer? _transferTimer;
++  String _transferSig = '';
+   final List<Toast> _toasts = [];
+ 
+   CoreStatus status = const CoreStatus();
+@@ -145,6 +147,7 @@ class AppStore extends ChangeNotifier {
+     _events?.cancel();
+     _installSub?.cancel();
+     _toastTimer?.cancel();
++    _transferTimer?.cancel();
+     _api?.close();
+     CoreLauncher.stop();
+     super.dispose();
+@@ -315,6 +318,10 @@ class AppStore extends ChangeNotifier {
+ 
+   // --- 事件 ----------------------------------------------------------
+ 
++  /// 测试用：把一条后端事件直接交给处理函数（正常由 SSE 流喂进来）。
++  @visibleForTesting
++  void handleEvent(ApiEvent e) => _onEvent(e);
++
+   void _onEvent(ApiEvent e) {
+     switch (e.type) {
+       case 'status':
+@@ -326,8 +333,19 @@ class AppStore extends ChangeNotifier {
+           if (listing.files.isEmpty) _loadListing('/');
+         }
+       case 'transfers':
+-        transfers = TransferState.fromJson(e.data);
++        final next = TransferState.fromJson(e.data);
++        transfers = next;
+         _handleFinishedDownloads();
++        final sig = next.visibleSignature;
++        // 可见状态没变（后端 50 ms 就推一次，常常只有千分位差别）：不重画。
++        if (sig == _transferSig) return;
++        // 变了也不必每次重画整棵界面树：攒到 200 ms 一次。
++        _transferSig = sig;
++        _transferTimer ??= Timer(const Duration(milliseconds: 200), () {
++          _transferTimer = null;
++          _notify();
++        });
++        return;
+       case 'settings':
+         settings = AppSettings.fromJson(e.data);
+       case 'backup':
+diff --git a/flutter/test/transfer_event_throttle_test.dart b/flutter/test/transfer_event_throttle_test.dart
+new file mode 100644
+index 0000000..9849c36
+--- /dev/null
++++ b/flutter/test/transfer_event_throttle_test.dart
+@@ -0,0 +1,90 @@
++/// 传输事件的刷新节奏：
++///
++/// 后端每 50 ms 就可能推一次队列（`changeEvery`），手机上每一次推送都会重画
++/// 整棵界面树。这里要求同一份可见状态不重画，并且在 200 ms 内把一串变化攒成
++/// 一次重画。
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++ApiEvent transferEvent({
++  int done = 1024,
++  double speed = 1024,
++  String state = 'running',
++}) => ApiEvent('transfers', {
++  'tasks': [
++    {
++      'id': 1,
++      'kind': 'upload',
++      'state': state,
++      'name': '照片.heic',
++      'remote': '/备份/照片.heic',
++      'local': '/sdcard/照片.heic',
++      'size': 4096,
++      'done': done,
++      'speed': speed,
++    },
++  ],
++  'down': 0,
++  'up': state == 'running' ? 1 : 0,
++  'queued': 0,
++  'speed': speed,
++  'down_speed': 0,
++  'up_speed': speed,
++  'threads': 4,
++  'upload_conns': 4,
++  'parallel_down': 2,
++  'parallel_up': 2,
++});
++
++void main() {
++  test('重复推送同一进度不重画，变化的推送攒成一次', () async {
++    final store = AppStore();
++    var notified = 0;
++    store.addListener(() => notified++);
++
++    // 同一份进度推 5 次：只画一次。
++    for (var i = 0; i < 5; i++) {
++      store.handleEvent(transferEvent());
++    }
++    await Future<void>.delayed(const Duration(milliseconds: 300));
++    expect(notified, 1);
++
++    // 20 次快速变化：200 ms 内仍然只画一次。
++    notified = 0;
++    for (var i = 0; i < 20; i++) {
++      store.handleEvent(transferEvent(done: 1024 + i * 128, speed: 4096));
++    }
++    await Future<void>.delayed(const Duration(milliseconds: 300));
++    expect(notified, 1);
++    expect(store.transfers.tasks.single.done, 1024 + 19 * 128);
++
++    // 状态变了（上传完成）要画。
++    notified = 0;
++    store.handleEvent(transferEvent(done: 4096, speed: 0, state: 'done'));
++    await Future<void>.delayed(const Duration(milliseconds: 300));
++    expect(notified, 1);
++    expect(store.transfers.tasks.single.state, 'done');
++
++    store.dispose();
++  });
++
++  test('速度只在小数点后抖动时不重画', () async {
++    final store = AppStore();
++    var notified = 0;
++    store.addListener(() => notified++);
++
++    store.handleEvent(transferEvent(speed: 1024.0));
++    await Future<void>.delayed(const Duration(milliseconds: 300));
++    expect(notified, 1);
++
++    notified = 0;
++    for (final s in [1024.2, 1024.4, 1023.8]) {
++      store.handleEvent(transferEvent(speed: s));
++    }
++    await Future<void>.delayed(const Duration(milliseconds: 300));
++    expect(notified, 0);
++
++    store.dispose();
++  });
++}
