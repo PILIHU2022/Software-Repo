@@ -1,0 +1,361 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 09:31:44 +0800
+Subject: [PATCH] =?UTF-8?q?Tell=20the=20=E5=A4=87=E4=BB=BD=E5=86=B2?=
+ =?UTF-8?q?=E7=AA=81=20dialog=20when=20the=20two=20copies=20are=20in=20fac?=
+ =?UTF-8?q?t=20the=20same=20file:=20the=20conflict=20DTO=20now=20carries?=
+ =?UTF-8?q?=20localMd5,=20remoteMd5=20and=20encrypted,=20a=20conflict=20wh?=
+ =?UTF-8?q?ose=20MD5s=20match=20(and=20which=20is=20not=20an=20encrypted?=
+ =?UTF-8?q?=20run,=20whose=20cloud=20MD5=20is=20the=20ciphertext's)=20gets?=
+ =?UTF-8?q?=20a=20green=20=E3=80=8CMD5=20=E7=9B=B8=E5=90=8C=EF=BC=88?=
+ =?UTF-8?q?=E5=89=8D=208=20=E4=BD=8D=EF=BC=89=E3=80=8D=20line=20under=20it?=
+ =?UTF-8?q?s=20sizes=20so=20the=20choice=20needs=20no=20guessing,=20and=20?=
+ =?UTF-8?q?the=20dialog's=20main=20button=20says=20=E4=BF=9D=E5=AD=98?=
+ =?UTF-8?q?=E5=B9=B6=E7=BB=A7=E7=BB=AD=E4=B8=8A=E4=BC=A0=20since=20it=20sa?=
+ =?UTF-8?q?ves=20these=20choices=20and=20resumes=20the=20run=20instead=20o?=
+ =?UTF-8?q?f=20starting=20a=20new=20upload=20#minor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                               |   6 +
+ docs/FLUTTER.md                            |   6 +
+ flutter/lib/core/models.dart               |  17 +++
+ flutter/lib/design/shell.dart              |  31 ++++-
+ flutter/test/backup_conflict_md5_test.dart | 153 +++++++++++++++++++++
+ internal/service/backup.go                 |   7 +
+ 6 files changed, 218 insertions(+), 2 deletions(-)
+ create mode 100644 flutter/test/backup_conflict_md5_test.dart
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index dab2464..e844762 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,12 @@
+ 
+ ### 新增
+ 
++- 备份冲突列表逐条自动比对 MD5：核心把每条冲突的本机 / 云端 MD5 一起推给界面
++  （`localMd5` / `remoteMd5` / `encrypted`），两边相同（都非空、加密备份除外）
++  就在文件名下面标一行绿色的「MD5 相同（前 8 位）」，说明云端那份与本机内容
++  完全一致，选起来不用猜；加密备份的云端 MD5 是 `.gpg` 密文的，对不上也不显示这
++  一行。对话框底部的主按钮同时从「开始上传」改名「保存并继续上传」，说明它是
++  「保存这批选择、继续这次备份」而不是重新开始。
+ - 传输的进度与网速不再只藏在传输页：往当前文件夹上传时，文件页顶部直接列出
+   正在上传的文件、已传 / 总量、单个文件的速度与进度条（最多 3 条，其余点卡片
+   进传输页看）；有传输在跑时，侧栏底部（手机为底部导航上方）浮出一枚网速
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index e1bf640..6e332ea 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -312,6 +312,12 @@ CMake 会把它装进 bundle 的 `lib/`。
+   两个方向的速度），签名没变就丢掉这条事件，变了也最多 200 ms 重画一次
+   ——根组件只有一个 `ListenableBuilder`，一次 `notifyListeners()` 就是整棵树。
+   手机上因此最多每秒 5 次重画，而不是 20 次。
++- **备份冲突逐条比 MD5**：`backup-conflicts` 事件里的每条冲突现在带
++  `localMd5` / `remoteMd5` / `encrypted`。两边的 MD5 都非空且相等时，冲突行
++  会多出一行绿色的「MD5 相同（前 8 位）」，说明云端那份与本机内容完全一致；
++  加密备份的云端 MD5 是 `.gpg` 密文的，天生对不上，所以 `encrypted` 为真时
++  不显示这一行。对话框底部的主按钮也改名「保存并继续上传」，说的就是「把这
++  批选择记下来、继续这次备份」。
+ - 手机端**长按文件/文件夹 1 秒**直接打开「详细信息」对话框（不必松手，到点
+   就弹）：名称、位置、大小、修改/创建时间、MD5、类型，外加打开/预览/下载/
+   分享/重命名/复制路径/删除。信息过长时（长路径、MD5）整行换到标签下方显示，
+diff --git a/flutter/lib/core/models.dart b/flutter/lib/core/models.dart
+index f1b8ce4..187ebed 100644
+--- a/flutter/lib/core/models.dart
++++ b/flutter/lib/core/models.dart
+@@ -584,6 +584,9 @@ class BackupConflict {
+   final String remote;
+   final int localSize;
+   final int remoteSize;
++  final String localMd5;
++  final String remoteMd5;
++  final bool encrypted;
+   const BackupConflict({
+     this.folder = '',
+     this.local = '',
+@@ -591,6 +594,9 @@ class BackupConflict {
+     this.remote = '',
+     this.localSize = 0,
+     this.remoteSize = 0,
++    this.localMd5 = '',
++    this.remoteMd5 = '',
++    this.encrypted = false,
+   });
+ 
+   factory BackupConflict.fromJson(Map<String, dynamic> j) => BackupConflict(
+@@ -600,7 +606,18 @@ class BackupConflict {
+     remote: asString(j['remote']),
+     localSize: asInt(j['localSize']),
+     remoteSize: asInt(j['remoteSize']),
++    localMd5: asString(j['localMd5']),
++    remoteMd5: asString(j['remoteMd5']),
++    encrypted: asBool(j['encrypted']),
+   );
++
++  /// 两边 MD5 一致（内容完全一样）。加密备份时云端存的是密文，和本机明文的
++  /// MD5 本来就不可能相等，所以加密时不提示。
++  bool get sameMd5 =>
++      !encrypted &&
++      localMd5.isNotEmpty &&
++      remoteMd5.isNotEmpty &&
++      localMd5.toLowerCase() == remoteMd5.toLowerCase();
+ }
+ 
+ /// 查重的一组重复文件。
+diff --git a/flutter/lib/design/shell.dart b/flutter/lib/design/shell.dart
+index 7010805..1f267bf 100644
+--- a/flutter/lib/design/shell.dart
++++ b/flutter/lib/design/shell.dart
+@@ -481,6 +481,7 @@ class _ConflictDialogState extends State<_ConflictDialog> {
+       _choices = List<int>.filled(req.conflicts.length, 1); // 默认跳过
+     }
+     final choices = _choices!;
++    final anySameMd5 = req.conflicts.any((f) => f.sameMd5);
+     return Positioned.fill(
+       child: Container(
+         color: Colors.black.withValues(alpha: 0.55),
+@@ -496,7 +497,8 @@ class _ConflictDialogState extends State<_ConflictDialog> {
+                   Text('备份冲突', style: BngType.title.copyWith(color: c.text)),
+                   const SizedBox(height: 6),
+                   Text(
+-                    '云端已有 ${req.conflicts.length} 个同名但内容不同的文件：覆盖=上传本机版本，跳过=保留云端版本。',
++                    '云端已有 ${req.conflicts.length} 个同名文件：覆盖=上传本机版本，跳过=保留云端版本。'
++                    '${anySameMd5 ? '标着「MD5 相同」的与云端内容完全一致。' : ''}',
+                     style: BngType.small.copyWith(color: c.muted),
+                   ),
+                   const SizedBox(height: BngSpace.md),
+@@ -507,6 +509,9 @@ class _ConflictDialogState extends State<_ConflictDialog> {
+                       separatorBuilder: (_, __) => const SizedBox(height: 6),
+                       itemBuilder: (context, i) {
+                         final f = req.conflicts[i];
++                        final md5 = f.localMd5.length > 8
++                            ? f.localMd5.substring(0, 8)
++                            : f.localMd5;
+                         return Container(
+                           padding: const EdgeInsets.all(BngSpace.md),
+                           decoration: BoxDecoration(
+@@ -529,6 +534,28 @@ class _ConflictDialogState extends State<_ConflictDialog> {
+                                       '本机 ${store.formatSize(f.localSize)} · 云端 ${store.formatSize(f.remoteSize)}',
+                                       style: BngType.tiny.copyWith(color: c.muted),
+                                     ),
++                                    if (f.sameMd5)
++                                      Padding(
++                                        padding: const EdgeInsets.only(top: 2),
++                                        child: Row(
++                                          mainAxisSize: MainAxisSize.min,
++                                          children: [
++                                            Icon(Icons.check_rounded,
++                                                size: 12, color: c.success),
++                                            const SizedBox(width: 3),
++                                            Flexible(
++                                              child: Text(
++                                                'MD5 相同（$md5…）',
++                                                maxLines: 1,
++                                                overflow:
++                                                    TextOverflow.ellipsis,
++                                                style: BngType.tiny.copyWith(
++                                                    color: c.success),
++                                              ),
++                                            ),
++                                          ],
++                                        ),
++                                      ),
+                                   ],
+                                 ),
+                               ),
+@@ -552,7 +579,7 @@ class _ConflictDialogState extends State<_ConflictDialog> {
+                           filled: false,
+                           onPressed: () => store.cancelConflicts()),
+                       const SizedBox(width: BngSpace.sm),
+-                      BngButton('开始上传',
++                      BngButton('保存并继续上传',
+                           onPressed: () =>
+                               store.answerConflicts(req.runId, choices)),
+                     ],
+diff --git a/flutter/test/backup_conflict_md5_test.dart b/flutter/test/backup_conflict_md5_test.dart
+new file mode 100644
+index 0000000..5475b61
+--- /dev/null
++++ b/flutter/test/backup_conflict_md5_test.dart
+@@ -0,0 +1,153 @@
++/// 备份冲突对话框的 MD5 提示：
++///
++/// - 云端与本地 MD5 相同（且不是加密备份）的那一行多一条绿色提示；
++/// - 至少一条相同时，顶部说明文字补一句「覆盖与跳过结果一样」；
++/// - 加密备份的 remoteMd5 是云端 `.gpg` 密文的哈希，不能拿来和本机明文比，
++///   所以即使两个字段恰好相等也不提示；
++/// - 主按钮现在叫「保存并继续上传」。
++import 'package:baidunetgo/core/models.dart';
++import 'package:baidunetgo/core/store.dart';
++import 'package:baidunetgo/design/shell.dart';
++import 'package:baidunetgo/design/tokens.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++AppStore makeStore() {
++  final store = AppStore()
++    ..booting = false
++    ..status = CoreStatus(phase: CorePhase.ready, version: 'test');
++  return store;
++}
++
++Widget wrap(Widget child, {Size size = const Size(430, 900)}) {
++  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
++  return MaterialApp(
++    theme: bngTheme.toThemeData(),
++    home: MediaQuery(
++      data: MediaQueryData(size: size),
++      child: Scaffold(body: child),
++    ),
++  );
++}
++
++/// 让布局真的按 430×900 排：只包 MediaQuery 的话测试画面还是默认的 800×600，
++/// 手机宽度下的溢出就测不出来。
++void usePhoneView(WidgetTester tester) {
++  tester.view.physicalSize = const Size(430, 900);
++  tester.view.devicePixelRatio = 1.0;
++  addTearDown(tester.view.reset);
++}
++
++void main() {
++  testWidgets('MD5 相同的冲突多一行绿色提示，不同的不提示', (tester) async {
++    usePhoneView(tester);
++    final store = makeStore()
++      ..conflictRequest = const ConflictRequest(1, [
++        BackupConflict(
++          rel: '照片/IMG_001.jpg',
++          localSize: 1234,
++          remoteSize: 1234,
++          localMd5: 'ab12cd34deadbeefdeadbeefdeadbeef',
++          // 后端给的小写，但比较不该区分大小写。
++          remoteMd5: 'AB12CD34DEADBEEFDEADBEEFDEADBEEF',
++        ),
++        BackupConflict(
++          rel: '照片/IMG_002.jpg',
++          localSize: 12,
++          remoteSize: 34,
++          localMd5: 'ab12cd34deadbeefdeadbeefdeadbeef',
++          remoteMd5: 'ffffffffffffffffffffffffffffffff',
++        ),
++        // 后端没算 MD5 的那条：不提示。
++        BackupConflict(rel: '照片/IMG_003.jpg', localSize: 1, remoteSize: 1),
++      ]);
++    await tester.pumpWidget(wrap(
++      ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => AppShell(store: store),
++      ),
++    ));
++    await tester.pump();
++
++    // 只有第一条（且带前 8 位哈希）出现提示，第二条、第三条都没有。
++    expect(find.textContaining('MD5 相同（ab12cd34'), findsOneWidget);
++    expect(find.textContaining('MD5 相同（'), findsOneWidget);
++    // 顶部说明补的那句只在有相同项时出现。
++    expect(find.textContaining('标着「MD5 相同」的与云端内容完全一致'), findsOneWidget);
++    // 按钮改名，旧文案不再有。
++    expect(find.text('保存并继续上传'), findsOneWidget);
++    expect(find.text('开始上传'), findsNothing);
++    // 430dp 宽下不能有 RenderFlex 溢出之类的异常，提示也不能把「覆盖/跳过」
++    // 分段挤出屏幕：提示文字整体落在分段左边。
++    expect(tester.takeException(), isNull);
++    final hintRect = tester.getRect(find.textContaining('MD5 相同（ab12cd34'));
++    final skipRect = tester.getRect(find.text('跳过').first);
++    expect(hintRect.right, lessThanOrEqualTo(skipRect.left));
++    expect(skipRect.right, lessThanOrEqualTo(430));
++    store.dispose();
++  });
++
++  testWidgets('加密备份即使两个 MD5 相等也不提示', (tester) async {
++    usePhoneView(tester);
++    final store = makeStore()
++      ..conflictRequest = const ConflictRequest(7, [
++        BackupConflict(
++          rel: '照片/IMG_004.jpg.gpg',
++          localSize: 999,
++          remoteSize: 999,
++          localMd5: 'ab12cd34deadbeefdeadbeefdeadbeef',
++          remoteMd5: 'ab12cd34deadbeefdeadbeefdeadbeef',
++          encrypted: true,
++        ),
++      ]);
++    await tester.pumpWidget(wrap(
++      ListenableBuilder(
++        listenable: store,
++        builder: (context, _) => AppShell(store: store),
++      ),
++    ));
++    await tester.pump();
++
++    expect(find.textContaining('MD5 相同'), findsNothing);
++    expect(find.textContaining('标着「MD5 相同」的与云端内容完全一致'), findsNothing);
++    // 对话框本身照常显示，按钮仍是新文案。
++    expect(find.text('备份冲突'), findsOneWidget);
++    expect(find.text('保存并继续上传'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++    store.dispose();
++  });
++
++  test('sameMd5 的判定忽略大小写、空哈希与加密', () {
++    const same = BackupConflict(
++      localMd5: 'AbCdEf0123456789',
++      remoteMd5: 'abcdef0123456789',
++    );
++    expect(same.sameMd5, isTrue);
++    expect(
++      const BackupConflict(localMd5: 'aa', remoteMd5: 'bb').sameMd5,
++      isFalse,
++    );
++    expect(
++      const BackupConflict(localMd5: 'aa', remoteMd5: '').sameMd5,
++      isFalse,
++    );
++    expect(const BackupConflict(localMd5: 'aa', remoteMd5: 'aa').sameMd5, isTrue);
++    expect(
++      const BackupConflict(
++        localMd5: 'aa',
++        remoteMd5: 'aa',
++        encrypted: true,
++      ).sameMd5,
++      isFalse,
++    );
++    final fromJson = BackupConflict.fromJson(const {
++      'rel': 'a.jpg',
++      'localMd5': 'ab12cd34',
++      'remoteMd5': 'ab12cd34',
++    });
++    expect(fromJson.localMd5, 'ab12cd34');
++    expect(fromJson.remoteMd5, 'ab12cd34');
++    expect(fromJson.encrypted, isFalse);
++    expect(fromJson.sameMd5, isTrue);
++  });
++}
+diff --git a/internal/service/backup.go b/internal/service/backup.go
+index 21c640e..c1fdc9c 100644
+--- a/internal/service/backup.go
++++ b/internal/service/backup.go
+@@ -540,6 +540,7 @@ func (s *Service) askConflicts(ctx context.Context, runID uint64, cs []backup.Co
+ 			Local: c.Local, Remote: c.Remote, Rel: c.Rel, Folder: c.Folder,
+ 			LocalSize: c.LocalSize, RemoteSize: c.RemoteSize,
+ 			LocalMod: now(c.LocalModTime), RemoteMod: now(c.RemoteModTime),
++			LocalMD5: c.LocalMD5, RemoteMD5: c.RemoteMD5, Encrypted: c.Encrypted,
+ 		})
+ 	}
+ 	b.mu.Unlock()
+@@ -565,6 +566,12 @@ type Conflict struct {
+ 	RemoteSize int64  `json:"remoteSize"`
+ 	LocalMod   string `json:"localMod,omitempty"`
+ 	RemoteMod  string `json:"remoteMod,omitempty"`
++	// The two MD5s let the UI say when the copies are in fact identical: an
++	// encrypted run's RemoteMD5 is the ciphertext's, so it cannot match the
++	// plaintext's, and Encrypted tells the UI not to claim otherwise.
++	LocalMD5  string `json:"localMd5,omitempty"`
++	RemoteMD5 string `json:"remoteMd5,omitempty"`
++	Encrypted bool   `json:"encrypted,omitempty"`
+ }
+ 
+ // ResolveBackupConflicts answers the run's conflict question.
