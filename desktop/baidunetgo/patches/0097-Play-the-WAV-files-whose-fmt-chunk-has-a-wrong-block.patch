@@ -1,0 +1,376 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 12 Dec 2026 14:38:14 +0800
+Subject: [PATCH] =?UTF-8?q?Play=20the=20WAV=20files=20whose=20fmt=20chunk?=
+ =?UTF-8?q?=20has=20a=20wrong=20blockAlign:=20some=20broadcast,=20recorder?=
+ =?UTF-8?q?=20and=20trimming=20tools=20write=20blockAlign=20as=202=20for?=
+ =?UTF-8?q?=2016-bit=20stereo=20(the=20same=20chunk's=20byteRate=20says=20?=
+ =?UTF-8?q?4),=20which=20strict=20readers=20reject=20=E2=80=94=20Media3's?=
+ =?UTF-8?q?=20WavExtractor=20fails=20with=20"Expected=20block=20size:=204;?=
+ =?UTF-8?q?=20got:=202"=20and=20ExoPlayer=20then=20shows=20Source=20error?=
+ =?UTF-8?q?=20/=20ERROR=5FCODE=5FPARSING=5FCONTAINER=5FMALFORMED=20?=
+ =?UTF-8?q?=E2=80=94=20while=20players=20that=20ignore=20the=20field=20pla?=
+ =?UTF-8?q?y=20them,=20so=20the=20loopback=20stream=20server=20now=20rewri?=
+ =?UTF-8?q?tes=20just=20that=20one=20field=20from=20channels=20=C3=97=20bi?=
+ =?UTF-8?q?tsPerSample=20/=208=20on=20the=20first=20chunk=20(the=20netdisk?=
+ =?UTF-8?q?=20file=20is=20untouched=20and=20the=20length=20unchanged)=20fo?=
+ =?UTF-8?q?r=20PCM,=20IEEE=20float=20and=20WAVE=5FFORMAT=5FEXTENSIBLE=20on?=
+ =?UTF-8?q?ly,=20leaving=20ADPCM's=20codec-defined=20blockAlign=20alone,?=
+ =?UTF-8?q?=20with=20unit=20and=20end-to-end=20tests=20for=20the=20repaire?=
+ =?UTF-8?q?d=20field,=20good=20files,=20non-WAV=20content=20and=20a=20JUNK?=
+ =?UTF-8?q?=20chunk=20before=20fmt.?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CHANGELOG.md                   |  11 ++
+ docs/FLUTTER.md                |  10 +-
+ internal/stream/stream.go      |  12 ++-
+ internal/stream/wavfix.go      |  75 ++++++++++++++
+ internal/stream/wavfix_test.go | 182 +++++++++++++++++++++++++++++++++
+ 5 files changed, 288 insertions(+), 2 deletions(-)
+ create mode 100644 internal/stream/wavfix.go
+ create mode 100644 internal/stream/wavfix_test.go
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 666e67b..df40cec 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -164,6 +164,17 @@
+ 
+ ### 修复
+ 
++- 修复部分 WAV 无法在应用内播放（ExoPlayer 报 `Source error
++  （ERROR_CODE_PARSING_CONTAINER_MALFORMED）`）：有些广播系统、录音设备与剪辑工具
++  写出的 WAV 在 `fmt ` 块里把 `blockAlign`（一帧的字节数）写错——16 bit 立体声应为
++  4 却写成 2（同块的 `byteRate` 反而是按 4 算的）——VLC、系统播放器会忽略这个字段，
++  而 Media3 的 `WavExtractor` 严格校验后判为 malformed（日志里是
++  `Expected block size: 4; got: 2`）。回环流服务器现在在发出第一块时按
++  `channels × bitsPerSample / 8` 把这一个字段改对，网盘上的文件不动、长度也不变，
++  只处理 PCM / IEEE float / WAVE_FORMAT_EXTENSIBLE（ADPCM 等格式的 `blockAlign`
++  是编码器自己的包长，不改），这类 WAV 与正常 WAV 一样可以直接播放，顶栏、进度与
++  「用系统播放器打开」都不变。新增 `internal/stream` 的单元与端到端测试（改对字段、
++  正常文件不动、非 WAV 不动、`JUNK` 在 `fmt` 前面也能找到字段）。
+ - 修复（Flutter）安卓手机上查重页的 MD5 展示错位：每个重复组的表头原先把折叠
+   箭头、「N 份相同内容 · 大小」、可省 chip 和 32 位 MD5 硬排在同一行、末尾再
+   用 `Spacer` 顶开，430 dp 及更窄的屏幕根本放不下——整行横向溢出（实测 430 宽
+diff --git a/docs/FLUTTER.md b/docs/FLUTTER.md
+index ab4b48e..2578080 100644
+--- a/docs/FLUTTER.md
++++ b/docs/FLUTTER.md
+@@ -569,7 +569,15 @@ CMake 会把它装进 bundle 的 `lib/`。
+   行）。
+   桌面（非 Android）没有内嵌播放器：音频播放页与视频页一样回退到
+   `openExternalPlayer`（mpv / VLC / 系统默认），也就没有常驻顶栏——那条顶栏只
+-  在 Android 的播放会话存在时出现。真正「应用不在前台也继续播」还需要 Android
++  在 Android 的播放会话存在时出现。
++  个别广播系统、录音设备和剪辑工具写出的 WAV 在 `fmt ` 块里把 `blockAlign`（一帧
++  的字节数）写错：16 bit 立体声应当是 4，文件里却是 2（同一块的 `byteRate` 反而是
++  按 4 算的）。VLC、系统播放器等会忽略这个字段照常播放，而 Media3 的 `WavExtractor`
++  严格校验，报 `Expected block size: 4; got: 2`，ExoPlayer 便显示
++  `ERROR_CODE_PARSING_CONTAINER_MALFORMED`。回环流服务器在发送第一块时按
++  `channels × bitsPerSample / 8` 把这一个字段改对（**网盘上的文件不动、长度不变**，
++  只有 PCM、IEEE float 与 WAVE_FORMAT_EXTENSIBLE 会改；ADPCM 等格式的 `blockAlign`
++  是编码器自己的包长，不碰），所以这类 WAV 也能直接播放。真正「应用不在前台也继续播」还需要 Android
+   前台服务，这一版没做（见下面的「尚未补齐」）。
+ - 桌面端快捷键（文件页）：`Ctrl/Cmd+A` 全选、`Esc` 取消选择/关闭搜索、
+   `Delete/Backspace` 移到回收站、`F2` 重命名、`Enter` 打开、`Space` 预览、
+diff --git a/internal/stream/stream.go b/internal/stream/stream.go
+index c440875..9f602e6 100644
+--- a/internal/stream/stream.go
++++ b/internal/stream/stream.go
+@@ -227,13 +227,23 @@ func (s *Server) copy(ctx context.Context, w io.Writer, f *file, start, end int6
+ 	for range ahead {
+ 		launch()
+ 	}
++	first := start == 0
+ 	for len(slots) > 0 {
+ 		res := <-slots[0]
+ 		slots = slots[1:]
+ 		if res.err != nil {
+ 			return
+ 		}
+-		if _, err := w.Write(res.data); err != nil {
++		data := res.data
++		// The first chunk carries the header: a WAV whose blockAlign was
++		// written wrong is fixed there, so strict players (Media3's
++		// WavExtractor says "Expected block size…") can play it. Nothing
++		// is written to the netdisk and the length stays the same.
++		if first {
++			data = fixWAVHeader(data, f.name)
++			first = false
++		}
++		if _, err := w.Write(data); err != nil {
+ 			return
+ 		}
+ 		launch()
+diff --git a/internal/stream/wavfix.go b/internal/stream/wavfix.go
+new file mode 100644
+index 0000000..50e1b8b
+--- /dev/null
++++ b/internal/stream/wavfix.go
+@@ -0,0 +1,75 @@
++package stream
++
++import (
++	"encoding/binary"
++	"path"
++	"strings"
++)
++
++// fixWAVHeader repairs the one inconsistency some WAV encoders leave in their
++// `fmt ` chunk: a blockAlign (bytes a frame) that does not match
++// channels × bitsPerSample / 8, even though the same chunk's byteRate is
++// computed as if it did. Strict readers reject such a file as a malformed
++// container — Media3's WavExtractor says "Expected block size: 4; got: 2" and
++// ExoPlayer then reports ERROR_CODE_PARSING_CONTAINER_MALFORMED — while most
++// players ignore the field and play it fine.
++//
++// The loopback server rewrites that one field on the way out (the file on the
++// netdisk is never touched, and the length does not change), so a phone can
++// play a recording that a broadcast system, an older encoder or a trimming
++// tool wrote this way. Only PCM, IEEE float and WAVE_FORMAT_EXTENSIBLE files
++// are touched: other formats' blockAlign (ADPCM's, say) is a codec's own
++// packet size, not channels × bits / 8.
++//
++// data is the first chunk of the file, header included; it is returned as is
++// when nothing needs fixing, otherwise a fixed copy is returned.
++func fixWAVHeader(data []byte, name string) []byte {
++	if !strings.EqualFold(path.Ext(name), ".wav") {
++		return data
++	}
++	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
++		return data
++	}
++	for off := 12; off+8 <= len(data); {
++		id := string(data[off : off+4])
++		size := int64(binary.LittleEndian.Uint32(data[off+4 : off+8]))
++		body := off + 8
++		switch id {
++		case "fmt ":
++			if size < 16 || body+16 > len(data) {
++				return data
++			}
++			format := binary.LittleEndian.Uint16(data[body:])
++			channels := int(binary.LittleEndian.Uint16(data[body+2:]))
++			bits := int(binary.LittleEndian.Uint16(data[body+14:]))
++			blockAlign := binary.LittleEndian.Uint16(data[body+12:])
++			// 1 = PCM, 3 = IEEE float, 0xFFFE = WAVE_FORMAT_EXTENSIBLE
++			// (whose own sub-format is PCM or float in practice).
++			if format != 1 && format != 3 && format != 0xFFFE {
++				return data
++			}
++			if channels < 1 || channels > 8 || (bits != 8 && bits != 16 && bits != 24 && bits != 32) {
++				return data
++			}
++			want := channels * bits / 8
++			if int(blockAlign) == want {
++				return data
++			}
++			out := make([]byte, len(data))
++			copy(out, data)
++			binary.LittleEndian.PutUint16(out[body+12:], uint16(want))
++			return out
++		case "data":
++			// No `fmt ` before the samples: nothing safe to correct.
++			return data
++		}
++		if size < 0 {
++			return data
++		}
++		off = body + int(size)
++		if size%2 == 1 {
++			off++ // chunks are word aligned
++		}
++	}
++	return data
++}
+diff --git a/internal/stream/wavfix_test.go b/internal/stream/wavfix_test.go
+new file mode 100644
+index 0000000..2ac19c3
+--- /dev/null
++++ b/internal/stream/wavfix_test.go
+@@ -0,0 +1,182 @@
++package stream
++
++import (
++	"bytes"
++	"encoding/binary"
++	"io"
++	"math/rand"
++	"net/http"
++	"testing"
++
++	"github.com/pengstem/baidunetgo/internal/baidu"
++	"github.com/pengstem/baidunetgo/internal/fakepan"
++)
++
++// wavBytes builds a one second PCM WAV with the given fmt fields and blockAlign
++// as written (which may be the wrong value a broken encoder leaves).
++func wavBytes(format, channels, bits, blockAlign uint16) []byte {
++	const rate = 48000
++	dataSize := uint32(rate * 1)
++	var b bytes.Buffer
++	write := func(v any) { binary.Write(&b, binary.LittleEndian, v) }
++	b.WriteString("RIFF")
++	write(uint32(36 + dataSize))
++	b.WriteString("WAVE")
++	b.WriteString("fmt ")
++	write(uint32(16))
++	write(format)
++	write(channels)
++	write(uint32(rate))
++	write(uint32(rate * 2))
++	write(blockAlign)
++	write(bits)
++	b.WriteString("data")
++	write(dataSize)
++	payload := make([]byte, dataSize)
++	rand.New(rand.NewSource(3)).Read(payload)
++	b.Write(payload)
++	return b.Bytes()
++}
++
++func blockAlignAt(t *testing.T, data []byte) uint16 {
++	t.Helper()
++	// The fixture's fmt chunk starts at 12 and its blockAlign is the sixth
++	// 16-bit field of its body.
++	if len(data) < 36 {
++		t.Fatalf("file too short: %d bytes", len(data))
++	}
++	return binary.LittleEndian.Uint16(data[32:34])
++}
++
++func TestFixWAVHeaderRepairsBlockAlign(t *testing.T) {
++	broken := wavBytes(1, 2, 16, 2) // stereo 16-bit written with blockAlign 2
++	if got := blockAlignAt(t, broken); got != 2 {
++		t.Fatalf("fixture blockAlign = %d, want 2", got)
++	}
++	fixed := fixWAVHeader(broken, "/音乐/广播.wav")
++	if got := blockAlignAt(t, fixed); got != 4 {
++		t.Errorf("fixed blockAlign = %d, want 4", got)
++	}
++	if len(fixed) != len(broken) {
++		t.Errorf("length changed: %d -> %d", len(broken), len(fixed))
++	}
++	want := append([]byte(nil), broken...)
++	binary.LittleEndian.PutUint16(want[32:34], 4)
++	if !bytes.Equal(fixed, want) {
++		t.Error("bytes other than blockAlign changed")
++	}
++	if &fixed[0] == &broken[0] {
++		t.Error("the caller's buffer was modified in place")
++	}
++}
++
++func TestFixWAVHeaderLeavesGoodFilesAlone(t *testing.T) {
++	cases := []struct {
++		name string
++		data []byte
++	}{
++		{"already right", wavBytes(1, 2, 16, 4)},
++		{"mono 8-bit", wavBytes(1, 1, 8, 1)},
++		{"24-bit stereo", wavBytes(1, 2, 24, 6)},
++		{"float stereo", wavBytes(3, 2, 32, 8)},
++		// ADPCM's blockAlign is the codec's packet size, not channels ×
++		// bits / 8: 256 is legal and must not be "corrected".
++		{"ima adpcm", wavBytes(0x11, 1, 4, 256)},
++		{"not a wav", []byte("RIFF....WAVEfmt not really")},
++		{"mp3 name", wavBytes(1, 2, 16, 2)},
++	}
++	for _, tc := range cases {
++		name := "/音乐/a.wav"
++		if tc.name == "mp3 name" {
++			name = "/音乐/a.mp3"
++		}
++		got := fixWAVHeader(tc.data, name)
++		if len(got) != len(tc.data) || !bytes.Equal(got, tc.data) {
++			t.Errorf("%s: header was rewritten", tc.name)
++		}
++	}
++}
++
++// TestFixWAVHeaderSkipsLeadingChunks covers encoders that put a JUNK or fact
++// chunk before fmt: the field is still found by walking the chunk list.
++func TestFixWAVHeaderSkipsLeadingChunks(t *testing.T) {
++	const rate = 48000
++	dataSize := uint32(rate)
++	var b bytes.Buffer
++	write := func(v any) { binary.Write(&b, binary.LittleEndian, v) }
++	b.WriteString("RIFF")
++	write(uint32(4 + 16 + 8 + 36 + dataSize))
++	b.WriteString("WAVE")
++	b.WriteString("JUNK")
++	write(uint32(4))
++	b.WriteString("abcd")
++	b.WriteString("fmt ")
++	write(uint32(16))
++	write(uint16(1))
++	write(uint16(2))
++	write(uint32(rate))
++	write(uint32(rate))
++	write(uint16(2)) // wrong blockAlign
++	write(uint16(16))
++	b.WriteString("data")
++	write(dataSize)
++	b.Write(make([]byte, dataSize))
++
++	fixed := fixWAVHeader(b.Bytes(), "x.wav")
++	if got := binary.LittleEndian.Uint16(fixed[44:46]); got != 4 {
++		t.Errorf("blockAlign = %d, want 4", got)
++	}
++}
++
++// TestServerServesFixedWAV checks the correction end to end through the
++// loopback server: a broken WAV plays, a .wav-named file that is not a WAV is
++// passed through untouched, and the length and rest of the bytes stay exact.
++func TestServerServesFixedWAV(t *testing.T) {
++	broken := wavBytes(1, 2, 16, 2)
++	other := []byte("not a wave at all")
++	srv := fakepan.New()
++	defer srv.Close()
++	srv.Add(fakepan.Node{Path: "/音乐/广播.wav", Data: broken, Category: 2})
++	srv.Add(fakepan.Node{Path: "/音乐/假.wav", Data: other, Category: 2})
++	c := baidu.OpenAt(baidu.Credentials{BDUSS: "x", UID: 1}, srv.URL)
++	s, err := Start(c, baidu.Expired)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++
++	get := func(u, rng string) []byte {
++		req, _ := http.NewRequest("GET", u, nil)
++		if rng != "" {
++			req.Header.Set("Range", rng)
++		}
++		resp, err := http.DefaultClient.Do(req)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer resp.Body.Close()
++		data, err := io.ReadAll(resp.Body)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return data
++	}
++
++	for _, rng := range []string{"", "bytes=0-"} {
++		got := get(s.URL("/音乐/广播.wav", int64(len(broken))), rng)
++		if len(got) != len(broken) {
++			t.Fatalf("range %q: %d bytes, want %d", rng, len(got), len(broken))
++		}
++		if !bytes.Equal(got[36:], broken[36:]) {
++			t.Errorf("range %q: samples differ", rng)
++		}
++		if align := binary.LittleEndian.Uint16(got[32:34]); align != 4 {
++			t.Errorf("range %q: served blockAlign = %d, want 4", rng, align)
++		}
++	}
++
++	got := get(s.URL("/音乐/假.wav", int64(len(other))), "")
++	if !bytes.Equal(got, other) {
++		t.Errorf("a non-WAV file under a .wav name was changed: %q", got)
++	}
++}
