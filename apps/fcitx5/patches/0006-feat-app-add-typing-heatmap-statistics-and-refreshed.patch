@@ -839,7 +839,7 @@ index 00000000..63d1cafa
 +    null
 +}
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
-index f18e3f7d..5c7c0b43 100644
+index 697d1d39..0040f5fa 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt
 @@ -61,6 +61,7 @@ import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -850,15 +850,15 @@ index f18e3f7d..5c7c0b43 100644
  import org.fcitx.fcitx5.android.data.theme.Theme
  import org.fcitx.fcitx5.android.data.theme.ThemeManager
  import org.fcitx.fcitx5.android.input.cursor.CursorRange
-@@ -224,6 +225,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -223,6 +224,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
              }
          }
          super.onCreate()
 +        TypingStatsManager.init(this)
          decorView = window.window!!.decorView
          contentView = decorView.findViewById(android.R.id.content)
-         lastKnownConfig = resources.configuration
-@@ -287,6 +289,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+         /**
+@@ -290,6 +292,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                      val keyCode = it.sym.keyCode
                      if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
                          // recognized keyCode
@@ -871,7 +871,7 @@ index f18e3f7d..5c7c0b43 100644
                          val eventTime = SystemClock.uptimeMillis()
                          if (it.up) {
                              sendUpKeyEvent(eventTime, keyCode, it.states.metaState)
-@@ -339,6 +347,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -342,6 +350,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
  
      private fun handleDeleteSurrounding(before: Int, after: Int) {
          val ic = currentInputConnection ?: return
@@ -882,7 +882,7 @@ index f18e3f7d..5c7c0b43 100644
          if (before > 0) {
              selection.predictOffset(-before)
          }
-@@ -350,6 +362,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -353,6 +365,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      }
  
      private fun handleBackspaceKey() {
@@ -890,7 +890,7 @@ index f18e3f7d..5c7c0b43 100644
          val lastSelection = selection.latest
          if (lastSelection.isNotEmpty()) {
              selection.predict(lastSelection.start)
-@@ -422,6 +435,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -425,6 +438,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
  
      fun commitText(text: String, cursor: Int = -1) {
          val ic = currentInputConnection ?: return
@@ -898,7 +898,7 @@ index f18e3f7d..5c7c0b43 100644
          // when composing text equals commit content, finish composing text as-is
          if (composing.isNotEmpty() && composingText.toString() == text) {
              val c = if (cursor == -1) text.length else cursor
-@@ -488,10 +502,59 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -491,10 +505,59 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      fun deleteSelection() {
          val lastSelection = selection.latest
          if (lastSelection.isEmpty()) return
@@ -958,7 +958,7 @@ index f18e3f7d..5c7c0b43 100644
      fun sendCombinationKeyEvents(
          keyEventCode: Int,
          alt: Boolean = false,
-@@ -1065,6 +1128,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -1068,6 +1131,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
  
      override fun onFinishInput() {
          Timber.d("onFinishInput")
@@ -966,7 +966,7 @@ index f18e3f7d..5c7c0b43 100644
          postFcitxJob {
              focus(false)
          }
-@@ -1084,6 +1148,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
+@@ -1087,6 +1151,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      }
  
      override fun onDestroy() {
