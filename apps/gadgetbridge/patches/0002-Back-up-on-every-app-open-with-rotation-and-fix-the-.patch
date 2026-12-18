@@ -18,7 +18,6 @@ Auto-export fixes:
 - ZipBackupExportJob exports into a temporary file, validates it, and only then writes the target, deleting the partial target if the copy fails.
 - The zip auto-export location picker now picks a directory, so its runs are timestamped and rotated too.
 - A periodic export that starts while the app-open backup is writing now waits for it instead of reporting a failed export; a missing or revoked folder grant falls back to the app's own backup directory.
-- Existing grants are persisted with write access when a provider rejects read+write, and new SAF documents are written with a mode providers accept.
 
 Material 3 settings screen:
 - New OnOpenBackupSettingsActivity with an MD3 preference screen (switch, folder picker, retention list, run now, clean now, status), reachable from Settings > Automations and indexed for settings search.
@@ -27,8 +26,8 @@ Material 3 settings screen:
  app/src/main/AndroidManifest.xml              |   4 +
  .../activities/ControlCenterv2.java           |   6 +
  .../activities/SettingsActivity.java          |   3 +
- .../AbstractAutoExportSettingsFragment.kt     |  54 ++-
- .../OnOpenBackupSettingsActivity.kt           | 286 ++++++++++++
+ .../AbstractAutoExportSettingsFragment.kt     |  32 +
+ .../OnOpenBackupSettingsActivity.kt           | 291 +++++++++++++
  .../activities/welcome/WelcomeActivity.java   |   5 +
  .../gadgetbridge/util/PeriodicExporter.kt     |  17 +-
  .../util/backup/AbstractZipBackupJob.java     |   7 +
@@ -43,7 +42,7 @@ Material 3 settings screen:
  app/src/main/res/xml/automations_settings.xml |   8 +
  .../main/res/xml/on_open_backup_settings.xml  |  70 +++
  .../util/backup/OnOpenBackupRetentionTest.kt  | 154 ++++++
- 19 files changed, 1929 insertions(+), 23 deletions(-)
+ 19 files changed, 1911 insertions(+), 24 deletions(-)
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/backup/BackupRetention.kt
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/backup/BackupStorage.kt
@@ -56,7 +55,7 @@ diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index 8d93228d14..bd85c56272 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -245,6 +245,10 @@
+@@ -243,6 +243,10 @@
              android:name=".activities.automations.AutoExportFitSettingsActivity"
              android:label="@string/pref_header_auto_export_fit"
              android:parentActivityName=".activities.SettingsActivity" />
@@ -113,7 +112,7 @@ index 0d043853fa..0ce31e737d 100644
                  index(R.xml.internethelper_preferences, R.string.prefs_internet_helper_title);
  
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
-index 5bb5f45d79..d3bdc1e636 100644
+index b732fc620a..610f11bbb6 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 @@ -38,6 +38,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.DateTimeUtils
@@ -124,41 +123,7 @@ index 5bb5f45d79..d3bdc1e636 100644
  import org.slf4j.Logger
  import org.slf4j.LoggerFactory
  import java.util.Date
-@@ -73,10 +74,30 @@ abstract class AbstractAutoExportSettingsFragment(
-                 LOG.error("Got no uri")
-                 return@registerForActivityResult
-             }
--            requireContext().contentResolver.takePersistableUriPermission(
--                uri,
-+            // The zip exporter picks a directory, so that every run can write a new timestamped
-+            // file and the retention can prune the old ones. The others pick a single file.
-+            val permissionFlags = if (picksBackupDirectory()) {
-+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-+            } else {
-                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION
--            )
-+            }
-+            try {
-+                requireContext().contentResolver.takePersistableUriPermission(uri, permissionFlags)
-+            } catch (e: SecurityException) {
-+                // A tree provider may grant write access without read access, in which case taking
-+                // both flags fails as a whole. Retry with write access only before giving up;
-+                // otherwise the location is stored but cannot be used after the app restarts.
-+                val writeFlag = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-+                if (permissionFlags != writeFlag) {
-+                    try {
-+                        requireContext().contentResolver.takePersistableUriPermission(uri, writeFlag)
-+                    } catch (writeError: SecurityException) {
-+                        LOG.warn("Failed to take the persistable uri permission for {}", uri, writeError)
-+                    }
-+                } else {
-+                    LOG.warn("Failed to take the persistable uri permission for {}", uri, e)
-+                }
-+            }
-             gbPrefs.preferences.edit {
-                 putString(prefKeyLocation, uri.toString())
-             }
-@@ -92,12 +113,21 @@ abstract class AbstractAutoExportSettingsFragment(
+@@ -106,16 +107,21 @@ abstract class AbstractAutoExportSettingsFragment(
          val prefExportLocation = findPreference<Preference>(prefKeyLocation)
          if (prefExportLocation != null) {
              prefExportLocation.setOnPreferenceClickListener {
@@ -166,7 +131,11 @@ index 5bb5f45d79..d3bdc1e636 100644
 -                i.type = exporter.getFileMimeType()
 -                i.addCategory(Intent.CATEGORY_OPENABLE)
 -                i.putExtra(Intent.EXTRA_TITLE, "Gadgetbridge.${exporter.getFileExtension()}")
--                i.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+-                i.addFlags(
+-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+-                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+-                )
                  val title: String = requireContext().applicationContext.getString(R.string.choose_auto_export_location)
 +                val chooseFlags = Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
 +                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -185,7 +154,7 @@ index 5bb5f45d79..d3bdc1e636 100644
                  exportLocationPicker.launch(Intent.createChooser(i, title))
  
                  true
-@@ -147,6 +177,14 @@ abstract class AbstractAutoExportSettingsFragment(
+@@ -147,6 +153,14 @@ abstract class AbstractAutoExportSettingsFragment(
          }
      }
  
@@ -202,10 +171,10 @@ index 5bb5f45d79..d3bdc1e636 100644
       */
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt
 new file mode 100644
-index 0000000000..9e473cb15a
+index 0000000000..7c1a2cd627
 --- /dev/null
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,291 @@
 +/*  Copyright (C) 2026 Gadgetbridge contributors
 +
 +    This file is part of Gadgetbridge.
@@ -295,8 +264,9 @@ index 0000000000..9e473cb15a
 +            }
 +
 +            /**
-+             * The user picked a backup folder. Persist the read/write grant so that the backup can
-+             * still write there after the app is restarted.
++             * The user picked a backup folder. Persist the read/write grant through the shared
++             * helper, so it follows the same rules as the auto-export location pickers and releases
++             * the grant for the previous folder.
 +             */
 +            private fun onBackupFolderPicked(uri: Uri?) {
 +                if (uri == null) {
@@ -304,18 +274,22 @@ index 0000000000..9e473cb15a
 +                    return
 +                }
 +
-+                try {
-+                    requireContext().contentResolver.takePersistableUriPermission(
-+                        uri,
-+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
++                val updated = UriUtils.updatePersistableUriPermission(
++                    context = requireContext(),
++                    oldUriString = OnOpenBackupPrefs.location(),
++                    newUri = uri,
++                )
++                if (updated) {
++                    OnOpenBackupPrefs.setLocation(uri.toString())
++                } else {
++                    GB.toast(
++                        requireContext(),
++                        getString(R.string.auto_export_invalid_location, uri.toString()),
++                        Toast.LENGTH_LONG,
++                        GB.ERROR
 +                    )
-+                } catch (e: SecurityException) {
-+                    // Some document providers do not support persistable grants, the location is
-+                    // still stored so that the user does not lose the selection
-+                    LOG.warn("Failed to take persistable uri permission for {}", uri, e)
 +                }
 +
-+                OnOpenBackupPrefs.setLocation(uri.toString())
 +                updateSummaries()
 +            }
 +
@@ -2006,10 +1980,10 @@ index 441e786b29..96f967290b 100644
  
      override fun onProgress(progress: Int, message: String?) {
 diff --git a/app/src/main/res/values/arrays.xml b/app/src/main/res/values/arrays.xml
-index d80f95f050..01a50d760d 100644
+index 20ab773966..d52533a5fc 100644
 --- a/app/src/main/res/values/arrays.xml
 +++ b/app/src/main/res/values/arrays.xml
-@@ -5412,4 +5412,19 @@
+@@ -5394,4 +5394,19 @@
          <item>repebble</item>
      </string-array>
  
@@ -2030,10 +2004,10 @@ index d80f95f050..01a50d760d 100644
 +
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index bd25eb30c3..fb39472eec 100644
+index ebb74e14ea..bbe2544d99 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -6946,4 +6946,23 @@ The result is the average of all the measurements.</string>
+@@ -6935,4 +6935,23 @@ The result is the average of all the measurements.</string>
      <string name="magic_touch_head_init_title">Massage head init</string>
      <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
      <string name="magic_touch_turn_on_first">Turn the massager on first</string>
