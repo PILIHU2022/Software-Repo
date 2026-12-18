@@ -52,11 +52,11 @@ code.
 | --- | --- | --- | --- | --- |
 | RecurringExpenseTracker | [DennisBauer/RecurringExpenseTracker](https://github.com/DennisBauer/RecurringExpenseTracker) (`main`) | `e03fadf` | 21 | `0.21.5-patchwork` (6917, arm64-v8a) |
 | ScreenTime | [Atharok/ScreenTime](https://gitlab.com/Atharok/ScreenTime) (`main`) | `ec95b22` | 11 | `1.4.2-patchwork` (1405, arm64-v8a) |
-| Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `eb5b5021` | 17 | `0.1.3-patchwork` (11207, arm64-v8a) |
-| BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `9111cae` | 5 | `3.30-patchwork` (25807204, arm64-v8a) |
-| Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `c4d3372` | 9 | `2026.11.1-patchwork` (25709, arm64-v8a) |
-| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `3a45260` | 97 | `0.10.0.97` — upstream `0.10.0` + 97 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
-| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `3a45260` | 97 | `0.10.0-patchwork.<n>` (100097<n> — base 1000 × 100 + 97 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
+| Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `d9b7dc82` | 17 | `0.1.3-patchwork` (11210, arm64-v8a) |
+| BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `73e4b6f` | 4 | `3.31-patchwork` (26012808, arm64-v8a) |
+| Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `5bbc9c3` | 9 | `2026.11.1-patchwork` (25711, arm64-v8a) |
+| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `3a45260` | 80 | `0.10.0.80` — upstream `0.10.0` + 80 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
+| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `3a45260` | 80 | `0.8.4-patchwork.<n>` (80480<n> — base 804 × 100 + 80 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
 | DataArk | *in-tree* — source at [`dataark/`](dataark/) (no upstream; GPL-3.0, icon from [Android-DataBackup](https://github.com/XayahSuSuSu/Android-DataBackup)) | — | — | `1.0.0` — full source committed, not a patch queue; CI is dormant (see below) |
 
@@ -497,9 +497,9 @@ runtime to one architecture.
 as the revision (there is no `apps/<app>/` directory to count commits in):
 
 ```
-base number = 1000 × 100 + patch count       (83 patches -> 100083)
-versionCode = base number × 1000 + build sequence   (-> 100083001, 100083002, …)
-versionName = "<upstream versionName>-patchwork.<n>"  (0.10.0 -> "0.10.0-patchwork.2")
+base number = 804 × 100 + patch count        (80 patches -> 80480)
+versionCode = base number × 1000 + build sequence   (-> 80480001, 80480002, …)
+versionName = "<upstream versionName>-patchwork.<n>"  (0.8.4 -> "0.8.4-patchwork.2")
 ```
 
 The base number is the queue's identity and keeps the old formula, so the
@@ -516,7 +516,7 @@ the one key; `build-info.txt` records `signer_sha256` for every build.
 `scripts/build-baidunetgo-android.sh` rewrites `android/app/build.gradle.kts`
 in the prepared tree before the Gradle build, the same file-rewrite approach
 `build-app.sh` uses, and rejects patch counts above 99 like every other app
-here. The desktop build's own scheme (`0.9.1` + `.<patch count>` = `0.9.1.56`)
+here. The desktop build's own scheme (`0.10.0` + `.<patch count>` = `0.10.0.80`)
 is unchanged.
 
 ## Repository layout

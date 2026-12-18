@@ -1060,7 +1060,7 @@ index 0000000..b495f69
 +    )
 +}
 diff --git a/app/src/main/java/com/chiller3/basicsync/syncthing/SyncthingService.kt b/app/src/main/java/com/chiller3/basicsync/syncthing/SyncthingService.kt
-index 4b64a89..c0a76a6 100644
+index 9d6c84b..03fea05 100644
 --- a/app/src/main/java/com/chiller3/basicsync/syncthing/SyncthingService.kt
 +++ b/app/src/main/java/com/chiller3/basicsync/syncthing/SyncthingService.kt
 @@ -329,11 +329,44 @@ class SyncthingService : Service(), SyncthingStatusReceiver, DeviceStateListener
@@ -1167,7 +1167,7 @@ index 4b64a89..c0a76a6 100644
 +                    ))
                  }
  
-                 for ((child, parent) in saf) {
+                 for ([child, parent] in saf) {
 @@ -397,7 +445,20 @@ class SyncthingService : Service(), SyncthingStatusReceiver, DeviceStateListener
                          SyncthingSafClient.getNarrowestDocumentId(parent),
                      )

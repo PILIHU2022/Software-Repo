@@ -18,7 +18,7 @@ builds, which keep their existing behavior.
  1 file changed, 18 insertions(+), 4 deletions(-)
 
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 6356171..2d184e8 100644
+index e42b54b..cdac343 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -109,8 +109,16 @@ fun getVersionName(git: Git, triple: VersionTriple): String {
@@ -51,7 +51,7 @@ index 6356171..2d184e8 100644
  val isWindows = DefaultNativePlatform.getCurrentOperatingSystem().isWindows
  val exeExt = if (isWindows) ".exe" else ""
  
-@@ -197,7 +209,7 @@ android {
+@@ -201,7 +213,7 @@ android {
              isEnable = true
              isUniversalApk = false
              reset()
@@ -60,7 +60,7 @@ index 6356171..2d184e8 100644
          }
      }
      lint {
-@@ -217,7 +229,9 @@ androidComponents.onVariants { variant ->
+@@ -221,7 +233,9 @@ androidComponents.onVariants { variant ->
              .find { it.filterType == FilterConfiguration.FilterType.ABI }!!
              .identifier
  
