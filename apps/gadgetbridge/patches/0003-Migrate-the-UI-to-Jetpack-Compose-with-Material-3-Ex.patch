@@ -55,7 +55,7 @@ verified with the existing sha256.
  .../gadgetbridge/activities/ActivityTheme.kt  |   4 +
  .../activities/ControlCenterv2.java           |  47 +-
  .../activities/SettingsActivity.java          |  36 +
- .../OnOpenBackupSettingsActivity.kt           | 293 +------
+ .../OnOpenBackupSettingsActivity.kt           | 298 +-------
  .../charts/SleepScoreDetailsSheet.kt          | 166 ++--
  .../DeviceSpecificSettingsFragment.java       |   9 +
  .../LoyaltyCardsSettingsFragment.java         |   9 +
@@ -73,7 +73,7 @@ verified with the existing sha256.
  .../screens/navigation/GbNavigationDrawer.kt  | 271 +++++++
  .../compose/screens/settings/AboutScreen.kt   | 378 +++++++++
  .../screens/settings/ComposeScreenInsets.kt   |  48 ++
- .../settings/OnOpenBackupSettingsScreen.kt    | 700 +++++++++++++++++
+ .../settings/OnOpenBackupSettingsScreen.kt    | 695 +++++++++++++++++++
  .../screens/settings/prefs/PrefsModel.kt      | 424 +++++++++++
  .../screens/settings/prefs/PrefsScreen.kt     | 719 ++++++++++++++++++
  .../screens/settings/prefs/PrefsScreenHost.kt |  72 ++
@@ -114,7 +114,7 @@ verified with the existing sha256.
  gradle/libs.versions.toml                     |  19 +
  gradle/wrapper/gradle-wrapper.properties      |   6 +-
  settings.gradle.kts                           |  26 +-
- 68 files changed, 5991 insertions(+), 1535 deletions(-)
+ 68 files changed, 5986 insertions(+), 1540 deletions(-)
  create mode 100644 app/src/debug/res/values/strings.xml
  delete mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/AboutActivity.java
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/AboutActivity.kt
@@ -165,7 +165,7 @@ verified with the existing sha256.
  create mode 100644 app/src/main/res/values/styles_expressive.xml
 
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 841b16f002..d9cd74a393 100644
+index 1c7289b7e0..bcfed3142d 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -10,6 +10,7 @@ plugins {
@@ -751,10 +751,10 @@ index 0ce31e737d..5b8d042551 100644
      protected PreferenceFragmentCompat newFragment() {
          return new SettingsFragment();
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt
-index 9e473cb15a..8924d3845c 100644
+index 7c1a2cd627..8924d3845c 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/OnOpenBackupSettingsActivity.kt
-@@ -16,271 +16,34 @@
+@@ -16,276 +16,34 @@
      along with this program.  If not, see <https://www.gnu.org/licenses/>. */
  package nodomain.freeyourgadget.gadgetbridge.activities.automations
  
@@ -829,8 +829,9 @@ index 9e473cb15a..8924d3845c 100644
 -            }
 -
 -            /**
--             * The user picked a backup folder. Persist the read/write grant so that the backup can
--             * still write there after the app is restarted.
+-             * The user picked a backup folder. Persist the read/write grant through the shared
+-             * helper, so it follows the same rules as the auto-export location pickers and releases
+-             * the grant for the previous folder.
 -             */
 -            private fun onBackupFolderPicked(uri: Uri?) {
 -                if (uri == null) {
@@ -838,18 +839,22 @@ index 9e473cb15a..8924d3845c 100644
 -                    return
 -                }
 -
--                try {
--                    requireContext().contentResolver.takePersistableUriPermission(
--                        uri,
--                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+-                val updated = UriUtils.updatePersistableUriPermission(
+-                    context = requireContext(),
+-                    oldUriString = OnOpenBackupPrefs.location(),
+-                    newUri = uri,
+-                )
+-                if (updated) {
+-                    OnOpenBackupPrefs.setLocation(uri.toString())
+-                } else {
+-                    GB.toast(
+-                        requireContext(),
+-                        getString(R.string.auto_export_invalid_location, uri.toString()),
+-                        Toast.LENGTH_LONG,
+-                        GB.ERROR
 -                    )
--                } catch (e: SecurityException) {
--                    // Some document providers do not support persistable grants, the location is
--                    // still stored so that the user does not lose the selection
--                    LOG.warn("Failed to take persistable uri permission for {}", uri, e)
 -                }
 -
--                OnOpenBackupPrefs.setLocation(uri.toString())
 -                updateSummaries()
 -            }
 -
@@ -1265,7 +1270,7 @@ index 8c76a68978..71041e06ff 100644
              }
          }
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-index b1a905af5c..577f6bbe86 100644
+index 741a0b2c34..2189e4900f 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 @@ -128,6 +128,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
@@ -1843,7 +1848,7 @@ index be06b8b714..0000000000
 -    }
 -}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java
-index 2246d66fe8..d1a84f2ef6 100644
+index c0729d457e..97c5472674 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/garmin/GarminRealtimeSettingsFragment.java
 @@ -74,6 +74,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.MinMaxFloatWatcher;
@@ -3059,10 +3064,10 @@ index 0000000000..0be2ed387d
 +}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt
 new file mode 100644
-index 0000000000..ef7f5a295a
+index 0000000000..c7e32a2a1a
 --- /dev/null
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt
-@@ -0,0 +1,700 @@
+@@ -0,0 +1,695 @@
 +/*  Copyright (C) 2026 Gadgetbridge contributors
 +
 +    This file is part of Gadgetbridge.
@@ -3084,7 +3089,6 @@ index 0000000000..ef7f5a295a
 +package nodomain.freeyourgadget.gadgetbridge.ui.compose.screens.settings
 +
 +import android.content.Context
-+import android.content.Intent
 +import android.widget.Toast
 +import androidx.activity.compose.rememberLauncherForActivityResult
 +import androidx.activity.result.contract.ActivityResultContracts
@@ -3210,28 +3214,24 @@ index 0000000000..ef7f5a295a
 +            return@rememberLauncherForActivityResult
 +        }
 +
-+        // Persist the read and write grant, so the backup can still write there after a restart. Some
-+        // providers do not support persistable grants, the location is stored anyway so that the user
-+        // does not lose the selection.
-+        try {
-+            context.contentResolver.takePersistableUriPermission(
-+                uri,
-+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
++        // Persist the grant through the shared helper, which takes the read and write access the
++        // export needs and releases the grant for the previous folder.
++        val updated = UriUtils.updatePersistableUriPermission(
++            context = context,
++            oldUriString = OnOpenBackupPrefs.location(),
++            newUri = uri,
++        )
++        if (updated) {
++            OnOpenBackupPrefs.setLocation(uri.toString())
++        } else {
++            GB.toast(
++                context,
++                context.getString(R.string.auto_export_invalid_location, uri.toString()),
++                Toast.LENGTH_LONG,
++                GB.ERROR,
 +            )
-+        } catch (e: SecurityException) {
-+            // Some tree providers grant write access without read access. Taking both flags then
-+            // fails as a whole, so persist the write grant that the backup actually needs.
-+            try {
-+                context.contentResolver.takePersistableUriPermission(
-+                    uri,
-+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-+                )
-+            } catch (writeError: SecurityException) {
-+                LOG.warn("Failed to take the persistable uri permission for {}", uri, writeError)
-+            }
 +        }
 +
-+        OnOpenBackupPrefs.setLocation(uri.toString())
 +        refresh()
 +    }
 +
@@ -7749,13 +7749,12 @@ index 2bdcc2b656..0000000000
 -</RelativeLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index c88c903231..a3217c494b 100644
+index 3192b68873..f2a3d5d0b7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6162,4 +6162,29 @@
-     <string name="sennheiser_momentum_3_transparent_pause_title">自动暂停音乐</string>
-     <string name="sennheiser_momentum_3_transparent_pause_summary">透明聆听激活时自动暂停音乐</string>
-     <string name="magic_touch_head_init_title">按摩头初始化</string>
+@@ -6267,3 +6267,28 @@
+     <string name="endurain_server_upgrading">Endurain 服务器正在完成更新，尚不可用。请几分钟后再试</string>
+     <string name="auto_upload_endurain_remote_merged">锻炼已更改，但 Endurain 上的活动也有来自其他源的数据，未进行改动</string>
 +    <string name="pref_header_backup">备份</string>
 +    <string name="backup_on_open_reset_default">恢复默认目录</string>
 +    <string name="backup_on_open_reset_default_done">已恢复默认备份目录</string>
@@ -8295,11 +8294,11 @@ index a41e9640ec..84bd7af012 100644
      alias(libs.plugins.kaitai) apply false
      alias(libs.plugins.ksp) apply false
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index bb413ae730..7cdf924e9d 100644
+index a38cec0de4..c719e93f21 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
 @@ -9,6 +9,10 @@ androidx-browser = "1.10.0"
- androidx-camera = "1.6.2"
+ androidx-camera = "1.7.0"
  androidx-cardview = "1.0.0"
  androidx-constraintlayout = "2.2.2"
 +androidx-compose = "1.12.1"
@@ -8339,17 +8338,17 @@ index bb413ae730..7cdf924e9d 100644
  kaitai = { id = "org.freeyourgadget.kaitai", version.ref = "kaitai-plugin" }
  ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 diff --git a/gradle/wrapper/gradle-wrapper.properties b/gradle/wrapper/gradle-wrapper.properties
-index bdc1ff0ac9..7bdd54912c 100644
+index 2f9728a901..0a3f3682a1 100644
 --- a/gradle/wrapper/gradle-wrapper.properties
 +++ b/gradle/wrapper/gradle-wrapper.properties
 @@ -1,9 +1,11 @@
  distributionBase=GRADLE_USER_HOME
  distributionPath=wrapper/dists
- distributionSha256Sum=d8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228
--distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.1-bin.zip
+ distributionSha256Sum=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b
+-distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.3-bin.zip
 +# 国内镜像（腾讯云，与 services.gradle.org 上的官方 zip 逐字节一致，上面的 sha256 校验不变）。
-+# 官方地址：https://services.gradle.org/distributions/gradle-9.9.1-bin.zip
-+distributionUrl=https\://mirrors.cloud.tencent.com/gradle/gradle-9.9.1-bin.zip
++# 官方地址：https://services.gradle.org/distributions/gradle-9.9.3-bin.zip
++distributionUrl=https\://mirrors.cloud.tencent.com/gradle/gradle-9.9.3-bin.zip
  networkTimeout=10000
 -retries=0
 +retries=3
