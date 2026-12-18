@@ -98,10 +98,10 @@ index 5f1653e8da..58abf22f37 100644
  
      override fun getHeaderShade(): View? {
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
-index d3bdc1e636..c24d6506c8 100644
+index 610f11bbb6..f02a19a8b0 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
-@@ -38,6 +38,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.DateTimeUtils
+@@ -40,6 +40,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.GB
  import nodomain.freeyourgadget.gadgetbridge.util.GBPrefs
  import nodomain.freeyourgadget.gadgetbridge.util.PeriodicExporter
  import nodomain.freeyourgadget.gadgetbridge.util.UriUtils
@@ -109,7 +109,7 @@ index d3bdc1e636..c24d6506c8 100644
  import nodomain.freeyourgadget.gadgetbridge.util.backup.PeriodicZipExporter
  import org.slf4j.Logger
  import org.slf4j.LoggerFactory
-@@ -257,6 +258,10 @@ abstract class AbstractAutoExportSettingsFragment(
+@@ -251,6 +252,10 @@ abstract class AbstractAutoExportSettingsFragment(
              if (nextExecution != null) {
                  prefNextExecution?.summary = formatDateWithDiff(Date(nextExecution.nextScheduleTimeMillis))
              }
@@ -121,7 +121,7 @@ index d3bdc1e636..c24d6506c8 100644
      }
  
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
-index 219a29a14f..e0f918ead3 100644
+index 1bf4fc9108..ffbb9a2ef3 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 @@ -331,7 +331,7 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
@@ -491,10 +491,10 @@ index 0b20401248..2bc4f5a5cf 100644
              "nodomain.freeyourgadget.gadgetbridge.action.DATABASE_EXPORT_SUCCESS"
          const val ACTION_DATABASE_EXPORT_FAIL: String =
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java
-index 96cf81bb5d..695f054192 100644
+index b896fe9779..b40d20db8e 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalevents/NotificationListener.java
-@@ -172,7 +172,10 @@ public class NotificationListener extends NotificationListenerService {
+@@ -173,7 +173,10 @@ public class NotificationListener extends NotificationListenerService {
  
      private final Handler mHandler = new Handler();
      private Runnable mSetMusicInfoRunnable = null;
@@ -506,7 +506,7 @@ index 96cf81bb5d..695f054192 100644
  
      private boolean isDreaming = false;
  
-@@ -990,20 +993,37 @@ public class NotificationListener extends NotificationListenerService {
+@@ -992,20 +995,37 @@ public class NotificationListener extends NotificationListenerService {
      }
  
      void scheduleMusicUpdate(final MusicSpec musicSpec, final MusicStateSpec stateSpec) {
@@ -581,10 +581,10 @@ index 04380532ec..62183fe651 100644
          super.onViewCreated(view, savedInstanceState)
          view.findViewById<TextView>(R.id.title)?.text =
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/endurain/EndurainSetupBottomSheet.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/endurain/EndurainSetupBottomSheet.kt
-index 1b7e98e57a..266a4e421f 100644
+index ef1865c450..d4583c80cf 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/endurain/EndurainSetupBottomSheet.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/externalservices/endurain/EndurainSetupBottomSheet.kt
-@@ -41,6 +41,7 @@ import nodomain.freeyourgadget.gadgetbridge.R
+@@ -42,6 +42,7 @@ import nodomain.freeyourgadget.gadgetbridge.R
  import nodomain.freeyourgadget.gadgetbridge.externalservices.externalServiceLoginResultKey
  import nodomain.freeyourgadget.gadgetbridge.util.GB
  import nodomain.freeyourgadget.gadgetbridge.util.InternetUtils
@@ -592,7 +592,7 @@ index 1b7e98e57a..266a4e421f 100644
  import org.slf4j.LoggerFactory
  
  class EndurainSetupBottomSheet : BottomSheetDialogFragment() {
-@@ -81,6 +82,12 @@ class EndurainSetupBottomSheet : BottomSheetDialogFragment() {
+@@ -93,6 +94,12 @@ class EndurainSetupBottomSheet : BottomSheetDialogFragment() {
          }
      }
  
@@ -606,10 +606,10 @@ index 1b7e98e57a..266a4e421f 100644
          inflater: LayoutInflater,
          container: ViewGroup?,
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/service/devices/xiaomi/XiaomiSupport.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/service/devices/xiaomi/XiaomiSupport.java
-index 00438ebad0..f02a60bf79 100644
+index 4121ea6de6..b5f13e3e7a 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/service/devices/xiaomi/XiaomiSupport.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/service/devices/xiaomi/XiaomiSupport.java
-@@ -275,7 +275,9 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
+@@ -286,7 +286,9 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
  
      @Override
      public void onSetTime() {
@@ -890,10 +890,10 @@ index 0000000000..ce389b89da
 +    }
 +}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt
-index ef7f5a295a..2f4bc184d6 100644
+index c7e32a2a1a..b37ccf22e1 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/ui/compose/screens/settings/OnOpenBackupSettingsScreen.kt
-@@ -59,6 +59,7 @@ import androidx.compose.material3.SegmentedButton
+@@ -58,6 +58,7 @@ import androidx.compose.material3.SegmentedButton
  import androidx.compose.material3.SegmentedButtonDefaults
  import androidx.compose.material3.SingleChoiceSegmentedButtonRow
  import androidx.compose.material3.Text
@@ -901,7 +901,7 @@ index ef7f5a295a..2f4bc184d6 100644
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.DisposableEffect
  import androidx.compose.runtime.getValue
-@@ -267,6 +268,16 @@ fun OnOpenBackupSettingsScreen(
+@@ -262,6 +263,16 @@ fun OnOpenBackupSettingsScreen(
                          refresh()
                      },
                      onPickFolder = { folderPicker.launch(null) },
@@ -918,7 +918,7 @@ index ef7f5a295a..2f4bc184d6 100644
                      onRetentionChange = {
                          OnOpenBackupPrefs.setRetentionDays(it)
                          refresh()
-@@ -302,6 +313,7 @@ private fun BackupPreferencesCard(
+@@ -297,6 +308,7 @@ private fun BackupPreferencesCard(
      state: BackupUiState,
      onEnabledChange: (Boolean) -> Unit,
      onPickFolder: () -> Unit,
@@ -926,7 +926,7 @@ index ef7f5a295a..2f4bc184d6 100644
      onRetentionChange: (Int) -> Unit,
  ) {
      GbTonalCard(
-@@ -323,8 +335,9 @@ private fun BackupPreferencesCard(
+@@ -318,8 +330,9 @@ private fun BackupPreferencesCard(
  
              BackupCardDivider()
  
@@ -938,7 +938,7 @@ index ef7f5a295a..2f4bc184d6 100644
              GbSettingRow(
                  title = stringResource(R.string.pref_title_backup_on_open_location),
                  supporting = state.locationSummary,
-@@ -342,10 +355,23 @@ private fun BackupPreferencesCard(
+@@ -337,10 +350,23 @@ private fun BackupPreferencesCard(
                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
                      )
                  },
@@ -964,7 +964,7 @@ index ef7f5a295a..2f4bc184d6 100644
              BackupCardDivider()
  
              RetentionRow(
-@@ -610,6 +636,9 @@ private fun RowTitle(icon: ImageVector, title: String) {
+@@ -605,6 +631,9 @@ private fun RowTitle(icon: ImageVector, title: String) {
  /** Opacity of the rows that the enable switch turns off, the same the Material components use. */
  private const val DISABLED_ALPHA = 0.38f
  
@@ -974,7 +974,7 @@ index ef7f5a295a..2f4bc184d6 100644
  @StringRes
  private fun retentionLabelRes(days: Int): Int = when (days) {
      3 -> R.string.backup_on_open_retention_3_days
-@@ -625,6 +654,7 @@ private fun retentionLabelRes(days: Int): Int = when (days) {
+@@ -620,6 +649,7 @@ private fun retentionLabelRes(days: Int): Int = when (days) {
  private data class BackupUiState(
      val enabled: Boolean,
      val locationSummary: String,
@@ -982,7 +982,7 @@ index ef7f5a295a..2f4bc184d6 100644
      val defaultLocationPath: String,
      val retentionDays: Int,
      val lastRun: Long,
-@@ -655,6 +685,7 @@ private fun readBackupState(context: Context): BackupUiState {
+@@ -650,6 +680,7 @@ private fun readBackupState(context: Context): BackupUiState {
      return BackupUiState(
          enabled = OnOpenBackupPrefs.isEnabled(),
          locationSummary = locationSummary,
@@ -1335,10 +1335,10 @@ index c50ffda9eb..e531349ed7 100644
              android:id="@+id/sleep_legend_stats_container"
              android:layout_width="match_parent"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index a3217c494b..0c3eaf52b6 100644
+index f2a3d5d0b7..7fc87ed0d1 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6187,4 +6187,5 @@
+@@ -6291,4 +6291,5 @@
      <string name="pref_summary_age_based_sleep_score">当设备未报告评分时，根据你的睡眠阶段估算评分，并按你所在年龄段的睡眠需求进行调整</string>
      <string name="pref_title_age_based_sleep_score">基于年龄的睡眠评分</string>
      <string name="sleep_score_value_age_adjusted">评分：%1d（按年龄调整）</string>
@@ -1355,10 +1355,10 @@ index 0f1f62565e..7f95a2385b 100644
 +    <string name="sleep_score_details_hint">點按圓環查看分數構成</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 90eec948fa..d236a439c0 100644
+index bbe2544d99..30640a3566 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1346,6 +1346,8 @@
+@@ -1348,6 +1348,8 @@
      <string name="sleep_score_value">Score: %1d</string>
      <string name="sleep_score_value_age_adjusted">Score: %1d (age-adjusted)</string>
      <string name="sleep_score_details">Sleep score details</string>
@@ -1367,7 +1367,7 @@ index 90eec948fa..d236a439c0 100644
      <string name="sleep_score_estimated_for_age">Age-adjusted estimate for age %1$d</string>
      <string name="sleep_score_target_range">Recommended sleep for your age: %1$s – %2$s</string>
      <string name="sleep_score_breakdown_duration">Sleep duration</string>
-@@ -6954,4 +6956,7 @@ The result is the average of all the measurements.</string>
+@@ -7036,4 +7038,7 @@ The result is the average of all the measurements.</string>
      <string name="backup_on_open_retention_7_days">7 days</string>
      <string name="backup_on_open_retention_14_days">14 days</string>
      <string name="backup_on_open_retention_30_days">30 days</string>

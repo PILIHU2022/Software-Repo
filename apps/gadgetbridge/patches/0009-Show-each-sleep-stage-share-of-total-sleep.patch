@@ -26,7 +26,7 @@ needed.
  5 files changed, 54 insertions(+), 8 deletions(-)
 
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
-index e0f918ead3..4d08eefe15 100644
+index ffbb9a2ef3..f9b71a0ea1 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepDailyFragment.java
 @@ -383,6 +383,14 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
@@ -71,10 +71,10 @@ index e0f918ead3..4d08eefe15 100644
          binding.sleepLegendStatsContainer.removeAllViews();
          StatTileGridUtilKt.addStatTileGrid(binding.sleepLegendStatsContainer, requireContext(), legendStats, 0);
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java
-index 3d7c5f465d..4490a892f8 100644
+index 9d7b68c8f7..d23221d195 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepPeriodFragment.java
-@@ -93,6 +93,7 @@ public class SleepPeriodFragment extends SleepFragment<SleepPeriodFragment.MyCha
+@@ -94,6 +94,7 @@ public class SleepPeriodFragment extends SleepFragment<SleepPeriodFragment.MyCha
          long remWeeklyTotal = 0;
          long deepWeeklyTotal = 0;
          long lightWeeklyTotal = 0;
@@ -82,7 +82,7 @@ index 3d7c5f465d..4490a892f8 100644
  
          for (List<SleepSession> daySessions : sessionsByDay) {
              if (calculateBalance(daySessions) > 0) {
-@@ -109,6 +110,9 @@ public class SleepPeriodFragment extends SleepFragment<SleepPeriodFragment.MyCha
+@@ -110,6 +111,9 @@ public class SleepPeriodFragment extends SleepFragment<SleepPeriodFragment.MyCha
              if (showAwakeSleep) {
                  awakeWeeklyTotal += totalAmounts.get(i++).longValue();
              }
@@ -92,7 +92,7 @@ index 3d7c5f465d..4490a892f8 100644
          }
  
          return new MySleepWeeklyData(
-@@ -116,6 +120,7 @@ public class SleepPeriodFragment extends SleepFragment<SleepPeriodFragment.MyCha
+@@ -117,6 +121,7 @@ public class SleepPeriodFragment extends SleepFragment<SleepPeriodFragment.MyCha
                  remWeeklyTotal,
                  deepWeeklyTotal,
                  lightWeeklyTotal,
@@ -183,7 +183,7 @@ index 3d7c5f465d..4490a892f8 100644
              return this.totalDaysForAverage;
          }
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 0c3eaf52b6..6ee9ef8a9f 100644
+index 7fc87ed0d1..7a73ba884e 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
 @@ -5419,6 +5419,8 @@
@@ -209,10 +209,10 @@ index 7f95a2385b..6af5b4c5ed 100644
      <string name="date_placeholders__date__time">%1$s，%2$s</string>
      <string name="date_placeholders__start_time__end_time">%1$s – %2$s</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index d236a439c0..207ed8daaa 100644
+index 30640a3566..9856cbaf04 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1342,6 +1342,8 @@
+@@ -1344,6 +1344,8 @@
      <string name="lowest">Lowest</string>
      <string name="highest">Highest</string>
      <string name="sleep_stages">Sleep Stages</string>

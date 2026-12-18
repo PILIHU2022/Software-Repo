@@ -62,10 +62,10 @@ not double the summary.
  create mode 100644 app/src/test/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummaryCalculatorTest.kt
 
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index 0f81f13835..5820e48098 100644
+index bd85c56272..481e286756 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -247,6 +247,10 @@
+@@ -249,6 +249,10 @@
              android:name=".activities.automations.OnOpenBackupSettingsActivity"
              android:label="@string/pref_header_backup_on_open"
              android:parentActivityName=".activities.SettingsActivity" />

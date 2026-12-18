@@ -73,7 +73,7 @@ verified with the existing sha256.
  .../screens/navigation/GbNavigationDrawer.kt  | 271 +++++++
  .../compose/screens/settings/AboutScreen.kt   | 378 +++++++++
  .../screens/settings/ComposeScreenInsets.kt   |  48 ++
- .../settings/OnOpenBackupSettingsScreen.kt    | 695 +++++++++++++++++++
+ .../settings/OnOpenBackupSettingsScreen.kt    | 695 +++++++++++++++++
  .../screens/settings/prefs/PrefsModel.kt      | 424 +++++++++++
  .../screens/settings/prefs/PrefsScreen.kt     | 719 ++++++++++++++++++
  .../screens/settings/prefs/PrefsScreenHost.kt |  72 ++
@@ -1273,7 +1273,7 @@ diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/d
 index 741a0b2c34..2189e4900f 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-@@ -128,6 +128,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
+@@ -127,6 +127,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
  import nodomain.freeyourgadget.gadgetbridge.util.preferences.SubtitleListPreference;
  
  public class DeviceSpecificSettingsFragment extends AbstractPreferenceFragment implements DeviceSpecificSettingsHandler {
@@ -7752,7 +7752,8 @@ diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/value
 index 3192b68873..f2a3d5d0b7 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6267,3 +6267,28 @@
+@@ -6266,4 +6266,29 @@
+     <string name="service_password_change_required">你的账户必须先选一个密码才能登录。在 Endurain web 界面上更改它，然后再次在这里登录。</string>
      <string name="endurain_server_upgrading">Endurain 服务器正在完成更新，尚不可用。请几分钟后再试</string>
      <string name="auto_upload_endurain_remote_merged">锻炼已更改，但 Endurain 上的活动也有来自其他源的数据，未进行改动</string>
 +    <string name="pref_header_backup">备份</string>
