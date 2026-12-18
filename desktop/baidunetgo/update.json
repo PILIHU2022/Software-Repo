@@ -1,8 +1,8 @@
 {
-  "notes": "社区修复版（x86），基于上游 b55b251，含 54 个补丁。",
+  "notes": "社区修复版（x86），基于上游 3a45260，含 97 个补丁。\n\n补丁队列没能应用到上游最新的 17bb66d0e9a373c897445661c67538184d71a599，这一版基于上次成功构建的提交，下一轮会重试新的上游。",
   "url": {
-    "linux-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.9.1.54-b55b251/baidunetgo-0.9.1.54-linux-amd64.tar.gz",
-    "windows-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.9.1.54-b55b251/BaiduNetGo-0.9.1.54-windows-amd64.zip"
+    "linux-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.10.0.97-3a45260/baidunetgo-0.10.0.97-linux-amd64.tar.gz",
+    "windows-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.10.0.97-3a45260/BaiduNetGo-0.10.0.97-windows-amd64.zip"
   },
-  "version": "0.9.1.54"
+  "version": "0.10.0.97"
 }
