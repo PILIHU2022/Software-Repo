@@ -1,0 +1,32 @@
+From 610b3fee2e8d7a44c2d9ff863edccc878f1964d3 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 19 Dec 2026 00:08:07 +0800
+Subject: [PATCH] fix(app): persist the English word-hint switch when toggled
+
+The status-area spellcheck entry is the only way to change word hint from
+the keyboard, and its handler only flipped the in-memory option. fcitx
+autosaves after an idle period, so a tap that just turned word hint back
+on was lost whenever the daemon restarted before that save; the English
+input method then silently went back to having no word hint at all, with
+nothing in the UI saying why. Write the option out as soon as the action
+fires.
+---
+ app/src/main/cpp/androidkeyboard/androidkeyboard.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/app/src/main/cpp/androidkeyboard/androidkeyboard.cpp b/app/src/main/cpp/androidkeyboard/androidkeyboard.cpp
+index a84d55ab..9e060185 100644
+--- a/app/src/main/cpp/androidkeyboard/androidkeyboard.cpp
++++ b/app/src/main/cpp/androidkeyboard/androidkeyboard.cpp
+@@ -54,6 +54,11 @@ AndroidKeyboardEngine::AndroidKeyboardEngine(Instance *instance)
+         config_.enableWordHint.setValue(enabled);
+         wordHintAction_.setChecked(enabled);
+         wordHintAction_.update(ic);
++        // The toggle is the only way to change this option from the status
++        // area, and fcitx only autosaves after an idle period. Persist right
++        // away so the switch cannot silently fall back to its previous value
++        // (which leaves word hint off with nothing in the UI saying so).
++        save();
+     });
+     instance_->userInterfaceManager().registerAction("androidkeyboard-word-hint", &wordHintAction_);
+ }
