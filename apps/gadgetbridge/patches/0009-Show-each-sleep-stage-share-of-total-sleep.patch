@@ -183,10 +183,10 @@ index 9d7b68c8f7..d23221d195 100644
              return this.totalDaysForAverage;
          }
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 7fc87ed0d1..7a73ba884e 100644
+index 5cc5ed9485..3a8dbdf8e1 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -5419,6 +5419,8 @@
+@@ -5449,6 +5449,8 @@
      <string name="device_card_more_summary">此项目下面的内容显示在弹窗中</string>
      <string name="alarm_smart_wakeup_interval_minutes">智能唤醒间隔（分钟）</string>
      <string name="sleep_stages">睡眠阶段</string>
@@ -196,10 +196,10 @@ index 7fc87ed0d1..7a73ba884e 100644
      <string name="hrv_status_trend">HRV 趋势</string>
      <string name="day_timeline">白天时间线</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 7f95a2385b..6af5b4c5ed 100644
+index cbb52b40e8..60ea860b35 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -3273,6 +3273,8 @@
+@@ -3291,6 +3291,8 @@
      <string name="pref_title_third_party_app_device_alarms">允許第三方應用程式設定鬧鐘</string>
      <string name="pref_summary_third_party_app_device_alarms">允許其他已安裝的第三方應用程式透過 Intent 設定裝置鬧鐘。</string>
      <string name="sleep_stages">睡眠階段</string>
@@ -209,10 +209,10 @@ index 7f95a2385b..6af5b4c5ed 100644
      <string name="date_placeholders__date__time">%1$s，%2$s</string>
      <string name="date_placeholders__start_time__end_time">%1$s – %2$s</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 30640a3566..9856cbaf04 100644
+index a82bc21285..20d1df89fb 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1344,6 +1344,8 @@
+@@ -1356,6 +1356,8 @@
      <string name="lowest">Lowest</string>
      <string name="highest">Highest</string>
      <string name="sleep_stages">Sleep Stages</string>

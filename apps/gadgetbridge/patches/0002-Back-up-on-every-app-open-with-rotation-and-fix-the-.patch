@@ -112,7 +112,7 @@ index 0d043853fa..0ce31e737d 100644
                  index(R.xml.internethelper_preferences, R.string.prefs_internet_helper_title);
  
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
-index b732fc620a..610f11bbb6 100644
+index 0e893dce7e..798ddabeb9 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 @@ -40,6 +40,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.GB
@@ -154,7 +154,7 @@ index b732fc620a..610f11bbb6 100644
                  exportLocationPicker.launch(Intent.createChooser(i, title))
  
                  true
-@@ -165,6 +171,14 @@ abstract class AbstractAutoExportSettingsFragment(
+@@ -168,6 +174,14 @@ abstract class AbstractAutoExportSettingsFragment(
          }
      }
  
@@ -2004,10 +2004,10 @@ index 20ab773966..d52533a5fc 100644
 +
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index ebb74e14ea..bbe2544d99 100644
+index 8f536292db..d19f89eeb4 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -7017,4 +7017,23 @@ The result is the average of all the measurements.</string>
+@@ -7112,4 +7112,23 @@ The result is the average of all the measurements.</string>
      <string name="magic_touch_head_init_title">Massage head init</string>
      <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
      <string name="magic_touch_turn_on_first">Turn the massager on first</string>
@@ -2032,7 +2032,7 @@ index ebb74e14ea..bbe2544d99 100644
 +    <string name="backup_on_open_retention_30_days">30 days</string>
  </resources>
 diff --git a/app/src/main/res/xml/automations_settings.xml b/app/src/main/res/xml/automations_settings.xml
-index 18c001361c..7e4880452c 100644
+index 1b1d6cb652..5ad88e70f2 100644
 --- a/app/src/main/res/xml/automations_settings.xml
 +++ b/app/src/main/res/xml/automations_settings.xml
 @@ -36,6 +36,14 @@

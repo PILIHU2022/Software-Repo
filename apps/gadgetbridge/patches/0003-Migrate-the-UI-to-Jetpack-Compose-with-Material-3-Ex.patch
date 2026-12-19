@@ -165,7 +165,7 @@ verified with the existing sha256.
  create mode 100644 app/src/main/res/values/styles_expressive.xml
 
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 1c7289b7e0..bcfed3142d 100644
+index 827abb5b9b..73009799f4 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -10,6 +10,7 @@ plugins {
@@ -1270,7 +1270,7 @@ index 8c76a68978..71041e06ff 100644
              }
          }
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-index 741a0b2c34..2189e4900f 100644
+index 3489827933..5a8da7fbc8 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 @@ -127,6 +127,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM
@@ -1290,7 +1290,7 @@ index 741a0b2c34..2189e4900f 100644
      private static final Logger LOG = LoggerFactory.getLogger(DeviceSpecificSettingsFragment.class);
  
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/loyaltycards/LoyaltyCardsSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/loyaltycards/LoyaltyCardsSettingsFragment.java
-index fde5be702e..55020869aa 100644
+index 30ddbf67a2..96e2c2a86e 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/loyaltycards/LoyaltyCardsSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/loyaltycards/LoyaltyCardsSettingsFragment.java
 @@ -81,6 +81,15 @@ import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
@@ -7749,10 +7749,10 @@ index 2bdcc2b656..0000000000
 -</RelativeLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 3192b68873..f2a3d5d0b7 100644
+index d9be70c30b..90856bb8da 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6266,4 +6266,29 @@
+@@ -6304,4 +6304,29 @@
      <string name="service_password_change_required">你的账户必须先选一个密码才能登录。在 Endurain web 界面上更改它，然后再次在这里登录。</string>
      <string name="endurain_server_upgrading">Endurain 服务器正在完成更新，尚不可用。请几分钟后再试</string>
      <string name="auto_upload_endurain_remote_merged">锻炼已更改，但 Endurain 上的活动也有来自其他源的数据，未进行改动</string>
@@ -7904,10 +7904,10 @@ index 0000000000..f4531bc4aa
 +    <string name="compose_welcome_permissions_hint">一次点击会依次打开系统确认页；电源管理和通知访问等权限仍需逐项确认。你可以随时在应用的设置中查看这些权限。</string>
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 2096bd5d2b..0f1f62565e 100644
+index f784c10819..d6573f7fb6 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -3323,4 +3323,96 @@
+@@ -3341,4 +3341,96 @@
      <string name="stratos4pro_pref_light_white_strobe_title">白光閃爍 (ms)</string>
      <string name="stratos4pro_pref_light_red_strobe_title">紅光閃爍 (ms)</string>
      <string name="stratos4pro_pref_light_strobe_off">關閉 - 恆亮</string>

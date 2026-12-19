@@ -25,7 +25,7 @@ listeners, validation and dependencies stay in charge.
  3 files changed, 161 insertions(+), 34 deletions(-)
 
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
-index 2189e4900f..741a0b2c34 100644
+index 5a8da7fbc8..3489827933 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/devicesettings/DeviceSpecificSettingsFragment.java
 @@ -127,15 +127,6 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.PreferenceCategoryM

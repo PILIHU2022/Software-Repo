@@ -98,7 +98,7 @@ index 5f1653e8da..58abf22f37 100644
  
      override fun getHeaderShade(): View? {
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
-index 610f11bbb6..f02a19a8b0 100644
+index 798ddabeb9..4d063e9f3e 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment.kt
 @@ -40,6 +40,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.GB
@@ -109,7 +109,7 @@ index 610f11bbb6..f02a19a8b0 100644
  import nodomain.freeyourgadget.gadgetbridge.util.backup.PeriodicZipExporter
  import org.slf4j.Logger
  import org.slf4j.LoggerFactory
-@@ -251,6 +252,10 @@ abstract class AbstractAutoExportSettingsFragment(
+@@ -254,6 +255,10 @@ abstract class AbstractAutoExportSettingsFragment(
              if (nextExecution != null) {
                  prefNextExecution?.summary = formatDateWithDiff(Date(nextExecution.nextScheduleTimeMillis))
              }
@@ -1335,30 +1335,30 @@ index c50ffda9eb..e531349ed7 100644
              android:id="@+id/sleep_legend_stats_container"
              android:layout_width="match_parent"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index f2a3d5d0b7..7fc87ed0d1 100644
+index 90856bb8da..5cc5ed9485 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6291,4 +6291,5 @@
+@@ -6329,4 +6329,5 @@
      <string name="pref_summary_age_based_sleep_score">当设备未报告评分时，根据你的睡眠阶段估算评分，并按你所在年龄段的睡眠需求进行调整</string>
      <string name="pref_title_age_based_sleep_score">基于年龄的睡眠评分</string>
      <string name="sleep_score_value_age_adjusted">评分：%1d（按年龄调整）</string>
 +    <string name="sleep_score_details_hint">点按圆环查看评分构成</string>
  </resources>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index 0f1f62565e..7f95a2385b 100644
+index d6573f7fb6..cbb52b40e8 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -3415,4 +3415,5 @@
+@@ -3433,4 +3433,5 @@
      <string name="prefs_online_fitness_trackers_summary">設定如何連線及使用線上健身追蹤器</string>
      <string name="prefs_online_fitness_trackers_title">線上健身追蹤器</string>
      <string name="sleep_score_value_age_adjusted">分數：%1d（依年齡調整）</string>
 +    <string name="sleep_score_details_hint">點按圓環查看分數構成</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index bbe2544d99..30640a3566 100644
+index d19f89eeb4..a82bc21285 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1348,6 +1348,8 @@
+@@ -1360,6 +1360,8 @@
      <string name="sleep_score_value">Score: %1d</string>
      <string name="sleep_score_value_age_adjusted">Score: %1d (age-adjusted)</string>
      <string name="sleep_score_details">Sleep score details</string>
@@ -1367,7 +1367,7 @@ index bbe2544d99..30640a3566 100644
      <string name="sleep_score_estimated_for_age">Age-adjusted estimate for age %1$d</string>
      <string name="sleep_score_target_range">Recommended sleep for your age: %1$s – %2$s</string>
      <string name="sleep_score_breakdown_duration">Sleep duration</string>
-@@ -7036,4 +7038,7 @@ The result is the average of all the measurements.</string>
+@@ -7131,4 +7133,7 @@ The result is the average of all the measurements.</string>
      <string name="backup_on_open_retention_7_days">7 days</string>
      <string name="backup_on_open_retention_14_days">14 days</string>
      <string name="backup_on_open_retention_30_days">30 days</string>
@@ -1376,7 +1376,7 @@ index bbe2544d99..30640a3566 100644
 +    <string name="backup_on_open_reset_default_done">Backup folder reset to the default</string>
  </resources>
 diff --git a/app/src/main/res/xml/automations_settings.xml b/app/src/main/res/xml/automations_settings.xml
-index 7e4880452c..18c001361c 100644
+index 5ad88e70f2..1b1d6cb652 100644
 --- a/app/src/main/res/xml/automations_settings.xml
 +++ b/app/src/main/res/xml/automations_settings.xml
 @@ -36,14 +36,6 @@
