@@ -28,8 +28,7 @@ activity's dead layout file is removed with the XML chrome.
  .../android/ui/files/FileManagerScreen.kt     | 297 ++++++++++++++++++
  .../ui/main/compose/home/HomeScreen.kt        |  19 +-
  .../main/res/layout/activity_file_manager.xml |  64 ----
- docs/settings-compose-migration.md            |   2 +-
- 5 files changed, 379 insertions(+), 212 deletions(-)
+ 4 files changed, 378 insertions(+), 211 deletions(-)
  create mode 100644 app/src/main/java/org/fcitx/fcitx5/android/ui/files/FileManagerScreen.kt
  delete mode 100644 app/src/main/res/layout/activity_file_manager.xml
 
@@ -780,16 +779,3 @@ index 8dea0f45..00000000
 -            android:visibility="gone" />
 -    </FrameLayout>
 -</LinearLayout>
-diff --git a/docs/settings-compose-migration.md b/docs/settings-compose-migration.md
-index 405c652d..993248da 100644
---- a/docs/settings-compose-migration.md
-+++ b/docs/settings-compose-migration.md
-@@ -28,7 +28,7 @@ The input view (keyboard, candidate bar, popups) is untouched.
- | Developer | `developer` | ✅ Compose (logs, verbose log, inspector, restart, delete-and-sync, heap dump) |
- | Theme editor | `theme` | ⏳ legacy (`openNative`) |
- | Typing stats detail | `stats` | ✅ Compose (`screens/StatsScreen.kt`): palette sheet with per-option previews, custom color (reuses the legacy `HeatmapColorPickerDialog`), tracking switch via `TypingStatsManager.setEnabled`, reset with confirm dialog. The home heatmap card is `home/HeatmapCard.kt` |
--| File manager | `files` | ⏳ legacy (`openNative`) |
-+| File manager | `files` | ✅ Compose chrome (own activity `FileManagerActivity` + `ui/files/FileManagerScreen.kt`): top app bar, overflow menu, path strip and empty state are Compose; the file list rows still use `FileListAdapter` and the built-in editor stays `FileEditorActivity` (unchanged) |
- | Quick phrase / punctuation / table IM / pinyin dict editors | — | ⏳ legacy (reachable from RawConfig external actions) |
- 
- ## Legacy escape hatch

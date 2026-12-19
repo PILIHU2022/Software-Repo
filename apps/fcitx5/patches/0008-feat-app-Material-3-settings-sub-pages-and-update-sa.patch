@@ -955,7 +955,7 @@ index d57140e0..0ff731af 100644
          }
  
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-index a82bf39a..a8f2504a 100644
+index 9400dc5a..1f0f8393 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 @@ -4,6 +4,7 @@

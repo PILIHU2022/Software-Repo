@@ -1952,7 +1952,7 @@ index f1273cb6..b29a5e71 100644
                      R.string.advanced,
                      R.drawable.ic_baseline_more_horiz_24,
 diff --git a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
-index e95c5796..2d9eab3c 100644
+index 85dd5be8..d0dd34a7 100644
 --- a/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 +++ b/app/src/main/java/org/fcitx/fcitx5/android/ui/main/settings/behavior/AdvancedSettingsFragment.kt
 @@ -23,6 +23,7 @@ import org.fcitx.fcitx5.android.data.UserDataManager

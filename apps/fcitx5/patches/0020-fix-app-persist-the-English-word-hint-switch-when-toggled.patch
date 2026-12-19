@@ -1,4 +1,4 @@
-From 610b3fee2e8d7a44c2d9ff863edccc878f1964d3 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: DeepSeek Harness <noreply@deepseek.com>
 Date: Sat, 19 Dec 2026 00:08:07 +0800
 Subject: [PATCH] fix(app): persist the English word-hint switch when toggled
