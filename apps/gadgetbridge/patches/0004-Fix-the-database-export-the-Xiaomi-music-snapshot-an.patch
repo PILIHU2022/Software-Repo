@@ -1335,27 +1335,27 @@ index c50ffda9eb..e531349ed7 100644
              android:id="@+id/sleep_legend_stats_container"
              android:layout_width="match_parent"
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index 90856bb8da..5cc5ed9485 100644
+index 4cfee925ef..a014c7cb07 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6329,4 +6329,5 @@
+@@ -6318,4 +6318,5 @@
      <string name="pref_summary_age_based_sleep_score">当设备未报告评分时，根据你的睡眠阶段估算评分，并按你所在年龄段的睡眠需求进行调整</string>
      <string name="pref_title_age_based_sleep_score">基于年龄的睡眠评分</string>
      <string name="sleep_score_value_age_adjusted">评分：%1d（按年龄调整）</string>
 +    <string name="sleep_score_details_hint">点按圆环查看评分构成</string>
  </resources>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index d6573f7fb6..cbb52b40e8 100644
+index 8c3526f93d..41a21ef3fc 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -3433,4 +3433,5 @@
+@@ -3424,4 +3424,5 @@
      <string name="prefs_online_fitness_trackers_summary">設定如何連線及使用線上健身追蹤器</string>
      <string name="prefs_online_fitness_trackers_title">線上健身追蹤器</string>
      <string name="sleep_score_value_age_adjusted">分數：%1d（依年齡調整）</string>
 +    <string name="sleep_score_details_hint">點按圓環查看分數構成</string>
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index d19f89eeb4..a82bc21285 100644
+index dcef05d3c5..1750443448 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1360,6 +1360,8 @@
@@ -1367,7 +1367,7 @@ index d19f89eeb4..a82bc21285 100644
      <string name="sleep_score_estimated_for_age">Age-adjusted estimate for age %1$d</string>
      <string name="sleep_score_target_range">Recommended sleep for your age: %1$s – %2$s</string>
      <string name="sleep_score_breakdown_duration">Sleep duration</string>
-@@ -7131,4 +7133,7 @@ The result is the average of all the measurements.</string>
+@@ -7134,4 +7136,7 @@ The result is the average of all the measurements.</string>
      <string name="backup_on_open_retention_7_days">7 days</string>
      <string name="backup_on_open_retention_14_days">14 days</string>
      <string name="backup_on_open_retention_30_days">30 days</string>

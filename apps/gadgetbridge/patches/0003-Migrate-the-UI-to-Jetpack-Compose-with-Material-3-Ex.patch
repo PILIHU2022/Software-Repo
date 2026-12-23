@@ -7749,10 +7749,10 @@ index 2bdcc2b656..0000000000
 -</RelativeLayout>
 \ No newline at end of file
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index d9be70c30b..90856bb8da 100644
+index 0b6b869dec..4cfee925ef 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
-@@ -6304,4 +6304,29 @@
+@@ -6293,4 +6293,29 @@
      <string name="service_password_change_required">你的账户必须先选一个密码才能登录。在 Endurain web 界面上更改它，然后再次在这里登录。</string>
      <string name="endurain_server_upgrading">Endurain 服务器正在完成更新，尚不可用。请几分钟后再试</string>
      <string name="auto_upload_endurain_remote_merged">锻炼已更改，但 Endurain 上的活动也有来自其他源的数据，未进行改动</string>
@@ -7904,10 +7904,10 @@ index 0000000000..f4531bc4aa
 +    <string name="compose_welcome_permissions_hint">一次点击会依次打开系统确认页；电源管理和通知访问等权限仍需逐项确认。你可以随时在应用的设置中查看这些权限。</string>
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index f784c10819..d6573f7fb6 100644
+index a253f07d90..8c3526f93d 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
-@@ -3341,4 +3341,96 @@
+@@ -3332,4 +3332,96 @@
      <string name="stratos4pro_pref_light_white_strobe_title">白光閃爍 (ms)</string>
      <string name="stratos4pro_pref_light_red_strobe_title">紅光閃爍 (ms)</string>
      <string name="stratos4pro_pref_light_strobe_off">關閉 - 恆亮</string>

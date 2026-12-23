@@ -1768,7 +1768,7 @@ index c7550ed0e1..c50ffda9eb 100644
  
          <LinearLayout
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index bc5e038c39..8f536292db 100644
+index cb730dab6f..94b561b368 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1358,6 +1358,17 @@
