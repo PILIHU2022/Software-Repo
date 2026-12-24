@@ -20,7 +20,7 @@ The point is to free the gesture stream so the next pull can start a new sync.
  create mode 100644 app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/SwipeRefreshWatchdog.java
 
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
-index 16ec771a64..f2f8cbb8e1 100644
+index 44d27a971c..d598d26047 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 @@ -98,6 +98,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.GB;

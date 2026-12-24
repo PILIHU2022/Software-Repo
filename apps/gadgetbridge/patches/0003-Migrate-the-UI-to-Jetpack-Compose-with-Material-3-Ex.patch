@@ -574,7 +574,7 @@ index 4ab41fd4e0..fd6b02ac92 100644
              activity.lifecycle.addObserver(ThemeChangeObserver(activity, themeSettings, applied))
          }
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
-index faa42e04ab..16ec771a64 100644
+index cef940df38..44d27a971c 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 @@ -35,6 +35,7 @@ import android.view.MenuItem;
@@ -667,7 +667,7 @@ index faa42e04ab..16ec771a64 100644
              return windowInsets;
          });
          setSupportActionBar(toolbar);
-@@ -609,7 +630,11 @@ public class ControlCenterv2 extends AppCompatActivity
+@@ -610,7 +631,11 @@ public class ControlCenterv2 extends AppCompatActivity
          super.onDestroy();
      }
  

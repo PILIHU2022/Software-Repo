@@ -67,7 +67,7 @@ index 8d93228d14..bd85c56272 100644
              android:name=".activities.maps.MapsTrackActivity"
              android:label="@string/maps"
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
-index de9191a740..faa42e04ab 100644
+index 518f5cdbc1..cef940df38 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/ControlCenterv2.java
 @@ -94,6 +94,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.DeviceHelper;
@@ -2004,10 +2004,10 @@ index 20ab773966..d52533a5fc 100644
 +
  </resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 94b561b368..dcef05d3c5 100644
+index c61ae54e03..b4b6b1c30e 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -7115,4 +7115,23 @@ The result is the average of all the measurements.</string>
+@@ -7116,4 +7116,23 @@ The result is the average of all the measurements.</string>
      <string name="magic_touch_head_init_title">Massage head init</string>
      <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
      <string name="magic_touch_turn_on_first">Turn the massager on first</string>

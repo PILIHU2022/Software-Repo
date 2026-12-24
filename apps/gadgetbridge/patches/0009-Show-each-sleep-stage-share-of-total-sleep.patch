@@ -209,7 +209,7 @@ index 41a21ef3fc..cbc193ecdf 100644
      <string name="date_placeholders__date__time">%1$s，%2$s</string>
      <string name="date_placeholders__start_time__end_time">%1$s – %2$s</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 1750443448..6c3f3360e0 100644
+index d24e592751..28f9483634 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1356,6 +1356,8 @@
