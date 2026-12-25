@@ -4,10 +4,10 @@ Date: Sat, 14 Nov 2026 18:31:11 +0800
 Subject: [PATCH] Add Tilla home bar, settings, themes, analytics and archive
 
 ---
- .../de/dbauer/expensetracker/MainActivity.kt  |  25 +-
+ .../de/dbauer/expensetracker/MainActivity.kt  |   9 +-
  .../notification/NotificationLoopReceiver.kt  |   4 +-
  .../widget/UpcomingPaymentsWidgetModel.kt     |   3 +-
- .../13.json                                   | 288 ++++++++++++
+ .../14.json                                   |  12 +-
  .../shared/ui/theme/Theme.android.kt          |   7 +-
  .../drawable/ic_tilla_more.xml                |  11 +
  .../drawable/ic_tilla_sort.xml                |   8 +
@@ -20,7 +20,7 @@ Subject: [PATCH] Add Tilla home bar, settings, themes, analytics and archive
  .../database/FakePreviewExpenseRepository.kt  |   5 +
  .../model/database/IExpenseRepository.kt      |   5 +
  .../model/database/RecurringExpenseDao.kt     |   6 +
- .../database/RecurringExpenseDatabase.kt      |  11 +-
+ .../database/RecurringExpenseDatabase.kt      |   3 +
  .../model/database/RecurringExpenseEntry.kt   |   1 +
  .../database/RecurringExpenseEntryMapper.kt   |   1 +
  .../RecurringExpenseWithTagsMapper.kt         |   6 +-
@@ -29,7 +29,7 @@ Subject: [PATCH] Add Tilla home bar, settings, themes, analytics and archive
  .../KSafeUserPreferencesRepository.kt         |  12 +
  .../ExpenseNotificationManager.kt             |   2 +-
  .../expensetracker/shared/ui/DefaultTab.kt    |   3 +
- .../expensetracker/shared/ui/MainContent.kt   | 430 +++++++----------
+ .../expensetracker/shared/ui/MainContent.kt   | 433 +++++++----------
  .../shared/ui/RecurringExpenseOverview.kt     | 230 ++++-----
  .../shared/ui/TillaExpenseCard.kt             | 141 ++++--
  .../shared/ui/analytics/AnalyticsScreen.kt    | 436 ++++++++++++++++++
@@ -42,10 +42,10 @@ Subject: [PATCH] Add Tilla home bar, settings, themes, analytics and archive
  .../ui/settings/SettingsAppearanceScreen.kt   | 341 ++++++++++++++
  .../ui/settings/SettingsCardLayoutScreen.kt   | 232 ++++++++++
  .../shared/ui/settings/SettingsComponents.kt  | 311 +++++++++++++
- .../ui/settings/SettingsGeneralScreen.kt      | 297 ++++++++++++
+ .../ui/settings/SettingsGeneralScreen.kt      | 282 +++++++++++
  .../shared/ui/settings/SettingsHubScreen.kt   |  80 ++++
  .../shared/ui/settings/SettingsMoneyScreen.kt | 118 +++++
- .../shared/ui/settings/SettingsScreen.kt      | 146 ++++--
+ .../shared/ui/settings/SettingsScreen.kt      | 148 ++++--
  .../settings/SettingsSubscriptionsScreen.kt   |  95 ++++
  .../shared/ui/theme/PreviewTheme.kt           |   2 +
  .../expensetracker/shared/ui/theme/Theme.kt   |   1 +
@@ -61,9 +61,8 @@ Subject: [PATCH] Add Tilla home bar, settings, themes, analytics and archive
  .../model/database/FakeExpenseRepository.kt   |  11 +
  .../UpcomingPaymentsViewModelTest.kt          |   5 +
  .../de/dbauer/expensetracker/shared/Main.kt   |  12 +-
- .../model/database/GetDatabaseBuilder.kt      |   6 +-
- 58 files changed, 4359 insertions(+), 530 deletions(-)
- create mode 100644 shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/13.json
+ .../shared/ui/theme/Theme.nonAndroid.kt       |   6 +-
+ 58 files changed, 4047 insertions(+), 532 deletions(-)
  create mode 100644 shared/src/commonMain/composeResources/drawable/ic_tilla_more.xml
  create mode 100644 shared/src/commonMain/composeResources/drawable/ic_tilla_sort.xml
  create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/analytics/AnalyticsScreen.kt
@@ -84,18 +83,10 @@ Subject: [PATCH] Add Tilla home bar, settings, themes, analytics and archive
  create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/ArchiveViewModel.kt
 
 diff --git a/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt b/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt
-index 7a29da6..61a5a44 100644
+index ee4de1a..2be3e30 100644
 --- a/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt
 +++ b/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt
-@@ -52,13 +52,14 @@ import de.dbauer.expensetracker.shared.data.CalendarPane
- import de.dbauer.expensetracker.shared.data.HomePane
- import de.dbauer.expensetracker.shared.data.MainNavRoute
- import de.dbauer.expensetracker.shared.data.UpcomingPane
--import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepository
- import de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase
-+import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepository
- import de.dbauer.expensetracker.shared.model.notification.ExpenseNotificationManager
- import de.dbauer.expensetracker.shared.ui.MainContent
+@@ -55,6 +55,7 @@ import de.dbauer.expensetracker.shared.ui.MainContent
  import de.dbauer.expensetracker.shared.ui.ThemeMode
  import de.dbauer.expensetracker.shared.ui.getDefaultTabRoute
  import de.dbauer.expensetracker.shared.ui.theme.ExpenseTrackerTheme
@@ -103,7 +94,7 @@ index 7a29da6..61a5a44 100644
  import de.dbauer.expensetracker.viewmodel.MainActivityViewModel
  import de.dbauer.expensetracker.widget.UpcomingPaymentsWidget
  import kotlinx.coroutines.Dispatchers
-@@ -266,6 +267,8 @@ class MainActivity : AppCompatActivity() {
+@@ -210,6 +211,8 @@ class MainActivity : AppCompatActivity() {
  
              // Use theme based on user setting
              val selectedTheme by userPreferencesRepository.themeMode.collectAsState()
@@ -112,7 +103,7 @@ index 7a29da6..61a5a44 100644
              val useDarkTheme =
                  when (selectedTheme) {
                      ThemeMode.Dark.value, ThemeMode.Amoled.value -> true
-@@ -279,7 +282,11 @@ class MainActivity : AppCompatActivity() {
+@@ -223,7 +226,11 @@ class MainActivity : AppCompatActivity() {
                  }
              }
  
@@ -125,27 +116,6 @@ index 7a29da6..61a5a44 100644
                  Surface(
                      modifier = Modifier.fillMaxSize(),
                      color = MaterialTheme.colorScheme.background,
-@@ -331,13 +338,13 @@ class MainActivity : AppCompatActivity() {
-                             },
-                             onClickRestore = {
-                                 importPathLauncher.launch(
--                                arrayOf(
--                                    Constants.BACKUP_MIME_TYPE,
--                                    "application/zip",
--                                    "application/x-zip-compressed",
--                                    "*/*",
--                                ),
--                            )
-+                                    arrayOf(
-+                                        Constants.BACKUP_MIME_TYPE,
-+                                        "application/zip",
-+                                        "application/x-zip-compressed",
-+                                        "*/*",
-+                                    ),
-+                                )
-                             },
-                             updateWidget = {
-                                 lifecycleScope.launch(Dispatchers.Main.immediate) {
 diff --git a/app/src/main/kotlin/de/dbauer/expensetracker/model/notification/NotificationLoopReceiver.kt b/app/src/main/kotlin/de/dbauer/expensetracker/model/notification/NotificationLoopReceiver.kt
 index 5d2b4f5..772dd92 100644
 --- a/app/src/main/kotlin/de/dbauer/expensetracker/model/notification/NotificationLoopReceiver.kt
@@ -182,300 +152,46 @@ index 601f02a..9c2040b 100644
                  val from =
                      Clock.System
                          .now()
-diff --git a/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/13.json b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/13.json
-new file mode 100644
-index 0000000..acf3c03
---- /dev/null
-+++ b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/13.json
-@@ -0,0 +1,288 @@
-+{
-+  "formatVersion": 1,
-+  "database": {
-+    "version": 13,
-+    "identityHash": "99c342a2c8492a5fd1425ab32fef8f42",
-+    "entities": [
-+      {
-+        "tableName": "recurring_expenses",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `description` TEXT, `price` REAL, `everyXRecurrence` INTEGER, `recurrence` INTEGER, `firstPayment` INTEGER, `currencyCode` TEXT NOT NULL, `notifyForExpense` INTEGER NOT NULL, `requireManualConfirmation` INTEGER NOT NULL, `endDate` INTEGER, `archivedDate` INTEGER, `suspended` INTEGER NOT NULL, `serviceId` TEXT)",
-+        "fields": [
-+          {
-+            "fieldPath": "id",
-+            "columnName": "id",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "name",
-+            "columnName": "name",
-+            "affinity": "TEXT"
-+          },
-+          {
-+            "fieldPath": "description",
-+            "columnName": "description",
-+            "affinity": "TEXT"
-+          },
-+          {
-+            "fieldPath": "price",
-+            "columnName": "price",
-+            "affinity": "REAL"
-+          },
-+          {
-+            "fieldPath": "everyXRecurrence",
-+            "columnName": "everyXRecurrence",
-+            "affinity": "INTEGER"
-+          },
-+          {
-+            "fieldPath": "recurrence",
-+            "columnName": "recurrence",
-+            "affinity": "INTEGER"
-+          },
-+          {
-+            "fieldPath": "firstPayment",
-+            "columnName": "firstPayment",
-+            "affinity": "INTEGER"
-+          },
-+          {
-+            "fieldPath": "currencyCode",
-+            "columnName": "currencyCode",
-+            "affinity": "TEXT",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "notifyForExpense",
-+            "columnName": "notifyForExpense",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "requireManualConfirmation",
-+            "columnName": "requireManualConfirmation",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "endDate",
-+            "columnName": "endDate",
-+            "affinity": "INTEGER"
-+          },
-+          {
-+            "fieldPath": "archivedDate",
-+            "columnName": "archivedDate",
-+            "affinity": "INTEGER"
-+          },
+diff --git a/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json
+index 61ec7e5..8b5fb63 100644
+--- a/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json
++++ b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json
+@@ -2,11 +2,11 @@
+   "formatVersion": 1,
+   "database": {
+     "version": 14,
+-    "identityHash": "a33fe24b67211949f3ce3d359d582082",
++    "identityHash": "3b4a33682dc12b6a2cc64c2ab32f0193",
+     "entities": [
+       {
+         "tableName": "recurring_expenses",
+-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `description` TEXT, `price` REAL, `everyXRecurrence` INTEGER, `recurrence` INTEGER, `firstPayment` INTEGER, `currencyCode` TEXT NOT NULL, `notifyForExpense` INTEGER NOT NULL, `requireManualConfirmation` INTEGER NOT NULL, `endDate` INTEGER, `archivedDate` INTEGER, `uuid` TEXT NOT NULL, `modifiedAt` INTEGER NOT NULL, `serviceId` TEXT)",
++        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `description` TEXT, `price` REAL, `everyXRecurrence` INTEGER, `recurrence` INTEGER, `firstPayment` INTEGER, `currencyCode` TEXT NOT NULL, `notifyForExpense` INTEGER NOT NULL, `requireManualConfirmation` INTEGER NOT NULL, `endDate` INTEGER, `archivedDate` INTEGER, `uuid` TEXT NOT NULL, `modifiedAt` INTEGER NOT NULL, `suspended` INTEGER NOT NULL, `serviceId` TEXT)",
+         "fields": [
+           {
+             "fieldPath": "id",
+@@ -84,6 +84,12 @@
+             "affinity": "INTEGER",
+             "notNull": true
+           },
 +          {
 +            "fieldPath": "suspended",
 +            "columnName": "suspended",
 +            "affinity": "INTEGER",
 +            "notNull": true
 +          },
-+          {
-+            "fieldPath": "serviceId",
-+            "columnName": "serviceId",
-+            "affinity": "TEXT"
-+          }
-+        ],
-+        "primaryKey": {
-+          "autoGenerate": true,
-+          "columnNames": [
-+            "id"
-+          ]
-+        }
-+      },
-+      {
-+        "tableName": "tags",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `color` INTEGER NOT NULL)",
-+        "fields": [
-+          {
-+            "fieldPath": "id",
-+            "columnName": "id",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "title",
-+            "columnName": "title",
-+            "affinity": "TEXT",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "color",
-+            "columnName": "color",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          }
-+        ],
-+        "primaryKey": {
-+          "autoGenerate": true,
-+          "columnNames": [
-+            "id"
-+          ]
-+        }
-+      },
-+      {
-+        "tableName": "ExpenseTagCrossRef",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`expenseId` INTEGER NOT NULL, `tagId` INTEGER NOT NULL, PRIMARY KEY(`expenseId`, `tagId`))",
-+        "fields": [
-+          {
-+            "fieldPath": "expenseId",
-+            "columnName": "expenseId",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "tagId",
-+            "columnName": "tagId",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          }
-+        ],
-+        "primaryKey": {
-+          "autoGenerate": false,
-+          "columnNames": [
-+            "expenseId",
-+            "tagId"
-+          ]
-+        },
-+        "indices": [
-+          {
-+            "name": "index_ExpenseTagCrossRef_tagId",
-+            "unique": false,
-+            "columnNames": [
-+              "tagId"
-+            ],
-+            "orders": [],
-+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ExpenseTagCrossRef_tagId` ON `${TABLE_NAME}` (`tagId`)"
-+          },
-+          {
-+            "name": "index_ExpenseTagCrossRef_expenseId",
-+            "unique": false,
-+            "columnNames": [
-+              "expenseId"
-+            ],
-+            "orders": [],
-+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ExpenseTagCrossRef_expenseId` ON `${TABLE_NAME}` (`expenseId`)"
-+          }
-+        ]
-+      },
-+      {
-+        "tableName": "reminders",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `expenseId` INTEGER NOT NULL, `daysBeforePayment` INTEGER NOT NULL, `lastNotificationDate` INTEGER, FOREIGN KEY(`expenseId`) REFERENCES `recurring_expenses`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-+        "fields": [
-+          {
-+            "fieldPath": "id",
-+            "columnName": "id",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "expenseId",
-+            "columnName": "expenseId",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "daysBeforePayment",
-+            "columnName": "daysBeforePayment",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "lastNotificationDate",
-+            "columnName": "lastNotificationDate",
-+            "affinity": "INTEGER"
-+          }
-+        ],
-+        "primaryKey": {
-+          "autoGenerate": true,
-+          "columnNames": [
-+            "id"
-+          ]
-+        },
-+        "indices": [
-+          {
-+            "name": "index_reminders_expenseId",
-+            "unique": false,
-+            "columnNames": [
-+              "expenseId"
-+            ],
-+            "orders": [],
-+            "createSql": "CREATE INDEX IF NOT EXISTS `index_reminders_expenseId` ON `${TABLE_NAME}` (`expenseId`)"
-+          }
-+        ],
-+        "foreignKeys": [
-+          {
-+            "table": "recurring_expenses",
-+            "onDelete": "CASCADE",
-+            "onUpdate": "NO ACTION",
-+            "columns": [
-+              "expenseId"
-+            ],
-+            "referencedColumns": [
-+              "id"
-+            ]
-+          }
-+        ]
-+      },
-+      {
-+        "tableName": "payment_records",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `expenseId` INTEGER NOT NULL, `paymentDate` INTEGER NOT NULL, FOREIGN KEY(`expenseId`) REFERENCES `recurring_expenses`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-+        "fields": [
-+          {
-+            "fieldPath": "id",
-+            "columnName": "id",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "expenseId",
-+            "columnName": "expenseId",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          },
-+          {
-+            "fieldPath": "paymentDate",
-+            "columnName": "paymentDate",
-+            "affinity": "INTEGER",
-+            "notNull": true
-+          }
-+        ],
-+        "primaryKey": {
-+          "autoGenerate": true,
-+          "columnNames": [
-+            "id"
-+          ]
-+        },
-+        "indices": [
-+          {
-+            "name": "index_payment_records_expenseId",
-+            "unique": false,
-+            "columnNames": [
-+              "expenseId"
-+            ],
-+            "orders": [],
-+            "createSql": "CREATE INDEX IF NOT EXISTS `index_payment_records_expenseId` ON `${TABLE_NAME}` (`expenseId`)"
-+          }
-+        ],
-+        "foreignKeys": [
-+          {
-+            "table": "recurring_expenses",
-+            "onDelete": "CASCADE",
-+            "onUpdate": "NO ACTION",
-+            "columns": [
-+              "expenseId"
-+            ],
-+            "referencedColumns": [
-+              "id"
-+            ]
-+          }
-+        ]
-+      }
-+    ],
-+    "setupQueries": [
-+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '99c342a2c8492a5fd1425ab32fef8f42')"
-+    ]
-+  }
-+}
+           {
+             "fieldPath": "serviceId",
+             "columnName": "serviceId",
+@@ -401,7 +407,7 @@
+     ],
+     "setupQueries": [
+       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a33fe24b67211949f3ce3d359d582082')"
++      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3b4a33682dc12b6a2cc64c2ab32f0193')"
+     ]
+   }
+ }
 \ No newline at end of file
 diff --git a/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt b/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
 index b0da4be..aed9f49 100644
@@ -675,10 +391,10 @@ index 5317b6e..123089f 100644
 +    <string name="settings_money_exchange_rates">汇率更新时间：%1$s</string>
  </resources>
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index d0e310d..5bc53eb 100644
+index 1355208..d6cf0b2 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -250,4 +250,135 @@
+@@ -355,4 +355,135 @@
      <!-- Quick templates & automatic icon selection -->
      <string name="edit_expense_quick_templates">Quick templates</string>
      <string name="edit_expense_quick_templates_hint">Tap to fill name, icon and price</string>
@@ -815,7 +531,7 @@ index d0e310d..5bc53eb 100644
 +    <string name="settings_money_exchange_rates">Exchange rates: %1$s</string>
  </resources>
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/Navigation.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/Navigation.kt
-index 7719749..23d65f6 100644
+index a79930f..84c6569 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/Navigation.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/Navigation.kt
 @@ -24,6 +24,12 @@ object UpcomingPane : MainNavRoute
@@ -831,9 +547,9 @@ index 7719749..23d65f6 100644
  @Serializable
  object SettingsPane : MainNavRoute
  
-@@ -36,6 +42,21 @@ object SettingsPaneLibraries
+@@ -39,6 +45,21 @@ object SettingsPaneDefaultCurrency
  @Serializable
- object SettingsPaneDefaultCurrency
+ object SettingsPaneSync
  
 +@Serializable
 +object SettingsPaneGeneral
@@ -854,7 +570,7 @@ index 7719749..23d65f6 100644
  class EditExpensePane(val expenseId: Int? = null)
  
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
-index 7560ac8..cd86822 100644
+index 766bfc3..04fd490 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
 @@ -42,6 +42,7 @@ data class RecurringExpenseData(
@@ -866,19 +582,19 @@ index 7560ac8..cd86822 100644
  ) {
      fun getNextPaymentDay(): LocalDate? {
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/di/Module.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/di/Module.kt
-index 6517eee..38098d3 100644
+index b430076..cb478fe 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/di/Module.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/di/Module.kt
-@@ -15,6 +15,8 @@ import de.dbauer.expensetracker.shared.model.notification.ExpenseNotificationMan
+@@ -26,6 +26,8 @@ import de.dbauer.expensetracker.shared.model.sync.SyncService
  import de.dbauer.expensetracker.shared.ui.whatsnew.FakeWhatsNew
  import de.dbauer.expensetracker.shared.ui.whatsnew.IWhatsNew
  import de.dbauer.expensetracker.shared.ui.whatsnew.WhatsNew
 +import de.dbauer.expensetracker.shared.viewmodel.AnalyticsViewModel
 +import de.dbauer.expensetracker.shared.viewmodel.ArchiveViewModel
+ import de.dbauer.expensetracker.shared.viewmodel.BackupViewModel
  import de.dbauer.expensetracker.shared.viewmodel.CalendarViewModel
  import de.dbauer.expensetracker.shared.viewmodel.EditRecurringExpenseViewModel
- import de.dbauer.expensetracker.shared.viewmodel.MainNavigationViewModel
-@@ -37,6 +39,8 @@ val sharedModule =
+@@ -50,6 +52,8 @@ val sharedModule =
          single { RecurringExpenseDatabase.getRecurringExpenseDatabase(get()) }
          single { get<RecurringExpenseDatabase>().recurringExpenseDao() }.bind<RecurringExpenseDao>()
          viewModelOf(::RecurringExpenseViewModel)
@@ -887,7 +603,7 @@ index 6517eee..38098d3 100644
          viewModelOf(::UpcomingPaymentsViewModel)
          viewModelOf(::CalendarViewModel)
          viewModel { (expenseId: Int?) ->
-@@ -54,6 +58,8 @@ val sharedModule =
+@@ -73,6 +77,8 @@ val sharedModule =
  val previewModule =
      module {
          viewModelOf(::RecurringExpenseViewModel)
@@ -897,11 +613,11 @@ index 6517eee..38098d3 100644
          viewModelOf(::CalendarViewModel)
          viewModelOf(::SettingsViewModel)
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepository.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepository.kt
-index 751da37..4291f1a 100644
+index e4682ce..7dff0b2 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepository.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepository.kt
-@@ -113,6 +113,13 @@ class ExpenseRepository(
-             recurringExpenseDao.setArchivedDate(expenseId, null)
+@@ -187,6 +187,13 @@ class ExpenseRepository(
+             recurringExpenseDao.setArchivedDate(expenseId, null, modifiedAt = now())
          }
  
 +    override suspend fun setSuspended(
@@ -915,10 +631,10 @@ index 751da37..4291f1a 100644
          expenseId: Int,
          nowEpoch: Long,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/FakePreviewExpenseRepository.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/FakePreviewExpenseRepository.kt
-index dd89fd2..b7e7b5a 100644
+index 4072eb3..df1bdf4 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/FakePreviewExpenseRepository.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/FakePreviewExpenseRepository.kt
-@@ -54,6 +54,11 @@ class FakePreviewExpenseRepository : IExpenseRepository {
+@@ -60,6 +60,11 @@ class FakePreviewExpenseRepository : IExpenseRepository {
  
      override suspend fun unarchive(expenseId: Int) {}
  
@@ -931,10 +647,10 @@ index dd89fd2..b7e7b5a 100644
          expenseId: Int,
          nowEpoch: Long,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/IExpenseRepository.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/IExpenseRepository.kt
-index 2e50ccc..740504b 100644
+index 0c7b2cc..2ae3271 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/IExpenseRepository.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/IExpenseRepository.kt
-@@ -26,6 +26,11 @@ interface IExpenseRepository {
+@@ -36,6 +36,11 @@ interface IExpenseRepository {
  
      suspend fun unarchive(expenseId: Int)
  
@@ -947,11 +663,11 @@ index 2e50ccc..740504b 100644
          expenseId: Int,
          nowEpoch: Long,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDao.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDao.kt
-index c362660..d42d14e 100644
+index afa4b15..b1b73db 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDao.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDao.kt
-@@ -37,6 +37,12 @@ interface RecurringExpenseDao {
-         archivedDate: Long?,
+@@ -58,6 +58,12 @@ interface RecurringExpenseDao {
+         modifiedAt: Long,
      )
  
 +    @Query("UPDATE recurring_expenses SET suspended = :suspended WHERE id = :id")
@@ -964,66 +680,45 @@ index c362660..d42d14e 100644
          "SELECT id, name FROM recurring_expenses WHERE endDate IS NOT NULL AND endDate <= :now AND archivedDate IS NULL",
      )
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
-index 5eff1e0..fa004bc 100644
+index 11974d3..86d9924 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
-@@ -23,7 +23,7 @@ expect object RecurringExpenseDatabaseConstructor : RoomDatabaseConstructor<Recu
-         ReminderEntry::class,
-         PaymentRecordEntry::class,
-     ],
--    version = 12,
-+    version = 13,
- )
- @ConstructedBy(RecurringExpenseDatabaseConstructor::class)
- abstract class RecurringExpenseDatabase : RoomDatabase() {
-@@ -43,6 +43,7 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
-                 .addMigrations(migration_9_10)
-                 .addMigrations(migration_10_11)
-                 .addMigrations(migration_11_12)
-+                .addMigrations(migration_12_13)
-                 .fallbackToDestructiveMigrationOnDowngrade(true)
-                 .setQueryCoroutineContext(ioDispatcher)
-                 .build()
-@@ -352,5 +353,13 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
+@@ -393,6 +393,9 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
+                     connection.executeSQL(
+                         "ALTER TABLE recurring_expenses ADD COLUMN serviceId TEXT DEFAULT NULL",
                      )
-                 }
-             }
-+        val migration_12_13 =
-+            object : Migration(12, 13) {
-+                override suspend fun migrate(connection: SQLiteConnection) {
-+                    connection.execSQL(
++                    connection.executeSQL(
 +                        "ALTER TABLE recurring_expenses ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0",
 +                    )
-+                }
-+            }
+                 }
+             }
      }
- }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt
-index 6fd49a4..4274f4e 100644
+index 3b29156..b03dc31 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt
-@@ -18,6 +18,7 @@ data class RecurringExpenseEntry(
-     @ColumnInfo(name = "requireManualConfirmation") val requireManualConfirmation: Boolean = false,
-     @ColumnInfo(name = "endDate") val endDate: Long? = null,
-     @ColumnInfo(name = "archivedDate") val archivedDate: Long? = null,
+@@ -26,6 +26,7 @@ data class RecurringExpenseEntry(
+     @ColumnInfo(name = "uuid") val uuid: String = newEntryUuid(),
+     /** Epoch milliseconds of the last change made by the user. */
+     @ColumnInfo(name = "modifiedAt") val modifiedAt: Long = 0,
 +    @ColumnInfo(name = "suspended") val suspended: Boolean = false,
      @ColumnInfo(name = "serviceId") val serviceId: String? = null,
  ) {
-     fun getMonthlyPrice(): Float {
+     /** The interval is at least 1. Older app versions allowed to enter 0. */
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt
-index 598cdb0..140c07e 100644
+index da3fc7c..0525ebe 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt
-@@ -17,6 +17,7 @@ internal fun RecurringExpenseData.toEntryRecurringExpense(defaultCurrencyCode: S
-         requireManualConfirmation = this.requireManualConfirmation,
-         endDate = this.endDate?.toEpochMilliseconds(),
+@@ -23,6 +23,7 @@ internal fun RecurringExpenseData.toEntryRecurringExpense(
          archivedDate = this.archivedDate?.toEpochMilliseconds(),
+         uuid = uuid,
+         modifiedAt = modifiedAt,
 +        suspended = this.suspended,
          serviceId = this.serviceId,
      )
  }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
-index f637334..f31bb7a 100644
+index 324c76c..a30b88c 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 @@ -30,10 +30,12 @@ internal fun RecurringExpenseWithTagsEntry.toRecurringExpenseData(
@@ -1105,7 +800,7 @@ index 1936bb2..aa895bb 100644
 +    override val averageExpensesPeriod = preference("AVERAGE_EXPENSES_PERIOD", 1)
  }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/notification/ExpenseNotificationManager.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/notification/ExpenseNotificationManager.kt
-index ef5b03d..be97d02 100644
+index 3a27e0a..8d5944a 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/notification/ExpenseNotificationManager.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/notification/ExpenseNotificationManager.kt
 @@ -26,7 +26,7 @@ open class ExpenseNotificationManager(
@@ -1118,7 +813,7 @@ index ef5b03d..be97d02 100644
                  expense.getNextPaymentDay()?.let { nextPaymentDay ->
                      val daysToNextPayment = DateTimeCalculator.getDaysFromNowUntil(nextPaymentDay)
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/DefaultTab.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/DefaultTab.kt
-index 9f1996b..38918d9 100644
+index 9747122..3a554ca 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/DefaultTab.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/DefaultTab.kt
 @@ -1,5 +1,6 @@
@@ -1144,25 +839,27 @@ index 9f1996b..38918d9 100644
          else -> HomePane()
      }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
-index 5585ec7..7a6eddf 100644
+index 45c8b3b..ae6c725 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
-@@ -1,35 +1,18 @@
+@@ -1,36 +1,19 @@
  package de.dbauer.expensetracker.shared.ui
  
--import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
 -import androidx.compose.foundation.layout.PaddingValues
 -import androidx.compose.foundation.layout.Row
 -import androidx.compose.foundation.layout.WindowInsets
 -import androidx.compose.foundation.layout.calculateEndPadding
 -import androidx.compose.foundation.layout.calculateStartPadding
 -import androidx.compose.foundation.layout.consumeWindowInsets
-+import androidx.compose.foundation.layout.Box
  import androidx.compose.foundation.layout.fillMaxSize
 -import androidx.compose.foundation.layout.fillMaxWidth
 -import androidx.compose.foundation.layout.ime
 -import androidx.compose.foundation.layout.imePadding
  import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.windowInsetsPadding
+-import androidx.compose.foundation.text.KeyboardOptions
 +import androidx.compose.foundation.shape.RoundedCornerShape
  import androidx.compose.material.icons.Icons
  import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -1180,35 +877,38 @@ index 5585ec7..7a6eddf 100644
 -import androidx.compose.material3.IconToggleButton
  import androidx.compose.material3.MaterialTheme
  import androidx.compose.material3.Scaffold
--import androidx.compose.material3.SearchBar
 -import androidx.compose.material3.SearchBarDefaults
  import androidx.compose.material3.Snackbar
  import androidx.compose.material3.SnackbarDuration
  import androidx.compose.material3.SnackbarHost
-@@ -38,7 +21,6 @@ import androidx.compose.material3.SnackbarResult
+@@ -38,10 +21,7 @@ import androidx.compose.material3.SnackbarHostState
+ import androidx.compose.material3.SnackbarResult
  import androidx.compose.material3.Surface
  import androidx.compose.material3.Text
+-import androidx.compose.material3.TextField
+-import androidx.compose.material3.TextFieldDefaults
  import androidx.compose.material3.TopAppBar
 -import androidx.compose.material3.TopAppBarDefaults
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.runtime.collectAsState
-@@ -49,14 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
+@@ -53,15 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
  import androidx.compose.runtime.saveable.rememberSaveable
  import androidx.compose.runtime.setValue
  import androidx.compose.ui.Modifier
 -import androidx.compose.ui.focus.FocusRequester
 -import androidx.compose.ui.focus.focusRequester
+-import androidx.compose.ui.graphics.Color
 -import androidx.compose.ui.platform.LocalDensity
 -import androidx.compose.ui.platform.LocalLayoutDirection
--import androidx.compose.ui.graphics.Color
 -import androidx.compose.ui.graphics.luminance
+-import androidx.compose.ui.text.input.ImeAction
  import androidx.compose.ui.tooling.preview.Preview
 -import androidx.compose.ui.unit.LayoutDirection
  import androidx.compose.ui.unit.dp
  import androidx.navigation.NavDestination.Companion.hasRoute
  import androidx.navigation.NavGraph.Companion.findStartDestination
-@@ -68,7 +43,8 @@ import androidx.navigation.toRoute
+@@ -73,7 +45,8 @@ import androidx.navigation.toRoute
  import androidx.navigationevent.NavigationEventInfo
  import androidx.navigationevent.compose.NavigationBackHandler
  import androidx.navigationevent.compose.rememberNavigationEventState
@@ -1218,10 +918,10 @@ index 5585ec7..7a6eddf 100644
  import de.dbauer.expensetracker.shared.data.CalendarPane
  import de.dbauer.expensetracker.shared.data.EditExpensePane
  import de.dbauer.expensetracker.shared.data.HomePane
-@@ -79,8 +55,12 @@ import de.dbauer.expensetracker.shared.data.UpcomingPane
- import de.dbauer.expensetracker.shared.data.WhatsNew
- import de.dbauer.expensetracker.shared.data.isInRoute
+@@ -87,8 +60,12 @@ import de.dbauer.expensetracker.shared.model.backup.IBackupService
  import de.dbauer.expensetracker.shared.model.database.IExpenseRepository
+ import de.dbauer.expensetracker.shared.model.sync.ISyncService
+ import de.dbauer.expensetracker.shared.model.sync.SyncState
 +import de.dbauer.expensetracker.shared.ui.analytics.AnalyticsScreen
 +import de.dbauer.expensetracker.shared.ui.archive.ArchiveScreen
  import de.dbauer.expensetracker.shared.ui.calendar.CalendarScreen
@@ -1229,9 +929,9 @@ index 5585ec7..7a6eddf 100644
 +import de.dbauer.expensetracker.shared.ui.home.HomeSearchField
 +import de.dbauer.expensetracker.shared.ui.home.TillaHomeTopBar
  import de.dbauer.expensetracker.shared.ui.settings.SettingsScreen
- import de.dbauer.expensetracker.shared.ui.tags.TagsScreen
- import de.dbauer.expensetracker.shared.ui.theme.ExpenseTrackerThemePreview
-@@ -93,15 +73,10 @@ import org.jetbrains.compose.resources.stringResource
+ import de.dbauer.expensetracker.shared.ui.settings.SyncBanner
+ import de.dbauer.expensetracker.shared.ui.settings.isTemporaryProblem
+@@ -104,15 +81,10 @@ import org.jetbrains.compose.resources.stringResource
  import org.koin.compose.koinInject
  import org.koin.compose.viewmodel.koinViewModel
  import recurringexpensetracker.shared.generated.resources.Res
@@ -1249,10 +949,10 @@ index 5585ec7..7a6eddf 100644
  import recurringexpensetracker.shared.generated.resources.snackbar_expense_archived
  import recurringexpensetracker.shared.generated.resources.snackbar_expense_unarchived
  import recurringexpensetracker.shared.generated.resources.tags_delete_undo
-@@ -135,20 +110,38 @@ fun MainContent(
-     val navController = rememberNavController()
-     val backStackEntry by navController.currentBackStackEntryAsState()
-     val snackbarHostState = remember { SnackbarHostState() }
+@@ -158,20 +130,38 @@ fun MainContent(
+         // The same problem has to be shown again if it comes back after it was solved.
+         if (syncState is SyncState.Active || syncState == SyncState.Off) dismissedSyncState = null
+     }
 -    val pageBackground =
 -        if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
 -            TillaBackgroundLight
@@ -1300,15 +1000,16 @@ index 5585ec7..7a6eddf 100644
      LaunchedEffect(deferredStartRoute) {
          val route = deferredStartRoute ?: return@LaunchedEffect
          navController.navigate(route) {
-@@ -162,35 +155,85 @@ fun MainContent(
+@@ -185,10 +175,69 @@ fun MainContent(
  
      Scaffold(
          modifier = modifier,
 -        containerColor = pageBackground,
 +        containerColor = MaterialTheme.colorScheme.background,
          topBar = {
--            mainNavigationViewModel.topAppBar()
-+            when {
+             Column {
+-                mainNavigationViewModel.topAppBar()
++                when {
 +                isHome && isSearchActive -> {
 +                    HomeSearchField(
 +                        query = homeViewModel.searchQuery,
@@ -1368,9 +1069,10 @@ index 5585ec7..7a6eddf 100644
 +                    mainNavigationViewModel.topAppBar()
 +                }
 +            }
-         },
-         snackbarHost = {
-             SnackbarHost(hostState = snackbarHostState) {
+                 // Problems that solve themselves are only shown on the sync screen.
+                 val problem = syncState.takeUnless { it.isTemporaryProblem }?.problemMessage()
+                 val onList =
+@@ -215,26 +264,17 @@ fun MainContent(
                  Snackbar(it)
              }
          },
@@ -1402,7 +1104,7 @@ index 5585ec7..7a6eddf 100644
                      )
                  }
              }
-@@ -201,222 +244,43 @@ fun MainContent(
+@@ -245,222 +285,43 @@ fun MainContent(
                  startDestination = startRoute,
                  modifier = Modifier.fillMaxSize(),
              ) {
@@ -1419,9 +1121,8 @@ index 5585ec7..7a6eddf 100644
                          if (homeRoute.showArchived) {
 -                            recurringExpenseViewModel.onFilterRowVisibilityChange(true)
 -                            recurringExpenseViewModel.setShowArchived(true)
-+                            navController.navigate(ArchivePane)
-                         }
-                     }
+-                        }
+-                    }
 -
 -                    val backState =
 -                        rememberNavigationEventState(
@@ -1439,58 +1140,58 @@ index 5585ec7..7a6eddf 100644
 -
 -                    if (isSearchActive) {
 -                        mainNavigationViewModel.topAppBar = {
--                            SearchBar(
--                                inputField = {
--                                    SearchBarDefaults.InputField(
--                                        query = recurringExpenseViewModel.searchQuery,
--                                        onQueryChange = { recurringExpenseViewModel.onSearchQueryChanged(it) },
--                                        onSearch = { },
--                                        expanded = false,
--                                        onExpandedChange = { },
--                                        modifier = Modifier.focusRequester(focusRequester),
--                                        placeholder = {
--                                            Text(text = stringResource(Res.string.home_search_placeholder))
--                                        },
--                                        leadingIcon = {
--                                            IconButton(
--                                                onClick = {
--                                                    recurringExpenseViewModel.onSearchQueryChanged("")
--                                                    isSearchActive = false
--                                                },
--                                            ) {
--                                                Icon(
--                                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
--                                                    contentDescription =
--                                                        stringResource(Res.string.home_search_close_content_desc),
--                                                )
--                                            }
--                                        },
--                                        trailingIcon = {
--                                            if (recurringExpenseViewModel.searchQuery.isNotEmpty()) {
--                                                IconButton(
--                                                    onClick = {
--                                                        recurringExpenseViewModel.onSearchQueryChanged("")
--                                                    },
--                                                ) {
--                                                    Icon(
--                                                        imageVector = Icons.Default.Close,
--                                                        contentDescription =
--                                                            stringResource(
--                                                                Res.string.home_search_clear_content_desc,
--                                                            ),
--                                                    )
--                                                }
--                                            }
--                                        },
--                                    )
--                                },
--                                expanded = false,
--                                onExpandedChange = { },
+-                            TextField(
+-                                value = recurringExpenseViewModel.searchQuery,
+-                                onValueChange = { recurringExpenseViewModel.onSearchQueryChanged(it) },
 -                                modifier =
 -                                    Modifier
+-                                        .windowInsetsPadding(SearchBarDefaults.windowInsets)
+-                                        .padding(start = 16.dp, top = 8.dp, end = 16.dp)
 -                                        .fillMaxWidth()
--                                        .padding(horizontal = 16.dp),
--                            ) { }
+-                                        .focusRequester(focusRequester),
+-                                placeholder = {
+-                                    Text(text = stringResource(Res.string.home_search_placeholder))
+-                                },
+-                                leadingIcon = {
+-                                    IconButton(
+-                                        onClick = {
+-                                            recurringExpenseViewModel.onSearchQueryChanged("")
+-                                            isSearchActive = false
+-                                        },
+-                                    ) {
+-                                        Icon(
+-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+-                                            contentDescription =
+-                                                stringResource(Res.string.home_search_close_content_desc),
+-                                        )
+-                                    }
+-                                },
+-                                trailingIcon = {
+-                                    if (recurringExpenseViewModel.searchQuery.isNotEmpty()) {
+-                                        IconButton(
+-                                            onClick = {
+-                                                recurringExpenseViewModel.onSearchQueryChanged("")
+-                                            },
+-                                        ) {
+-                                            Icon(
+-                                                imageVector = Icons.Default.Close,
+-                                                contentDescription =
+-                                                    stringResource(Res.string.home_search_clear_content_desc),
+-                                            )
+-                                        }
+-                                    }
+-                                },
+-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+-                                singleLine = true,
+-                                shape = SearchBarDefaults.inputFieldShape,
+-                                colors =
+-                                    TextFieldDefaults.colors(
+-                                        focusedContainerColor = SearchBarDefaults.colors().containerColor,
+-                                        unfocusedContainerColor = SearchBarDefaults.colors().containerColor,
+-                                        focusedIndicatorColor = Color.Transparent,
+-                                        unfocusedIndicatorColor = Color.Transparent,
+-                                    ),
+-                            )
 -                        }
 -
 -                        LaunchedEffect(Unit) {
@@ -1538,8 +1239,9 @@ index 5585ec7..7a6eddf 100644
 -                                    containerColor = pageBackground,
 -                                ),
 -                            )
--                        }
--                    }
++                            navController.navigate(ArchivePane)
+                         }
+                     }
 -
 -                    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 -                    val bottomPadding = if (keyboardOpen) 0.dp else 80.dp
@@ -1640,7 +1342,7 @@ index 5585ec7..7a6eddf 100644
                                  top = 8.dp,
                                  start = 16.dp,
                                  end = 16.dp,
-@@ -424,22 +288,22 @@ fun MainContent(
+@@ -468,22 +329,22 @@ fun MainContent(
                          modifier = Modifier.padding(paddingValues),
                      )
                  }
@@ -1673,16 +1375,16 @@ index 5585ec7..7a6eddf 100644
                  composable<SettingsPane> {
                      var topAppBar by remember { mutableStateOf<@Composable () -> Unit>({}) }
                      SettingsScreen(
-@@ -454,6 +318,8 @@ fun MainContent(
-                         hasNotificationPermission = hasNotificationPermission,
+@@ -496,6 +357,8 @@ fun MainContent(
                          requestNotificationPermission = requestNotificationPermission,
                          navigateToPermissionsSettings = navigateToPermissionsSettings,
+                         snackbarHostState = snackbarHostState,
 +                        onClickArchive = { navController.navigate(ArchivePane) },
 +                        onNavigateBack = { navController.navigateUp() },
                          setTopAppBar = {
                              mainNavigationViewModel.topAppBar = it
                              topAppBar = it
-@@ -462,9 +328,10 @@ fun MainContent(
+@@ -506,9 +369,10 @@ fun MainContent(
                      )
                      mainNavigationViewModel.topAppBar = topAppBar
                  }
@@ -1695,7 +1397,7 @@ index 5585ec7..7a6eddf 100644
                      val expenseRepository = koinInject<IExpenseRepository>()
                      val snackbarScope = rememberCoroutineScope()
                      val archivedMessage = stringResource(Res.string.snackbar_expense_archived)
-@@ -525,6 +392,7 @@ fun MainContent(
+@@ -569,6 +433,7 @@ fun MainContent(
                      )
                      mainNavigationViewModel.topAppBar = topAppBar
                  }
@@ -1703,7 +1405,7 @@ index 5585ec7..7a6eddf 100644
                  composable<TagsPane> {
                      var topAppBar by remember { mutableStateOf<@Composable () -> Unit>({}) }
                      TagsScreen(
-@@ -540,13 +408,12 @@ fun MainContent(
+@@ -584,13 +449,12 @@ fun MainContent(
                      )
                      mainNavigationViewModel.topAppBar = topAppBar
                  }
@@ -1719,7 +1421,7 @@ index 5585ec7..7a6eddf 100644
                              },
                          )
                      }
-@@ -563,6 +430,25 @@ fun MainContent(
+@@ -607,6 +471,25 @@ fun MainContent(
      )
  }
  
@@ -2958,7 +2660,7 @@ index 0000000..e0f796a
 +    }
 +}
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
-index 88a1a52..c7d9306 100644
+index 2cc3e00..aa880a4 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 @@ -15,6 +15,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -4447,10 +4149,10 @@ index 0000000..f125bdc
 +}
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsGeneralScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsGeneralScreen.kt
 new file mode 100644
-index 0000000..b83c004
+index 0000000..b69497b
 --- /dev/null
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsGeneralScreen.kt
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,282 @@
 +package de.dbauer.expensetracker.shared.ui.settings
 +
 +import androidx.compose.animation.AnimatedVisibility
@@ -4463,17 +4165,16 @@ index 0000000..b83c004
 +import androidx.compose.foundation.verticalScroll
 +import androidx.compose.material.icons.Icons
 +import androidx.compose.material.icons.rounded.Android
-+import androidx.compose.material.icons.rounded.Backup
 +import androidx.compose.material.icons.rounded.DateRange
 +import androidx.compose.material.icons.rounded.Fingerprint
 +import androidx.compose.material.icons.rounded.Home
 +import androidx.compose.material.icons.rounded.Info
 +import androidx.compose.material.icons.rounded.Notifications
-+import androidx.compose.material.icons.rounded.Restore
 +import androidx.compose.material.icons.rounded.Schedule
 +import androidx.compose.material.icons.rounded.Tag
 +import androidx.compose.material3.AlertDialog
 +import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.SnackbarHostState
 +import androidx.compose.material3.Text
 +import androidx.compose.material3.TextButton
 +import androidx.compose.material3.TextField
@@ -4501,8 +4202,6 @@ index 0000000..b83c004
 +import recurringexpensetracker.shared.generated.resources.settings_about
 +import recurringexpensetracker.shared.generated.resources.settings_about_app
 +import recurringexpensetracker.shared.generated.resources.settings_backup
-+import recurringexpensetracker.shared.generated.resources.settings_backup_create
-+import recurringexpensetracker.shared.generated.resources.settings_backup_restore
 +import recurringexpensetracker.shared.generated.resources.settings_default_tab
 +import recurringexpensetracker.shared.generated.resources.settings_general_interface
 +import recurringexpensetracker.shared.generated.resources.settings_general_notifications
@@ -4530,12 +4229,12 @@ index 0000000..b83c004
 +    canUseNotifications: Boolean,
 +    hasNotificationPermission: Boolean,
 +    onClickTags: () -> Unit,
-+    onClickBackup: () -> Unit,
-+    onClickRestore: () -> Unit,
 +    onBiometricCheckedChange: (Boolean) -> Unit,
 +    requestNotificationPermission: () -> Unit,
 +    navigateToPermissionsSettings: () -> Unit,
 +    onClickAbout: () -> Unit,
++    snackbarHostState: SnackbarHostState,
++    onClickSync: () -> Unit,
 +    modifier: Modifier = Modifier,
 +    viewModel: SettingsViewModel = koinViewModel(),
 +) {
@@ -4637,20 +4336,8 @@ index 0000000..b83c004
 +            }
 +        }
 +
-+        SettingsSectionTitle(stringResource(Res.string.settings_general_storage))
-+        SettingsGroup {
-+            SettingsRow(
-+                icon = Icons.Rounded.Backup,
-+                title = stringResource(Res.string.settings_backup_create),
-+                onClick = onClickBackup,
-+            )
-+            SettingsDivider()
-+            SettingsRow(
-+                icon = Icons.Rounded.Restore,
-+                title = stringResource(Res.string.settings_backup_restore),
-+                onClick = onClickRestore,
-+            )
-+        }
++        BackupSettings(snackbarHostState = snackbarHostState)
++        SyncSettings(onClick = onClickSync)
 +
 +        SettingsSectionTitle(stringResource(Res.string.settings_general_system))
 +        SettingsGroup {
@@ -4959,7 +4646,7 @@ index 0000000..0d9d317
 +        },
 +    )
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
-index c7f4f31..9fcfbcd 100644
+index 1534b5e..e41fc89 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
 @@ -2,6 +2,7 @@ package de.dbauer.expensetracker.shared.ui.settings
@@ -4970,7 +4657,7 @@ index c7f4f31..9fcfbcd 100644
  import androidx.compose.material.icons.Icons
  import androidx.compose.material.icons.automirrored.filled.ArrowBack
  import androidx.compose.material.icons.filled.Close
-@@ -28,13 +29,20 @@ import androidx.compose.ui.graphics.Color
+@@ -30,14 +31,21 @@ import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.tooling.preview.Preview
  import androidx.compose.ui.tooling.preview.PreviewParameter
  import androidx.compose.ui.tooling.preview.PreviewParameterProvider
@@ -4987,11 +4674,12 @@ index c7f4f31..9fcfbcd 100644
  import de.dbauer.expensetracker.shared.data.SettingsPaneLibraries
 +import de.dbauer.expensetracker.shared.data.SettingsPaneMoney
 +import de.dbauer.expensetracker.shared.data.SettingsPaneSubscriptions
+ import de.dbauer.expensetracker.shared.data.SettingsPaneSync
 +import de.dbauer.expensetracker.shared.getAppVersion
  import de.dbauer.expensetracker.shared.ui.about.AboutLibrariesScreen
  import de.dbauer.expensetracker.shared.ui.about.AboutScreen
  import de.dbauer.expensetracker.shared.ui.theme.ExpenseTrackerThemePreview
-@@ -44,12 +52,17 @@ import org.koin.compose.viewmodel.koinViewModel
+@@ -47,12 +55,17 @@ import org.koin.compose.viewmodel.koinViewModel
  import recurringexpensetracker.shared.generated.resources.Res
  import recurringexpensetracker.shared.generated.resources.settings_about_app
  import recurringexpensetracker.shared.generated.resources.settings_about_libraries
@@ -5007,24 +4695,27 @@ index c7f4f31..9fcfbcd 100644
 +import recurringexpensetracker.shared.generated.resources.settings_money_title
 +import recurringexpensetracker.shared.generated.resources.settings_subscriptions_card_layout_title
 +import recurringexpensetracker.shared.generated.resources.settings_subscriptions_title
+ import recurringexpensetracker.shared.generated.resources.sync_title
  import recurringexpensetracker.shared.generated.resources.top_app_bar_navigate_up_content_desc
  
- @OptIn(ExperimentalMaterial3Api::class)
-@@ -66,10 +79,13 @@ fun SettingsScreen(
+@@ -67,6 +80,8 @@ fun SettingsScreen(
      onBiometricCheckedChange: (Boolean) -> Unit,
      requestNotificationPermission: () -> Unit,
      navigateToPermissionsSettings: () -> Unit,
 +    onClickArchive: () -> Unit,
 +    onNavigateBack: () -> Unit,
      setTopAppBar: (@Composable () -> Unit) -> Unit,
+     snackbarHostState: SnackbarHostState,
      modifier: Modifier = Modifier,
+@@ -75,6 +90,7 @@ fun SettingsScreen(
  ) {
      val settingsNavController = rememberNavController()
+     val currentOnSyncScreenOpen by rememberUpdatedState(onSyncScreenOpen)
 +    val appVersion = remember { getAppVersion() }
  
      NavHost(
          navController = settingsNavController,
-@@ -78,44 +94,96 @@ fun SettingsScreen(
+@@ -83,27 +99,88 @@ fun SettingsScreen(
      ) {
          composable<SettingsPane> {
              setTopAppBar {
@@ -5063,18 +4754,18 @@ index c7f4f31..9fcfbcd 100644
                  canUseBiometric = canUseBiometric,
                  canUseNotifications = canUseNotifications,
                  hasNotificationPermission = hasNotificationPermission,
--                canUseBackup = canUseBackup,
 +                onClickTags = onClickTags,
-                 onClickBackup = onClickBackup,
-                 onClickRestore = onClickRestore,
                  onBiometricCheckedChange = onBiometricCheckedChange,
                  requestNotificationPermission = requestNotificationPermission,
                  navigateToPermissionsSettings = navigateToPermissionsSettings,
 -                onClickDefaultCurrency = { settingsNavController.navigate(SettingsPaneDefaultCurrency) },
+-                onClickSync = { settingsNavController.navigate(SettingsPaneSync) },
                  onClickAbout = { settingsNavController.navigate(SettingsPaneAbout) },
-             )
-         }
- 
+                 snackbarHostState = snackbarHostState,
++                onClickSync = { settingsNavController.navigate(SettingsPaneSync) },
++            )
++        }
++
 +        composable<SettingsPaneAppearance> {
 +            setTopAppBar {
 +                SettingsTopBar(
@@ -5120,9 +4811,11 @@ index c7f4f31..9fcfbcd 100644
 +                onClickDefaultCurrency = {
 +                    settingsNavController.navigate(SettingsPaneDefaultCurrency)
 +                },
-+            )
-+        }
-+
+             )
+         }
+ 
+@@ -127,17 +204,9 @@ fun SettingsScreen(
+ 
          composable<SettingsPaneAbout> {
              setTopAppBar {
 -                TopAppBar(
@@ -5142,7 +4835,7 @@ index c7f4f31..9fcfbcd 100644
                  )
              }
              AboutScreen(
-@@ -125,16 +193,9 @@ fun SettingsScreen(
+@@ -147,16 +216,9 @@ fun SettingsScreen(
  
          composable<SettingsPaneLibraries> {
              setTopAppBar {
@@ -5162,7 +4855,15 @@ index c7f4f31..9fcfbcd 100644
                  )
              }
              AboutLibrariesScreen()
-@@ -236,6 +297,25 @@ fun SettingsScreen(
+@@ -256,7 +318,6 @@ fun SettingsScreen(
+             )
+         }
+     }
+-
+     // After the NavHost, which sets up the destinations first.
+     LaunchedEffect(openSyncScreen) {
+         if (openSyncScreen) {
+@@ -266,6 +327,25 @@ fun SettingsScreen(
      }
  }
  
@@ -5188,15 +4889,15 @@ index c7f4f31..9fcfbcd 100644
  private class SettingsScreenPreviewProvider : PreviewParameterProvider<Boolean> {
      override val values: Sequence<Boolean>
          get() = sequenceOf(true, false)
-@@ -262,6 +342,8 @@ private fun SettingsScreenPreview(
+@@ -289,6 +369,8 @@ private fun SettingsScreenPreview(
                  onBiometricCheckedChange = { checked = it },
                  requestNotificationPermission = {},
                  navigateToPermissionsSettings = {},
 +                onClickArchive = {},
 +                onNavigateBack = {},
                  setTopAppBar = {},
+                 snackbarHostState = remember { SnackbarHostState() },
              )
-         }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsSubscriptionsScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsSubscriptionsScreen.kt
 new file mode 100644
 index 0000000..027b298
@@ -5671,10 +5372,10 @@ index 96fdaf0..16af836 100644
                  // A month projection can finish after the user already swiped to another month.
                  if (month != currentMonth) return@collect
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
-index b36d3ac..9d2c4bb 100644
+index 12d0692..86e419d 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
-@@ -62,6 +62,8 @@ class EditRecurringExpenseViewModel(
+@@ -63,6 +63,8 @@ class EditRecurringExpenseViewModel(
      var endDate: Instant? by mutableStateOf(null)
      var archivedDate: Instant? by mutableStateOf(null)
          private set
@@ -5683,7 +5384,7 @@ index b36d3ac..9d2c4bb 100644
      private var _tags = mutableStateMapOf<Tag, Boolean>()
      val tags: List<Pair<Tag, Boolean>>
          get() =
-@@ -90,6 +92,7 @@ class EditRecurringExpenseViewModel(
+@@ -94,6 +96,7 @@ class EditRecurringExpenseViewModel(
      val showDeleteButton = !isNewExpense
      val showArchiveButton: Boolean get() = !isNewExpense && archivedDate == null
      val showUnarchiveButton: Boolean get() = !isNewExpense && archivedDate != null
@@ -5691,7 +5392,7 @@ index b36d3ac..9d2c4bb 100644
  
      private val defaultCurrency = userPreferencesRepository.defaultCurrency.get()
      private var defaultReminderDays by mutableIntStateOf(0)
-@@ -127,6 +130,7 @@ class EditRecurringExpenseViewModel(
+@@ -131,6 +134,7 @@ class EditRecurringExpenseViewModel(
                          firstPaymentDate = expense.firstPayment
                          endDate = expense.endDate
                          archivedDate = expense.archivedDate
@@ -5699,7 +5400,7 @@ index b36d3ac..9d2c4bb 100644
                          expense.tags.forEach {
                              _tags[it] = true
                          }
-@@ -419,6 +423,7 @@ class EditRecurringExpenseViewModel(
+@@ -396,6 +400,7 @@ class EditRecurringExpenseViewModel(
              requireManualConfirmation = requireManualConfirmation,
              endDate = endDate,
              archivedDate = archivedDate,
@@ -5707,7 +5408,7 @@ index b36d3ac..9d2c4bb 100644
          )
      }
  
-@@ -448,6 +453,15 @@ class EditRecurringExpenseViewModel(
+@@ -425,6 +430,15 @@ class EditRecurringExpenseViewModel(
          }
      }
  
@@ -5963,18 +5664,18 @@ index 1aa1177..405e334 100644
 +    }
  }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt
-index da11ba4..bf9c1d8 100644
+index edc12cf..11c81a7 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt
-@@ -15,6 +15,7 @@ import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepositor
+@@ -16,6 +16,7 @@ import de.dbauer.expensetracker.shared.model.sync.ISyncService
  import de.dbauer.expensetracker.shared.ui.DefaultTab
  import de.dbauer.expensetracker.shared.ui.ThemeMode
  import de.dbauer.expensetracker.shared.ui.UpcomingHorizon
 +import de.dbauer.expensetracker.shared.ui.theme.ThemePreset
+ import kotlinx.coroutines.NonCancellable
  import kotlinx.coroutines.flow.map
  import kotlinx.coroutines.launch
- 
-@@ -41,6 +42,15 @@ class SettingsViewModel(
+@@ -45,6 +46,15 @@ class SettingsViewModel(
      var exchangeRateLastUpdate by mutableStateOf("--")
          private set
      val showConvertedCurrency = userPreferencesRepository.showConvertedCurrency
@@ -5990,7 +5691,7 @@ index da11ba4..bf9c1d8 100644
      val upcomingPaymentNotification = userPreferencesRepository.upcomingPaymentNotification
      var upcomingPaymentNotificationTime = userPreferencesRepository.upcomingPaymentNotificationTime
      var upcomingPaymentNotificationTimePickerDialog by mutableStateOf(false)
-@@ -103,6 +113,60 @@ class SettingsViewModel(
+@@ -107,6 +117,60 @@ class SettingsViewModel(
          }
      }
  
@@ -6065,11 +5766,11 @@ index 67cad3c..83708d3 100644
                      onDatabaseUpdated(recurringExpenses, horizonMonths)
                  }
 diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepositoryReminderTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepositoryReminderTest.kt
-index f3de70c..180ca3f 100644
+index 984caf4..89f4333 100644
 --- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepositoryReminderTest.kt
 +++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/ExpenseRepositoryReminderTest.kt
-@@ -58,6 +58,14 @@ class ExpenseRepositoryReminderTest {
-             expenses[id] = existing.copy(expense = existing.expense.copy(archivedDate = archivedDate))
+@@ -78,6 +78,14 @@ class ExpenseRepositoryReminderTest {
+             expenses[id] = existing.copy(expense = existing.expense.copy(modifiedAt = modifiedAt))
          }
  
 +        override suspend fun setSuspended(
@@ -6084,10 +5785,10 @@ index f3de70c..180ca3f 100644
              return expenses.values
                  .filter { it.expense.archivedDate == null && (it.expense.endDate ?: Long.MAX_VALUE) <= now }
 diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/FakeExpenseRepository.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/FakeExpenseRepository.kt
-index 2493629..a50e44b 100644
+index f6b2d76..0d4eb44 100644
 --- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/FakeExpenseRepository.kt
 +++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/database/FakeExpenseRepository.kt
-@@ -77,6 +77,17 @@ class FakeExpenseRepository : IExpenseRepository {
+@@ -85,6 +85,17 @@ class FakeExpenseRepository : IExpenseRepository {
          refreshArchivedFlow()
      }
  
@@ -6106,10 +5807,10 @@ index 2493629..a50e44b 100644
          expenseId: Int,
          nowEpoch: Long,
 diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/UpcomingPaymentsViewModelTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/UpcomingPaymentsViewModelTest.kt
-index 32bb51b..69927b5 100644
+index 0fe5eb3..6b8fdfd 100644
 --- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/UpcomingPaymentsViewModelTest.kt
 +++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/UpcomingPaymentsViewModelTest.kt
-@@ -61,6 +61,11 @@ class UpcomingPaymentsViewModelTest {
+@@ -67,6 +67,11 @@ class UpcomingPaymentsViewModelTest {
  
              override suspend fun unarchive(expenseId: Int) {}
  
@@ -6122,34 +5823,36 @@ index 32bb51b..69927b5 100644
                  expenseId: Int,
                  nowEpoch: Long,
 diff --git a/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/Main.kt b/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/Main.kt
-index 694bdba..9cce67f 100644
+index 71fe2b5..a3e1520 100644
 --- a/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/Main.kt
 +++ b/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/Main.kt
-@@ -2,8 +2,10 @@ package de.dbauer.expensetracker.shared
- 
- import androidx.compose.runtime.getValue
- import androidx.compose.runtime.rememberCoroutineScope
+@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.runtime.setValue
+ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.ui.platform.LocalWindowInfo
 +import androidx.compose.ui.unit.dp
  import androidx.compose.ui.window.Window
  import androidx.compose.ui.window.application
-+import androidx.compose.ui.window.rememberWindowState
- import de.dbauer.expensetracker.shared.di.platformModule
- import de.dbauer.expensetracker.shared.di.sharedModule
- import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepository
-@@ -11,6 +13,7 @@ import de.dbauer.expensetracker.shared.ui.MainContent
+ import androidx.compose.ui.window.rememberWindowState
+@@ -19,6 +20,7 @@ import de.dbauer.expensetracker.shared.ui.MainContent
  import de.dbauer.expensetracker.shared.ui.ThemeMode
  import de.dbauer.expensetracker.shared.ui.getDefaultTabRoute
  import de.dbauer.expensetracker.shared.ui.theme.ExpenseTrackerTheme
 +import de.dbauer.expensetracker.shared.ui.theme.ThemePreset
+ import kotlinx.coroutines.flow.drop
+ import kotlinx.coroutines.flow.filter
  import kotlinx.coroutines.launch
- import kotlinx.coroutines.runBlocking
- import org.koin.compose.koinInject
-@@ -30,12 +33,19 @@ fun main() {
-         Window(
-             onCloseRequest = ::exitApplication,
-             title = "RecurringExpenseTracker",
-+            state = rememberWindowState(width = 430.dp, height = 920.dp),
-         ) {
+@@ -39,7 +41,7 @@ fun main() {
+         val syncCoordinator = koinInject<SyncCoordinator>()
+         val applicationScope = rememberCoroutineScope()
+ 
+-        val windowState = rememberWindowState()
++        val windowState = rememberWindowState(width = 430.dp, height = 920.dp)
+         var isClosing by remember { mutableStateOf(false) }
+ 
+         // Like leaving and opening the app on a phone.
+@@ -72,9 +74,15 @@ fun main() {
+ 
              // Use theme based on user setting
              val selectedTheme by userPreferencesRepository.themeMode.collectAsState()
 +            val selectedThemePreset by userPreferencesRepository.themePreset.collectAsState()
@@ -6165,20 +5868,27 @@ index 694bdba..9cce67f 100644
                  MainContent(
                      startRoute = startRoute,
                      isGridMode = isGridMode,
-diff --git a/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/model/database/GetDatabaseBuilder.kt b/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/model/database/GetDatabaseBuilder.kt
-index 4c37098..1cbba07 100644
---- a/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/model/database/GetDatabaseBuilder.kt
-+++ b/shared/src/jvmMain/kotlin/de/dbauer/expensetracker/shared/model/database/GetDatabaseBuilder.kt
-@@ -7,7 +7,11 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
- import java.io.File
+diff --git a/shared/src/nonAndroidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.nonAndroid.kt b/shared/src/nonAndroidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.nonAndroid.kt
+index bd427db..7ac75d4 100644
+--- a/shared/src/nonAndroidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.nonAndroid.kt
++++ b/shared/src/nonAndroidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.nonAndroid.kt
+@@ -10,6 +10,7 @@ actual fun ExpenseTrackerTheme(
+     themeMode: ThemeMode,
+     // Dynamic color is available on Android 12+
+     dynamicColor: Boolean,
++    themePreset: ThemePreset,
+     content: @Composable () -> Unit,
+ ) {
+     val darkTheme =
+@@ -20,10 +21,7 @@ actual fun ExpenseTrackerTheme(
+         }
  
- fun getDatabaseBuilder(): RoomDatabase.Builder<RecurringExpenseDatabase> {
--    val dbFile = File(System.getProperty("java.io.tmpdir"), Constants.DATABASE_NAME)
-+    // Persist the desktop database under the user's data directory. Keeping it in the
-+    // system temp directory made the database disappear on reboot or when the OS cleaned /tmp.
-+    val dbDirectory = File(System.getProperty("user.home"), ".local/share/RecurringExpenseTracker")
-+    dbDirectory.mkdirs()
-+    val dbFile = File(dbDirectory, Constants.DATABASE_NAME)
-     return Room
-         .databaseBuilder<RecurringExpenseDatabase>(
-             name = dbFile.absolutePath,
+     val colorScheme =
+-        when {
+-            darkTheme -> darkColorScheme
+-            else -> lightColorScheme
+-        }.let { baseColorScheme ->
++        themeColorScheme(themePreset, darkTheme).let { baseColorScheme ->
+             if (themeMode == ThemeMode.Amoled) {
+                 baseColorScheme.toAmoledColorScheme()
+             } else {

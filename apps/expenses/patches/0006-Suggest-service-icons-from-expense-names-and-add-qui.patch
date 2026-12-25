@@ -35,10 +35,10 @@ index 084a2c8..d8093b9 100644
 +    <string name="edit_expense_quick_templates_hint">点击即可填入名称、图标和价格</string>
  </resources>
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index 8340f12..95b97b6 100644
+index 43f97d8..0a5d20d 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -219,4 +219,8 @@
+@@ -324,4 +324,8 @@
      <string name="edit_expense_service_social">Social</string>
      <string name="edit_expense_service_other">Other</string>
      <string name="edit_expense_service_count">%1$d built-in icons</string>
@@ -292,7 +292,7 @@ index 0000000..606a9b3
 +        )
 +}
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
-index f23ba51..88a1a52 100644
+index c003737..2cc3e00 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 @@ -84,15 +84,20 @@ fun EditRecurringExpenseScreen(
@@ -414,7 +414,7 @@ index 0601ec5..945ee10 100644
      size: Dp,
      iconSize: Dp,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
-index 713f322..b36d3ac 100644
+index 616f4a1..12d0692 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
 @@ -11,6 +11,9 @@ import androidx.lifecycle.ViewModel
@@ -427,7 +427,7 @@ index 713f322..b36d3ac 100644
  import de.dbauer.expensetracker.shared.data.Recurrence
  import de.dbauer.expensetracker.shared.data.RecurringExpenseData
  import de.dbauer.expensetracker.shared.data.Reminder
-@@ -45,6 +48,16 @@ class EditRecurringExpenseViewModel(
+@@ -46,6 +49,16 @@ class EditRecurringExpenseViewModel(
          private set
      var selectedRecurrence by mutableStateOf(Recurrence.Monthly)
      var selectedServiceId: String? by mutableStateOf(null)
@@ -444,7 +444,7 @@ index 713f322..b36d3ac 100644
      var firstPaymentDate: Instant? by mutableStateOf(null)
      var endDate: Instant? by mutableStateOf(null)
      var archivedDate: Instant? by mutableStateOf(null)
-@@ -101,6 +114,16 @@ class EditRecurringExpenseViewModel(
+@@ -105,6 +118,16 @@ class EditRecurringExpenseViewModel(
                          everyXRecurrenceState = expense.everyXRecurrence.toString()
                          selectedRecurrence = expense.recurrence
                          selectedServiceId = expense.serviceId
@@ -461,7 +461,7 @@ index 713f322..b36d3ac 100644
                          firstPaymentDate = expense.firstPayment
                          endDate = expense.endDate
                          archivedDate = expense.archivedDate
-@@ -146,6 +169,7 @@ class EditRecurringExpenseViewModel(
+@@ -149,6 +172,7 @@ class EditRecurringExpenseViewModel(
                      everyXRecurrenceState,
                      selectedRecurrence,
                      selectedServiceId,
@@ -469,7 +469,7 @@ index 713f322..b36d3ac 100644
                      firstPaymentDate,
                      endDate,
                      notifyForExpense,
-@@ -175,6 +199,51 @@ class EditRecurringExpenseViewModel(
+@@ -180,6 +204,51 @@ class EditRecurringExpenseViewModel(
          _tags[tag] = !existingState
      }
  
@@ -521,7 +521,7 @@ index 713f322..b36d3ac 100644
      fun onNotifyForExpenseChange(enabled: Boolean) {
          notifyForExpense = enabled
  
-@@ -456,7 +525,18 @@ class EditRecurringExpenseViewModel(
+@@ -441,7 +510,18 @@ class EditRecurringExpenseViewModel(
              if (selectedCurrencyOption.currencyCode != expense.price.currencyCode) return true
              if (everyXRecurrenceState != expense.everyXRecurrence.toString()) return true
              if (selectedRecurrence != expense.recurrence) return true
@@ -689,7 +689,7 @@ index 0000000..b21d6db
 +    }
 +}
 diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt
-index 3469e10..2bdbeac 100644
+index b1c0394..a9ef586 100644
 --- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt
 +++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt
 @@ -1,12 +1,14 @@
@@ -715,10 +715,10 @@ index 3469e10..2bdbeac 100644
  import kotlin.test.assertTrue
  
  @OptIn(ExperimentalCoroutinesApi::class)
-@@ -817,4 +820,200 @@ class EditRecurringExpenseViewModelTest {
-             assertFalse(viewModel.notifyForExpense)
-             assertEquals(0, viewModel.reminders.size)
-         }
+@@ -899,4 +902,200 @@ class EditRecurringExpenseViewModelTest {
+             currencyProvider = currencyProvider,
+             userPreferencesRepository = userPreferencesRepository,
+         )
 +
 +    @Test
 +    fun `typing a brand name selects the matching icon automatically`() =

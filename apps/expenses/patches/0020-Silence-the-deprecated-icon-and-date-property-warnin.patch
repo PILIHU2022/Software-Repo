@@ -38,7 +38,7 @@ index 93479e4..5da9008 100644
          ExpenseService(
              id = "generic_childcare",
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
-index 4018f5a..4b2bd21 100644
+index 60f7919..bc77582 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 @@ -38,7 +38,7 @@ internal fun RecurringExpenseWithTagsEntry.toRecurringExpenseData(

@@ -1344,13 +1344,13 @@ index 36e27a9..a663036 100644
 +    <string name="edit_expense_service_count">%1$d 个内置图标</string>
  </resources>
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index 1988c7f..f61a739 100644
+index dc572bc..0337bf2 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -183,4 +183,32 @@
-     <string name="edit_expense_end_date_placeholder">Pick a Date</string>
-     <string name="web_already_open_title">Already open in another tab</string>
-     <string name="web_already_open_message">The app is already open in another browser tab. Close the other tab, then reload this page.</string>
+@@ -288,4 +288,32 @@
+     <string name="sync_copy_turns_off">Syncing is paused right now. Restoring turns it off on this device.</string>
+     <string name="sync_copy_restored">Safety copy restored</string>
+     <string name="sync_copy_not_restored">The safety copy could not be restored</string>
 +
 +    <!-- Tilla style home & service icons -->
 +    <string name="home_summary_total">Total expenses</string>

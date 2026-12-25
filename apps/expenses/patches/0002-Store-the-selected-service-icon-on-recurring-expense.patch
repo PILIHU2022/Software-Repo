@@ -4,31 +4,31 @@ Date: Sat, 24 Oct 2026 07:46:21 +0800
 Subject: [PATCH] Store the selected service icon on recurring expenses
 
 ---
- .../12.json                                   | 282 ++++++++++++++++++
+ .../14.json                                   | 407 ++++++++++++++++++
  .../shared/data/RecurringExpenseData.kt       |   1 +
  .../database/RecurringExpenseDatabase.kt      |  11 +-
  .../model/database/RecurringExpenseEntry.kt   |   1 +
  .../database/RecurringExpenseEntryMapper.kt   |   1 +
  .../RecurringExpenseWithTagsMapper.kt         |   1 +
  .../EditRecurringExpenseViewModel.kt          |   6 +
- 7 files changed, 302 insertions(+), 1 deletion(-)
- create mode 100644 shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/12.json
+ 7 files changed, 427 insertions(+), 1 deletion(-)
+ create mode 100644 shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json
 
-diff --git a/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/12.json b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/12.json
+diff --git a/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json
 new file mode 100644
-index 0000000..a06d615
+index 0000000..61ec7e5
 --- /dev/null
-+++ b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/12.json
-@@ -0,0 +1,282 @@
++++ b/shared/schemas/de.dbauer.expensetracker.shared.model.database.RecurringExpenseDatabase/14.json
+@@ -0,0 +1,407 @@
 +{
 +  "formatVersion": 1,
 +  "database": {
-+    "version": 12,
-+    "identityHash": "45eb1c00617a200beada29e95c3b07b8",
++    "version": 14,
++    "identityHash": "a33fe24b67211949f3ce3d359d582082",
 +    "entities": [
 +      {
 +        "tableName": "recurring_expenses",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `description` TEXT, `price` REAL, `everyXRecurrence` INTEGER, `recurrence` INTEGER, `firstPayment` INTEGER, `currencyCode` TEXT NOT NULL, `notifyForExpense` INTEGER NOT NULL, `requireManualConfirmation` INTEGER NOT NULL, `endDate` INTEGER, `archivedDate` INTEGER, `serviceId` TEXT)",
++        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `description` TEXT, `price` REAL, `everyXRecurrence` INTEGER, `recurrence` INTEGER, `firstPayment` INTEGER, `currencyCode` TEXT NOT NULL, `notifyForExpense` INTEGER NOT NULL, `requireManualConfirmation` INTEGER NOT NULL, `endDate` INTEGER, `archivedDate` INTEGER, `uuid` TEXT NOT NULL, `modifiedAt` INTEGER NOT NULL, `serviceId` TEXT)",
 +        "fields": [
 +          {
 +            "fieldPath": "id",
@@ -95,6 +95,18 @@ index 0000000..a06d615
 +            "affinity": "INTEGER"
 +          },
 +          {
++            "fieldPath": "uuid",
++            "columnName": "uuid",
++            "affinity": "TEXT",
++            "notNull": true
++          },
++          {
++            "fieldPath": "modifiedAt",
++            "columnName": "modifiedAt",
++            "affinity": "INTEGER",
++            "notNull": true
++          },
++          {
 +            "fieldPath": "serviceId",
 +            "columnName": "serviceId",
 +            "affinity": "TEXT"
@@ -105,11 +117,22 @@ index 0000000..a06d615
 +          "columnNames": [
 +            "id"
 +          ]
-+        }
++        },
++        "indices": [
++          {
++            "name": "index_recurring_expenses_uuid",
++            "unique": true,
++            "columnNames": [
++              "uuid"
++            ],
++            "orders": [],
++            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_recurring_expenses_uuid` ON `${TABLE_NAME}` (`uuid`)"
++          }
++        ]
 +      },
 +      {
 +        "tableName": "tags",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `color` INTEGER NOT NULL)",
++        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `color` INTEGER NOT NULL, `uuid` TEXT NOT NULL, `modifiedAt` INTEGER NOT NULL)",
 +        "fields": [
 +          {
 +            "fieldPath": "id",
@@ -128,6 +151,18 @@ index 0000000..a06d615
 +            "columnName": "color",
 +            "affinity": "INTEGER",
 +            "notNull": true
++          },
++          {
++            "fieldPath": "uuid",
++            "columnName": "uuid",
++            "affinity": "TEXT",
++            "notNull": true
++          },
++          {
++            "fieldPath": "modifiedAt",
++            "columnName": "modifiedAt",
++            "affinity": "INTEGER",
++            "notNull": true
 +          }
 +        ],
 +        "primaryKey": {
@@ -135,7 +170,18 @@ index 0000000..a06d615
 +          "columnNames": [
 +            "id"
 +          ]
-+        }
++        },
++        "indices": [
++          {
++            "name": "index_tags_uuid",
++            "unique": true,
++            "columnNames": [
++              "uuid"
++            ],
++            "orders": [],
++            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_uuid` ON `${TABLE_NAME}` (`uuid`)"
++          }
++        ]
 +      },
 +      {
 +        "tableName": "ExpenseTagCrossRef",
@@ -243,7 +289,7 @@ index 0000000..a06d615
 +      },
 +      {
 +        "tableName": "payment_records",
-+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `expenseId` INTEGER NOT NULL, `paymentDate` INTEGER NOT NULL, FOREIGN KEY(`expenseId`) REFERENCES `recurring_expenses`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
++        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `expenseId` INTEGER NOT NULL, `paymentDate` INTEGER NOT NULL, `markedAt` INTEGER NOT NULL, FOREIGN KEY(`expenseId`) REFERENCES `recurring_expenses`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
 +        "fields": [
 +          {
 +            "fieldPath": "id",
@@ -260,6 +306,12 @@ index 0000000..a06d615
 +          {
 +            "fieldPath": "paymentDate",
 +            "columnName": "paymentDate",
++            "affinity": "INTEGER",
++            "notNull": true
++          },
++          {
++            "fieldPath": "markedAt",
++            "columnName": "markedAt",
 +            "affinity": "INTEGER",
 +            "notNull": true
 +          }
@@ -294,17 +346,90 @@ index 0000000..a06d615
 +            ]
 +          }
 +        ]
++      },
++      {
++        "tableName": "sync_deletions",
++        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`kind` TEXT NOT NULL, `entryKey` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL, PRIMARY KEY(`kind`, `entryKey`))",
++        "fields": [
++          {
++            "fieldPath": "kind",
++            "columnName": "kind",
++            "affinity": "TEXT",
++            "notNull": true
++          },
++          {
++            "fieldPath": "entryKey",
++            "columnName": "entryKey",
++            "affinity": "TEXT",
++            "notNull": true
++          },
++          {
++            "fieldPath": "deletedAt",
++            "columnName": "deletedAt",
++            "affinity": "INTEGER",
++            "notNull": true
++          }
++        ],
++        "primaryKey": {
++          "autoGenerate": false,
++          "columnNames": [
++            "kind",
++            "entryKey"
++          ]
++        }
++      },
++      {
++        "tableName": "sync_safety_copies",
++        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `createdAt` INTEGER NOT NULL, `content` TEXT NOT NULL, `reason` TEXT NOT NULL, `expenseCount` INTEGER NOT NULL)",
++        "fields": [
++          {
++            "fieldPath": "id",
++            "columnName": "id",
++            "affinity": "INTEGER",
++            "notNull": true
++          },
++          {
++            "fieldPath": "createdAt",
++            "columnName": "createdAt",
++            "affinity": "INTEGER",
++            "notNull": true
++          },
++          {
++            "fieldPath": "content",
++            "columnName": "content",
++            "affinity": "TEXT",
++            "notNull": true
++          },
++          {
++            "fieldPath": "reason",
++            "columnName": "reason",
++            "affinity": "TEXT",
++            "notNull": true
++          },
++          {
++            "fieldPath": "expenseCount",
++            "columnName": "expenseCount",
++            "affinity": "INTEGER",
++            "notNull": true
++          }
++        ],
++        "primaryKey": {
++          "autoGenerate": true,
++          "columnNames": [
++            "id"
++          ]
++        }
 +      }
 +    ],
 +    "setupQueries": [
 +      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '45eb1c00617a200beada29e95c3b07b8')"
++      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a33fe24b67211949f3ce3d359d582082')"
 +    ]
 +  }
 +}
 \ No newline at end of file
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
-index 9e24258..7560ac8 100644
+index b1f2844..766bfc3 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
 @@ -42,6 +42,7 @@ data class RecurringExpenseData(
@@ -316,34 +441,34 @@ index 9e24258..7560ac8 100644
      fun getNextPaymentDay(): LocalDate? {
          if (firstPayment == null) return null
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
-index 195fa68..5eff1e0 100644
+index e361fb1..11974d3 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
-@@ -23,7 +23,7 @@ expect object RecurringExpenseDatabaseConstructor : RoomDatabaseConstructor<Recu
-         ReminderEntry::class,
-         PaymentRecordEntry::class,
-     ],
--    version = 11,
-+    version = 12,
- )
- @ConstructedBy(RecurringExpenseDatabaseConstructor::class)
- abstract class RecurringExpenseDatabase : RoomDatabase() {
-@@ -42,6 +42,7 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
-                 .addMigrations(migration_8_9)
-                 .addMigrations(migration_9_10)
+@@ -32,7 +32,7 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
+     abstract fun recurringExpenseDao(): RecurringExpenseDao
+ 
+     companion object {
+-        const val VERSION = 13
++        const val VERSION = 14
+ 
+         fun getRecurringExpenseDatabase(builder: Builder<RecurringExpenseDatabase>): RecurringExpenseDatabase {
+             return builder
+@@ -48,6 +48,7 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
                  .addMigrations(migration_10_11)
-+                .addMigrations(migration_11_12)
+                 .addMigrations(migration_11_12)
+                 .addMigrations(migration_12_13)
++                .addMigrations(migration_13_14)
                  .fallbackToDestructiveMigrationOnDowngrade(true)
                  .setQueryCoroutineContext(ioDispatcher)
                  .build()
-@@ -343,5 +344,13 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
+@@ -386,5 +387,13 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
                      )
                  }
              }
-+        val migration_11_12 =
-+            object : Migration(11, 12) {
++        val migration_13_14 =
++            object : Migration(13, 14) {
 +                override suspend fun migrate(connection: SQLiteConnection) {
-+                    connection.execSQL(
++                    connection.executeSQL(
 +                        "ALTER TABLE recurring_expenses ADD COLUMN serviceId TEXT DEFAULT NULL",
 +                    )
 +                }
@@ -351,31 +476,31 @@ index 195fa68..5eff1e0 100644
      }
  }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt
-index 932b4e8..6fd49a4 100644
+index 97e36c0..3b29156 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntry.kt
-@@ -18,6 +18,7 @@ data class RecurringExpenseEntry(
-     @ColumnInfo(name = "requireManualConfirmation") val requireManualConfirmation: Boolean = false,
-     @ColumnInfo(name = "endDate") val endDate: Long? = null,
-     @ColumnInfo(name = "archivedDate") val archivedDate: Long? = null,
+@@ -26,6 +26,7 @@ data class RecurringExpenseEntry(
+     @ColumnInfo(name = "uuid") val uuid: String = newEntryUuid(),
+     /** Epoch milliseconds of the last change made by the user. */
+     @ColumnInfo(name = "modifiedAt") val modifiedAt: Long = 0,
 +    @ColumnInfo(name = "serviceId") val serviceId: String? = null,
  ) {
-     fun getMonthlyPrice(): Float {
-         return when (recurrence) {
+     /** The interval is at least 1. Older app versions allowed to enter 0. */
+     fun getInterval(): Int = (everyXRecurrence ?: 1).coerceAtLeast(1)
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt
-index d5dcdbe..598cdb0 100644
+index c308e33..da3fc7c 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseEntryMapper.kt
-@@ -17,6 +17,7 @@ internal fun RecurringExpenseData.toEntryRecurringExpense(defaultCurrencyCode: S
-         requireManualConfirmation = this.requireManualConfirmation,
-         endDate = this.endDate?.toEpochMilliseconds(),
+@@ -23,6 +23,7 @@ internal fun RecurringExpenseData.toEntryRecurringExpense(
          archivedDate = this.archivedDate?.toEpochMilliseconds(),
+         uuid = uuid,
+         modifiedAt = modifiedAt,
 +        serviceId = this.serviceId,
      )
  }
  
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
-index b40b7c0..fcb1c38 100644
+index b5977ed..b92b673 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 @@ -29,6 +29,7 @@ internal fun RecurringExpenseWithTagsEntry.toRecurringExpenseData(
@@ -387,10 +512,10 @@ index b40b7c0..fcb1c38 100644
  }
  
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
-index 69a90ff..713f322 100644
+index 01a3058..616f4a1 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModel.kt
-@@ -44,6 +44,7 @@ class EditRecurringExpenseViewModel(
+@@ -45,6 +45,7 @@ class EditRecurringExpenseViewModel(
      var currencyError by mutableStateOf(false)
          private set
      var selectedRecurrence by mutableStateOf(Recurrence.Monthly)
@@ -398,7 +523,7 @@ index 69a90ff..713f322 100644
      var firstPaymentDate: Instant? by mutableStateOf(null)
      var endDate: Instant? by mutableStateOf(null)
      var archivedDate: Instant? by mutableStateOf(null)
-@@ -99,6 +100,7 @@ class EditRecurringExpenseViewModel(
+@@ -103,6 +104,7 @@ class EditRecurringExpenseViewModel(
                          priceState = expense.price.value.toLocalString()
                          everyXRecurrenceState = expense.everyXRecurrence.toString()
                          selectedRecurrence = expense.recurrence
@@ -406,7 +531,7 @@ index 69a90ff..713f322 100644
                          firstPaymentDate = expense.firstPayment
                          endDate = expense.endDate
                          archivedDate = expense.archivedDate
-@@ -143,6 +145,7 @@ class EditRecurringExpenseViewModel(
+@@ -146,6 +148,7 @@ class EditRecurringExpenseViewModel(
                      selectedCurrencyOption,
                      everyXRecurrenceState,
                      selectedRecurrence,
@@ -414,7 +539,7 @@ index 69a90ff..713f322 100644
                      firstPaymentDate,
                      endDate,
                      notifyForExpense,
-@@ -339,6 +342,7 @@ class EditRecurringExpenseViewModel(
+@@ -310,6 +313,7 @@ class EditRecurringExpenseViewModel(
                  ),
              everyXRecurrence = everyXRecurrenceState.toIntOrNull() ?: 1,
              recurrence = selectedRecurrence,
@@ -422,7 +547,7 @@ index 69a90ff..713f322 100644
              tags = tags.filter { it.second }.map { it.first },
              firstPayment = firstPaymentDate,
              notifyForExpense = notifyForExpense,
-@@ -438,6 +442,7 @@ class EditRecurringExpenseViewModel(
+@@ -423,6 +427,7 @@ class EditRecurringExpenseViewModel(
                  tags.any { it.second } ||
                  !notifyForExpense ||
                  requireManualConfirmation ||
@@ -430,7 +555,7 @@ index 69a90ff..713f322 100644
                  reminders.size != 1 ||
                  reminders.firstOrNull()?.daysBeforePayment != defaultReminderDays
          } else {
-@@ -451,6 +456,7 @@ class EditRecurringExpenseViewModel(
+@@ -436,6 +441,7 @@ class EditRecurringExpenseViewModel(
              if (selectedCurrencyOption.currencyCode != expense.price.currencyCode) return true
              if (everyXRecurrenceState != expense.everyXRecurrence.toString()) return true
              if (selectedRecurrence != expense.recurrence) return true

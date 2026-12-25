@@ -7,10 +7,10 @@ Subject: [PATCH] Render expenses as Tilla-style colour tiles
  .../values-zh-rCN/strings.xml                 |  16 +-
  .../composeResources/values/strings.xml       |  16 +-
  .../shared/data/ExpenseService.kt             |   4 +-
- .../expensetracker/shared/ui/MainContent.kt   |  47 ++-
+ .../expensetracker/shared/ui/MainContent.kt   |  46 ++-
  .../shared/ui/RecurringExpenseOverview.kt     | 276 +---------------
  .../shared/ui/TillaExpenseCard.kt             | 303 ++++++++++++++++++
- 6 files changed, 378 insertions(+), 284 deletions(-)
+ 6 files changed, 377 insertions(+), 284 deletions(-)
  create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
 
 diff --git a/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml b/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
@@ -43,10 +43,10 @@ index a663036..084a2c8 100644
      <string name="edit_expense_service_summary">选择服务图标</string>
      <string name="edit_expense_service_none">无图标</string>
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index f61a739..8340f12 100644
+index 0337bf2..43f97d8 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
-@@ -187,12 +187,20 @@
+@@ -292,12 +292,20 @@
      <!-- Tilla style home & service icons -->
      <string name="home_summary_total">Total expenses</string>
      <string name="home_summary_per_month">per month</string>
@@ -101,10 +101,10 @@ index caf1554..93479e4 100644
          ),
          ExpenseService(
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
-index 66246ef..a9c3e89 100644
+index 9774392..3a5fee4 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
-@@ -18,8 +18,10 @@ import androidx.compose.material.icons.filled.Close
+@@ -20,8 +20,10 @@ import androidx.compose.material.icons.filled.Close
  import androidx.compose.material.icons.filled.FilterList
  import androidx.compose.material.icons.filled.Search
  import androidx.compose.material.icons.rounded.Add
@@ -115,27 +115,26 @@ index 66246ef..a9c3e89 100644
  import androidx.compose.material3.FloatingActionButton
  import androidx.compose.material3.Icon
  import androidx.compose.material3.IconButton
-@@ -36,6 +38,7 @@ import androidx.compose.material3.SnackbarResult
- import androidx.compose.material3.Surface
- import androidx.compose.material3.Text
+@@ -39,6 +41,7 @@ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextField
+ import androidx.compose.material3.TextFieldDefaults
  import androidx.compose.material3.TopAppBar
 +import androidx.compose.material3.TopAppBarDefaults
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.runtime.collectAsState
-@@ -50,6 +53,8 @@ import androidx.compose.ui.focus.FocusRequester
- import androidx.compose.ui.focus.focusRequester
+@@ -55,6 +58,7 @@ import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.platform.LocalDensity
  import androidx.compose.ui.platform.LocalLayoutDirection
-+import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.luminance
+ import androidx.compose.ui.text.input.ImeAction
  import androidx.compose.ui.tooling.preview.Preview
  import androidx.compose.ui.unit.LayoutDirection
- import androidx.compose.ui.unit.dp
-@@ -124,9 +129,16 @@ fun MainContent(
-     val navController = rememberNavController()
-     val backStackEntry by navController.currentBackStackEntryAsState()
-     val snackbarHostState = remember { SnackbarHostState() }
+@@ -149,9 +153,16 @@ fun MainContent(
+         // The same problem has to be shown again if it comes back after it was solved.
+         if (syncState is SyncState.Active || syncState == SyncState.Off) dismissedSyncState = null
+     }
 +    val pageBackground =
 +        if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
 +            TillaBackgroundLight
@@ -147,9 +146,9 @@ index 66246ef..a9c3e89 100644
          modifier = modifier,
 +        containerColor = pageBackground,
          topBar = {
-             mainNavigationViewModel.topAppBar()
-         },
-@@ -149,6 +161,9 @@ fun MainContent(
+             Column {
+                 mainNavigationViewModel.topAppBar()
+@@ -195,6 +206,9 @@ fun MainContent(
                      onClick = {
                          navController.navigate(EditExpensePane())
                      },
@@ -159,7 +158,7 @@ index 66246ef..a9c3e89 100644
                  ) {
                      Icon(
                          imageVector = Icons.Rounded.Add,
-@@ -253,12 +268,27 @@ fun MainContent(
+@@ -299,12 +313,27 @@ fun MainContent(
                          }
                      } else {
                          mainNavigationViewModel.topAppBar = {
@@ -188,7 +187,7 @@ index 66246ef..a9c3e89 100644
                                  actions = {
                                      IconButton(
                                          onClick = { isSearchActive = true },
-@@ -273,19 +303,10 @@ fun MainContent(
+@@ -319,19 +348,10 @@ fun MainContent(
                                          onToggleGridMode = toggleGridMode,
                                          isGridMode = isGridMode,
                                      )

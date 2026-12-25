@@ -11,22 +11,46 @@ with "Migration didn't properly handle: recurring_expenses".
 Recreate the table with the exact schema 13 definition, copy every existing
 row and fill the new `suspended` column with 0.
 ---
- .../model/database/RecurringExpenseDatabase.kt | 44 +++++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 41 insertions(+), 3 deletions(-)
+ .../database/RecurringExpenseDatabase.kt      | 124 +++++++++++++++++-
+ .../RecurringExpenseDatabaseMigrationTest.kt  | 100 ++++++++++++++
+ 2 files changed, 222 insertions(+), 2 deletions(-)
 
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
+index 86d9924..92cba03 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabase.kt
-@@ -356,10 +356,48 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
-         val migration_12_13 =
-             object : Migration(12, 13) {
+@@ -390,13 +390,133 @@ abstract class RecurringExpenseDatabase : RoomDatabase() {
+         val migration_13_14 =
+             object : Migration(13, 14) {
                  override suspend fun migrate(connection: SQLiteConnection) {
--                    connection.executeSQL(
--                        "ALTER TABLE recurring_expenses ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0",
--                    )
-+                    // `suspended` has no default value in schema 13. SQLite requires one
-+                    // when adding a NOT NULL column with ALTER TABLE, so recreate the table
-+                    // with the exact schema instead of leaving `DEFAULT 0` behind.
++                    // Patchwork builds before 14 stored the service icon and the suspended
++                    // flag in schema 13, while upstream 13 stores the sync columns instead.
++                    // Rebuild the table so both variants end up with the exact schema 14
++                    // definition (no unexpected DEFAULT values on the new columns).
++                    val hasUuid = connection.hasColumn("recurring_expenses", "uuid")
++                    val hasModifiedAt = connection.hasColumn("recurring_expenses", "modifiedAt")
++                    val hasSuspended = connection.hasColumn("recurring_expenses", "suspended")
++                    val hasServiceId = connection.hasColumn("recurring_expenses", "serviceId")
++
++                    val uuidExpression =
++                        if (hasUuid) {
++                            "CASE WHEN uuid IS NOT NULL AND uuid != '' THEN uuid " +
++                                "ELSE lower(hex(randomblob(16))) END"
++                        } else {
++                            "lower(hex(randomblob(16)))"
++                        }
++                    val modifiedAtExpression =
++                        if (hasModifiedAt) {
++                            "CASE WHEN modifiedAt > 0 THEN modifiedAt " +
++                                "ELSE CAST(strftime('%s', 'now') AS INTEGER) * 1000 END"
++                        } else {
++                            "CAST(strftime('%s', 'now') AS INTEGER) * 1000"
++                        }
++                    val suspendedExpression = if (hasSuspended) "suspended" else "0"
++                    val serviceIdExpression = if (hasServiceId) "serviceId" else "NULL"
++
++                    connection.executeSQL("PRAGMA foreign_keys=OFF")
++                    connection.executeSQL("DROP TABLE IF EXISTS recurring_expenses_new")
 +                    connection.executeSQL(
 +                        """
 +                        CREATE TABLE recurring_expenses_new (
@@ -42,6 +66,8 @@ diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/
 +                            requireManualConfirmation INTEGER NOT NULL,
 +                            endDate INTEGER,
 +                            archivedDate INTEGER,
++                            uuid TEXT NOT NULL,
++                            modifiedAt INTEGER NOT NULL,
 +                            suspended INTEGER NOT NULL,
 +                            serviceId TEXT
 +                        )
@@ -52,12 +78,15 @@ diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/
 +                        INSERT INTO recurring_expenses_new (
 +                            id, name, description, price, everyXRecurrence, recurrence,
 +                            firstPayment, currencyCode, notifyForExpense,
-+                            requireManualConfirmation, endDate, archivedDate, suspended, serviceId
++                            requireManualConfirmation, endDate, archivedDate,
++                            uuid, modifiedAt, suspended, serviceId
 +                        )
 +                        SELECT
 +                            id, name, description, price, everyXRecurrence, recurrence,
 +                            firstPayment, currencyCode, notifyForExpense,
-+                            requireManualConfirmation, endDate, archivedDate, 0, serviceId
++                            requireManualConfirmation, endDate, archivedDate,
++                            $uuidExpression, $modifiedAtExpression,
++                            $suspendedExpression, $serviceIdExpression
 +                        FROM recurring_expenses
 +                        """.trimIndent(),
 +                    )
@@ -65,7 +94,180 @@ diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/
 +                    connection.executeSQL(
 +                        "ALTER TABLE recurring_expenses_new RENAME TO recurring_expenses",
 +                    )
++                    connection.executeSQL(
++                        "CREATE UNIQUE INDEX IF NOT EXISTS `index_recurring_expenses_uuid` " +
++                            "ON `recurring_expenses` (`uuid`)",
++                    )
++                    connection.executeSQL("PRAGMA foreign_keys=ON")
++
++                    if (!connection.hasColumn("tags", "uuid")) {
++                        connection.executeSQL("ALTER TABLE tags ADD COLUMN uuid TEXT NOT NULL DEFAULT ''")
++                    }
++                    if (!connection.hasColumn("tags", "modifiedAt")) {
++                        connection.executeSQL(
++                            "ALTER TABLE tags ADD COLUMN modifiedAt INTEGER NOT NULL DEFAULT 0",
++                        )
++                    }
++                    connection.executeSQL(
++                        "UPDATE tags SET uuid = lower(hex(randomblob(16))) WHERE uuid = ''",
++                    )
++                    connection.executeSQL(
++                        "UPDATE tags SET modifiedAt = CAST(strftime('%s', 'now') AS INTEGER) * 1000 " +
++                            "WHERE modifiedAt = 0",
++                    )
++                    connection.executeSQL(
++                        "CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_uuid` ON `tags` (`uuid`)",
++                    )
++
++                    if (!connection.hasColumn("payment_records", "markedAt")) {
++                        connection.executeSQL(
++                            "ALTER TABLE payment_records ADD COLUMN markedAt INTEGER NOT NULL DEFAULT 0",
++                        )
++                    }
+                     connection.executeSQL(
+-                        "ALTER TABLE recurring_expenses ADD COLUMN serviceId TEXT DEFAULT NULL",
++                        "CREATE TABLE IF NOT EXISTS `sync_deletions` (`kind` TEXT NOT NULL, " +
++                            "`entryKey` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL, " +
++                            "PRIMARY KEY(`kind`, `entryKey`))",
+                     )
+                     connection.executeSQL(
+-                        "ALTER TABLE recurring_expenses ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0",
++                        "CREATE TABLE IF NOT EXISTS `sync_safety_copies` (`id` INTEGER PRIMARY KEY " +
++                            "AUTOINCREMENT NOT NULL, `createdAt` INTEGER NOT NULL, `content` TEXT NOT NULL, " +
++                            "`reason` TEXT NOT NULL, `expenseCount` INTEGER NOT NULL)",
+                     )
                  }
              }
++
++        private suspend fun SQLiteConnection.hasColumn(
++            table: String,
++            column: String,
++        ): Boolean {
++            val statement = prepare("PRAGMA table_info(`$table`)")
++            try {
++                while (statement.step()) {
++                    if (statement.getText(1) == column) return true
++                }
++                return false
++            } finally {
++                statement.close()
++            }
++        }
      }
+ }
+diff --git a/shared/src/jvmTest/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabaseMigrationTest.kt b/shared/src/jvmTest/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabaseMigrationTest.kt
+index f8d6800..b3383ba 100644
+--- a/shared/src/jvmTest/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabaseMigrationTest.kt
++++ b/shared/src/jvmTest/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseDatabaseMigrationTest.kt
+@@ -196,6 +196,37 @@ class RecurringExpenseDatabaseMigrationTest {
+                 .setDriver(BundledSQLiteDriver()),
+         )
+ 
++    @Test
++    fun migratingPatchworkVersion13KeepsDataAndAddsSyncColumns() =
++        runTest {
++            val dbFile = File.createTempFile("migration-test", ".db").apply { delete() }
++            createPatchworkVersion13Database(dbFile)
++
++            val database = openDatabase(dbFile)
++            try {
++                val dao = database.recurringExpenseDao()
++                val expenses = dao.getAllExpenses().first()
++
++                assertEquals(listOf("Netflix"), expenses.map { it.expense.name })
++                val expense = expenses.single().expense
++                assertTrue(expense.uuid.matches(uuidPattern))
++                assertTrue(expense.modifiedAt > 0)
++                assertTrue(expense.suspended)
++                assertEquals("netflix", expense.serviceId)
++                assertEquals(listOf("Home"), expenses.single().tags.map { it.title })
++                assertTrue(expenses.single().tags.single().uuid.matches(uuidPattern))
++                assertEquals(listOf(3), expenses.single().reminders.map { it.daysBeforePayment })
++                val payments = dao.getPaymentRecordsForExpense(expense.id)
++                assertEquals(listOf(1000L), payments.map { it.paymentDate })
++                assertEquals(listOf(0L), payments.map { it.markedAt })
++                assertTrue(dao.getDeletions().isEmpty())
++                assertTrue(dao.getSafetyCopies().isEmpty())
++            } finally {
++                database.close()
++                dbFile.delete()
++            }
++        }
++
+     /** Uses the exported schema of version 11, so it matches what released app versions created. */
+     private fun createVersion11Database(dbFile: File) {
+         val schema =
+@@ -236,4 +267,73 @@ class RecurringExpenseDatabaseMigrationTest {
+             connection.close()
+         }
+     }
++
++    /**
++     * The schema a patchwork build wrote before the queue was rebased onto upstream 13: it has
++     * serviceId and suspended but none of the sync columns or tables.
++     */
++    private fun createPatchworkVersion13Database(dbFile: File) {
++        val connection = BundledSQLiteDriver().open(dbFile.absolutePath)
++        try {
++            connection.execSQL(
++                "CREATE TABLE IF NOT EXISTS `recurring_expenses` (" +
++                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `description` TEXT, " +
++                    "`price` REAL, `everyXRecurrence` INTEGER, `recurrence` INTEGER, `firstPayment` INTEGER, " +
++                    "`currencyCode` TEXT NOT NULL, `notifyForExpense` INTEGER NOT NULL, " +
++                    "`requireManualConfirmation` INTEGER NOT NULL, `endDate` INTEGER, `archivedDate` INTEGER, " +
++                    "`suspended` INTEGER NOT NULL, `serviceId` TEXT)",
++            )
++            connection.execSQL(
++                "CREATE TABLE IF NOT EXISTS `tags` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
++                    "`title` TEXT NOT NULL, `color` INTEGER NOT NULL)",
++            )
++            connection.execSQL(
++                "CREATE TABLE IF NOT EXISTS `ExpenseTagCrossRef` (`expenseId` INTEGER NOT NULL, " +
++                    "`tagId` INTEGER NOT NULL, PRIMARY KEY(`expenseId`, `tagId`))",
++            )
++            connection.execSQL(
++                "CREATE INDEX IF NOT EXISTS `index_ExpenseTagCrossRef_tagId` ON `ExpenseTagCrossRef` (`tagId`)",
++            )
++            connection.execSQL(
++                "CREATE INDEX IF NOT EXISTS `index_ExpenseTagCrossRef_expenseId` ON `ExpenseTagCrossRef` (`expenseId`)",
++            )
++            connection.execSQL(
++                "CREATE TABLE IF NOT EXISTS `reminders` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
++                    "`expenseId` INTEGER NOT NULL, `daysBeforePayment` INTEGER NOT NULL, " +
++                    "`lastNotificationDate` INTEGER, FOREIGN KEY(`expenseId`) REFERENCES `recurring_expenses`(`id`) " +
++                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
++            )
++            connection.execSQL(
++                "CREATE INDEX IF NOT EXISTS `index_reminders_expenseId` ON `reminders` (`expenseId`)",
++            )
++            connection.execSQL(
++                "CREATE TABLE IF NOT EXISTS `payment_records` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
++                    "`expenseId` INTEGER NOT NULL, `paymentDate` INTEGER NOT NULL, " +
++                    "FOREIGN KEY(`expenseId`) REFERENCES `recurring_expenses`(`id`) ON UPDATE NO ACTION " +
++                    "ON DELETE CASCADE )",
++            )
++            connection.execSQL(
++                "CREATE INDEX IF NOT EXISTS `index_payment_records_expenseId` ON `payment_records` (`expenseId`)",
++            )
++            connection.execSQL(
++                "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
++            )
++            connection.execSQL(
++                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) " +
++                    "VALUES(42, '99c342a2c8492a5fd1425ab32fef8f42')",
++            )
++            connection.execSQL(
++                "INSERT INTO recurring_expenses (name, description, price, everyXRecurrence, recurrence, " +
++                    "currencyCode, notifyForExpense, requireManualConfirmation, suspended, serviceId) " +
++                    "VALUES ('Netflix', '', 9.99, 1, 3, '', 1, 0, 1, 'netflix')",
++            )
++            connection.execSQL("INSERT INTO tags (title, color) VALUES ('Home', 1)")
++            connection.execSQL("INSERT INTO ExpenseTagCrossRef (expenseId, tagId) VALUES (1, 1)")
++            connection.execSQL("INSERT INTO reminders (expenseId, daysBeforePayment) VALUES (1, 3)")
++            connection.execSQL("INSERT INTO payment_records (expenseId, paymentDate) VALUES (1, 1000)")
++            connection.execSQL("PRAGMA user_version = 13")
++        } finally {
++            connection.close()
++        }
++    }
  }

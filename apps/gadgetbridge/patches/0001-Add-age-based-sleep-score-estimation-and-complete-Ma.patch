@@ -7,7 +7,7 @@ Subject: [PATCH] Add age-based sleep score estimation and complete Material 3
 Sleep score:
 - Add AgeSleepScoreCalculator, a transparent 0-100 sleep score that follows the sleep duration recommended for the user's age, age-adjusted deep sleep targets, REM share and sleep efficiency.
 - Use the estimate in the sleep charts (day and period), the dashboard day summary and the sleep widgets when a device does not report a native score.
-- Attribute a night to the day it ends on, so a session from 23:00 to 07:00 counts for the following day instead of the day it started.
+- Attribute a night to the day its midpoint falls on (as upstream now does), so a session from 23:00 to 07:00 counts for the following day instead of the day it started.
 - Add a Material 3 bottom sheet with the score breakdown, opened by tapping the age-adjusted score gauge.
 - Add a Charts preference to disable the age-based estimate.
 
@@ -64,7 +64,7 @@ index 2ef19cc967..8d93228d14 100644
          <!-- Settings screen for Quick Settings tiles and Device Controls. -->
          <activity
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/DefaultChartsProvider.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/DefaultChartsProvider.kt
-index e7504b14b0..901b4bb0c7 100644
+index e7504b14b0..47aa8978f3 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/DefaultChartsProvider.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/DefaultChartsProvider.kt
 @@ -22,6 +22,8 @@ import nodomain.freeyourgadget.gadgetbridge.model.TemperatureUnit
@@ -92,17 +92,17 @@ index e7504b14b0..901b4bb0c7 100644
              "sleep" -> {
 -                val minutes = DailyTotals.getDailyTotalsForDevice(device, calendarOf(timestamp), db).sleep
 -                val score = if (coordinator.supportsSleepScore(device)) {
-+                // A night belongs to the day it ends on: a session from 23:00 to 07:00 is the
-+                // sleep of the following day, not of the day it started. DailyTotals follows the
-+                // chart's "sleep range" preference, so resolve the calendar day here instead.
++                // A night belongs to the day its midpoint falls on: a session from 23:00 to 07:00
++                // is the sleep of the following day, not of the day it started. DailyTotals
++                // follows the chart's "sleep range" preference, so resolve the calendar day here.
 +                val sleepZone = ZoneId.systemDefault()
 +                val sleepDate = Instant.ofEpochMilli(timestamp * 1000L).atZone(sleepZone).toLocalDate()
 +                val sleepDayStart = sleepDate.atStartOfDay(sleepZone).toEpochSecond().toInt()
 +                val sleepDayEnd = sleepDate.plusDays(1).atStartOfDay(sleepZone).toEpochSecond().toInt()
 +                val daySessions = if (coordinator.supportsSleepMeasurement(device)) {
-+                    // getSleepSessionsEndingIn() matches (from, to], so shift the half-open day.
++                    // getSleepSessionsCenteredIn() matches the half-open calendar day.
 +                    coordinator.getSleepSessionProvider(device, db.daoSession)
-+                        .getSleepSessionsEndingIn(sleepDayStart - 1, sleepDayEnd - 1)
++                        .getSleepSessionsCenteredIn(sleepDayStart, sleepDayEnd)
 +                } else {
 +                    emptyList()
 +                }
@@ -256,7 +256,7 @@ index a446d53b6e..1bf4fc9108 100644
              return sleepSessions;
          }
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepFragment.java b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepFragment.java
-index 513b23fcb5..fe11694562 100644
+index 513b23fcb5..c7c04a17b9 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepFragment.java
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/activities/charts/SleepFragment.java
 @@ -1,16 +1,23 @@
@@ -332,7 +332,7 @@ index 513b23fcb5..fe11694562 100644
 +        if (device.getDeviceCoordinator().supportsSleepMeasurement(device)) {
 +            final List<SleepSession> sessions = device.getDeviceCoordinator()
 +                    .getSleepSessionProvider(device, db.getDaoSession())
-+                    .getSleepSessionsEndingIn(range[0], range[1]);
++                    .getSleepSessionsCenteredIn(range[0], range[1]);
 +            if (!sessions.isEmpty()) {
 +                long firstStart = Long.MAX_VALUE;
 +                long lastEnd = Long.MIN_VALUE;
@@ -1063,7 +1063,7 @@ index 0000000000..04816ccf70
 +    }
 +}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt
-index 44c4b25f54..5388077cf4 100644
+index 44c4b25f54..67f613d9bc 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/WidgetDataScope.kt
 @@ -13,6 +13,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.ActivityKind
@@ -1079,27 +1079,27 @@ index 44c4b25f54..5388077cf4 100644
      }
  
 +    /**
-+     * The sessions that ended on the selected day, in full. The sleep-range preference shifts the
-+     * charts' evening window, but a night belongs to the day it ends on, so the widgets always use
-+     * the calendar day here.
++     * The sessions whose midpoint falls on the selected day, in full. The sleep-range preference
++     * shifts the charts' evening window, but a session belongs to the day its midpoint falls on,
++     * so the widgets always use the calendar day here.
 +     */
-+    private fun sleepSessionsEndingOnDay(db: DBHandler, device: GBDevice): List<SleepSession> {
-+        val from = dayStart.toInt() - 1
-+        val to = day.plusDays(1).atStartOfDay(zone).toEpochSecond().toInt() - 1
++    private fun sleepSessionsCenteredOnDay(db: DBHandler, device: GBDevice): List<SleepSession> {
++        val from = dayStart.toInt()
++        val to = day.plusDays(1).atStartOfDay(zone).toEpochSecond().toInt()
 +        return device.deviceCoordinator.getSleepSessionProvider(device, db.daoSession)
-+            .getSleepSessionsEndingIn(from, to)
++            .getSleepSessionsCenteredIn(from, to)
 +    }
 +
 +    /**
-+     * Asleep minutes of the sessions that ended on the selected day, awake excluded, averaged over
-+     * the devices that recorded any, like [sleepMinutesTotal].
++     * Asleep minutes of the sessions whose midpoint falls on the selected day, awake excluded,
++     * averaged over the devices that recorded any, like [sleepMinutesTotal].
 +     */
-+    suspend fun sleepMinutesEndingOnDay(): Long = db { db ->
++    suspend fun sleepMinutesCenteredOnDay(): Long = db { db ->
 +        val sleepValues = devices.filter { it.deviceCoordinator.supportsSleepMeasurement(it) }
 +            .map { dev ->
 +                // Includes SLEEP_ANY, so a device that records whole sessions without a stage
 +                // breakdown still reports its sleep instead of zero.
-+                val minutes = sleepSessionsEndingOnDay(db, dev).sumOf {
++                val minutes = sleepSessionsCenteredOnDay(db, dev).sumOf {
 +                    it.totalSleepDuration
 +                } / 60
 +                // Fall back to the upstream totals when the provider returns no session, so a
@@ -1111,13 +1111,13 @@ index 44c4b25f54..5388077cf4 100644
 +    }
 +
 +    /**
-+     * Light, deep, REM and awake minutes of the sessions that ended on the selected day, averaged
-+     * over the devices that recorded sleep.
++     * Light, deep, REM and awake minutes of the sessions whose midpoint falls on the selected day,
++     * averaged over the devices that recorded sleep.
 +     */
-+    suspend fun sleepStageMinutesEndingOnDay(): LongArray = db { db ->
++    suspend fun sleepStageMinutesCenteredOnDay(): LongArray = db { db ->
 +        val stages = devices.filter { it.deviceCoordinator.supportsSleepMeasurement(it) }
 +            .mapNotNull { dev ->
-+                val sessions = sleepSessionsEndingOnDay(db, dev)
++                val sessions = sleepSessionsCenteredOnDay(db, dev)
 +                if (sessions.any { it.totalSleepDuration > 0 }) {
 +                    longArrayOf(
 +                        sessions.sumOf { it.lightSleepDuration },
@@ -1126,7 +1126,7 @@ index 44c4b25f54..5388077cf4 100644
 +                        sessions.sumOf { it.awakeSleepDuration },
 +                    ).map { it / 60L }.toLongArray()
 +                } else {
-+                    // Same fallback as sleepMinutesEndingOnDay().
++                    // Same fallback as sleepMinutesCenteredOnDay().
 +                    dailyTotals(db, dev).sleepStages.takeIf { totals -> totals.any { it > 0 } }
 +                }
 +            }
@@ -1137,7 +1137,7 @@ index 44c4b25f54..5388077cf4 100644
          val goal = ActivityUser().sleepDurationGoal
          return (sleepMinutesTotal.toFloat() / goal).coerceAtMost(1f)
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepScoreWidget.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepScoreWidget.kt
-index d42ba69d6b..8f931dc87a 100644
+index d42ba69d6b..ee5ad4f74b 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepScoreWidget.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepScoreWidget.kt
 @@ -3,8 +3,10 @@ package nodomain.freeyourgadget.gadgetbridge.widgets.impl
@@ -1184,10 +1184,10 @@ index d42ba69d6b..8f931dc87a 100644
          latestScore(scope),
          if (config.needsHistory) nights(scope) else null,
 -        if (config.isLargeStyle) scope.sleepStageMinutes() else null,
-+        if (config.isLargeStyle) scope.sleepStageMinutesEndingOnDay() else null,
++        if (config.isLargeStyle) scope.sleepStageMinutesCenteredOnDay() else null,
          scope.day,
 -        if (config.isLargeStyle) scope.sleepMinutesTotal() else 0L,
-+        if (config.isLargeStyle) scope.sleepMinutesEndingOnDay() else 0L,
++        if (config.isLargeStyle) scope.sleepMinutesCenteredOnDay() else 0L,
          SleepWidget.StageSupport.of(scope.devices),
      )
  
@@ -1244,12 +1244,12 @@ index d42ba69d6b..8f931dc87a 100644
 +     * The half-open epoch-second window [start, endExclusive) of one sleep day, clamped to the
 +     * queried range and to now.
 +     *
-+     * A session belongs to the day it ends on, so the window is the whole calendar day: a night
-+     * from 23:00 to 07:00 ends on the following day and is therefore scored for that day. The
-+     * window is based on the calendar day rather than the chart's "sleep range" preference, so the
-+     * previous evening (or the previous night) is not pulled into the day.
-+     * The window also stops at the current second: on the selected day, sessions that end later
-+     * have not happened yet and must not be scored as if the night were complete.
++     * A session belongs to the day its midpoint falls on, so the window is the whole calendar
++     * day: a night from 23:00 to 07:00 has its midpoint on the following day and is therefore
++     * scored for that day. The window is based on the calendar day rather than the chart's "sleep
++     * range" preference, so the previous evening (or the previous night) is not pulled into the day.
++     * The window also stops at the current second: on the selected day, sessions whose midpoint is
++     * later have not happened yet and must not be scored as if the night were complete.
 +     * [allowFuture], when set, is used for the history chart: the night that ended this morning
 +     * still has to be read from the database even though the selected day itself is only partly
 +     * over. It does not change the day the score is plotted on.
@@ -1280,17 +1280,17 @@ index d42ba69d6b..8f931dc87a 100644
 +        return range[0] * 1000L to (range[1] - 1) * 1000L
 +    }
 +
-+    /** The sessions of [device] that ended in the half-open day [start, endExclusive). */
-+    private fun sessionsEndingIn(
++    /** The sessions of [device] whose midpoint falls in the half-open day [start, endExclusive). */
++    private fun sessionsCenteredIn(
 +        db: DBHandler,
 +        device: GBDevice,
 +        start: Int,
 +        endExclusive: Int,
 +    ): List<SleepSession> = device.deviceCoordinator.getSleepSessionProvider(device, db.daoSession)
-+        .getSleepSessionsEndingIn(start - 1, endExclusive - 1)
++        .getSleepSessionsCenteredIn(start, endExclusive)
 +
 +    /**
-+     * The latest native score of the night that ends on the selected day, or -1.
++     * The latest native score of the night assigned to the selected day, or -1.
 +     *
 +     * A score sample may be stamped at bedtime or at wake-up depending on the device, so the whole
 +     * recorded night is searched instead of only the calendar day.
@@ -1301,7 +1301,7 @@ index d42ba69d6b..8f931dc87a 100644
 +            var bestTimestamp = Long.MIN_VALUE
 +            for (dev in scope.devices.filter { it.deviceCoordinator.supportsSleepScore(it) }) {
 +                val sessions = if (dev.deviceCoordinator.supportsSleepMeasurement(dev)) {
-+                    sessionsEndingIn(db, dev, start, endExclusive)
++                    sessionsCenteredIn(db, dev, start, endExclusive)
 +                } else {
 +                    emptyList()
 +                }
@@ -1335,7 +1335,7 @@ index d42ba69d6b..8f931dc87a 100644
 +        val score = scope.db { db ->
 +            var best = 0
 +            for (dev in scope.devices.filter { it.deviceCoordinator.supportsSleepMeasurement(it) }) {
-+                val sessions = sessionsEndingIn(db, dev, dayStart, dayEndExclusive)
++                val sessions = sessionsCenteredIn(db, dev, dayStart, dayEndExclusive)
 +                if (sessions.isNotEmpty()) {
 +                    best = maxOf(best, AgeSleepScoreCalculator.calculate(age, sessions).score)
 +                }
@@ -1375,8 +1375,8 @@ index d42ba69d6b..8f931dc87a 100644
 +    }
 +
 +    /**
-+     * One native score per night of the last [NIGHTS] days, stamped inside the day the night ends
-+     * on. Each day is resolved on its own so a score is never plotted twice or on the wrong day,
++     * One native score per night of the last [NIGHTS] days, stamped inside the day the night
++     * belongs to. Each day is resolved on its own so a score is never plotted twice or on the wrong day,
 +     * whichever timestamp the device uses for it.
 +     */
 +    private suspend fun nativeNightScores(scope: WidgetDataScope): List<TimedValue> =
@@ -1389,7 +1389,7 @@ index d42ba69d6b..8f931dc87a 100644
 +                var bestTimestamp = Long.MIN_VALUE
 +                for (dev in scope.devices.filter { it.deviceCoordinator.supportsSleepScore(it) }) {
 +                    val sessions = if (dev.deviceCoordinator.supportsSleepMeasurement(dev)) {
-+                        sessionsEndingIn(db, dev, start, endExclusive)
++                        sessionsCenteredIn(db, dev, start, endExclusive)
 +                    } else {
 +                        emptyList()
 +                    }
@@ -1430,7 +1430,7 @@ index d42ba69d6b..8f931dc87a 100644
 +                val (start, endExclusive) = sleepDayWindow(scope, day, allowFuture = true) ?: continue
 +                var best = 0
 +                for (dev in scope.devices.filter { it.deviceCoordinator.supportsSleepMeasurement(it) }) {
-+                    val sessions = sessionsEndingIn(db, dev, start, endExclusive)
++                    val sessions = sessionsCenteredIn(db, dev, start, endExclusive)
 +                    if (sessions.isNotEmpty()) {
 +                        best = maxOf(best, AgeSleepScoreCalculator.calculate(age, sessions).score)
 +                    }
@@ -1447,7 +1447,7 @@ index d42ba69d6b..8f931dc87a 100644
  
      /**
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepWidget.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepWidget.kt
-index 31bee093a4..c51a8b883e 100644
+index 31bee093a4..8d3977392b 100644
 --- a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepWidget.kt
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/widgets/impl/SleepWidget.kt
 @@ -4,6 +4,7 @@ import android.content.Context
@@ -1463,7 +1463,7 @@ index 31bee093a4..c51a8b883e 100644
  
      override suspend fun loadData(scope: WidgetDataScope, config: WidgetConfig): Data {
 -        val total = scope.sleepMinutesTotal()
-+        val total = scope.sleepMinutesEndingOnDay()
++        val total = scope.sleepMinutesCenteredOnDay()
          if (!config.needsHistory) {
              return Data(total, scope.sleepGoalFactor(total))
          }
@@ -1472,7 +1472,7 @@ index 31bee093a4..c51a8b883e 100644
              scope.sleepGoalFactor(total),
 -            scope.sleepStageMinutes(),
 -            if (scope.devices.any { it.deviceCoordinator.supportsSleepScore(it) }) SleepScoreWidget.latestScore(scope) else -1,
-+            scope.sleepStageMinutesEndingOnDay(),
++            scope.sleepStageMinutesCenteredOnDay(),
 +            if (scope.devices.any { it.deviceCoordinator.supportsSleepScore(it) } ||
 +                (AgeSleepScore.isEnabled() && scope.devices.any { it.deviceCoordinator.supportsSleepMeasurement(it) })
 +            ) {

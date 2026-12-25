@@ -10,7 +10,7 @@ Subject: [PATCH] Add a service icon picker to the expense editor
  create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/ServiceOption.kt
 
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
-index 4e40f6f..f23ba51 100644
+index 1dc535a..c003737 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 @@ -90,6 +90,10 @@ fun EditRecurringExpenseScreen(

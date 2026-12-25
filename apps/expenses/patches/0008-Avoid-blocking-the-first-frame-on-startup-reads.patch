@@ -4,37 +4,36 @@ Date: Sat, 14 Nov 2026 18:27:53 +0800
 Subject: [PATCH] Avoid blocking the first frame on startup reads
 
 ---
- .../ExpenseTrackerApplication.kt              | 29 ++++++++++++-------
- .../de/dbauer/expensetracker/MainActivity.kt  | 22 +++++++++++---
- .../expensetracker/shared/ui/MainContent.kt   | 17 +++++++++++
- 3 files changed, 53 insertions(+), 15 deletions(-)
+ .../ExpenseTrackerApplication.kt              | 26 ++++++++++---------
+ .../de/dbauer/expensetracker/MainActivity.kt  | 22 +++++++++++++---
+ .../expensetracker/shared/ui/MainContent.kt   | 16 ++++++++++++
+ 3 files changed, 48 insertions(+), 16 deletions(-)
 
 diff --git a/app/src/main/kotlin/de/dbauer/expensetracker/ExpenseTrackerApplication.kt b/app/src/main/kotlin/de/dbauer/expensetracker/ExpenseTrackerApplication.kt
-index dc8c3a8..1dde240 100644
+index 2e97612..6061e54 100644
 --- a/app/src/main/kotlin/de/dbauer/expensetracker/ExpenseTrackerApplication.kt
 +++ b/app/src/main/kotlin/de/dbauer/expensetracker/ExpenseTrackerApplication.kt
-@@ -7,13 +7,17 @@ import de.dbauer.expensetracker.di.appModule
- import de.dbauer.expensetracker.shared.di.platformModule
- import de.dbauer.expensetracker.shared.di.sharedModule
+@@ -12,16 +12,15 @@ import de.dbauer.expensetracker.widget.UpcomingPaymentsWidget
  import de.dbauer.expensetracker.widget.UpcomingPaymentsWidgetReceiver
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
 -import kotlinx.coroutines.MainScope
+ import kotlinx.coroutines.SupervisorJob
 -import kotlinx.coroutines.cancel
-+import kotlinx.coroutines.CoroutineScope
-+import kotlinx.coroutines.Dispatchers
-+import kotlinx.coroutines.SupervisorJob
 +import kotlinx.coroutines.delay
  import kotlinx.coroutines.launch
+ import org.koin.android.ext.android.get
  import org.koin.android.ext.koin.androidContext
  import org.koin.core.context.startKoin
  
  class ExpenseTrackerApplication : Application() {
+-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 +    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-+
+ 
      override fun onCreate() {
          super.onCreate()
- 
-@@ -26,15 +30,18 @@ class ExpenseTrackerApplication : Application() {
-             )
+@@ -41,15 +40,18 @@ class ExpenseTrackerApplication : Application() {
+             }
          }
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
 -            val mainScope = MainScope()
@@ -62,10 +61,10 @@ index dc8c3a8..1dde240 100644
 +    }
  }
 diff --git a/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt b/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt
-index fd79d38..d9d8cd8 100644
+index e426fe7..a6de0ad 100644
 --- a/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt
 +++ b/app/src/main/kotlin/de/dbauer/expensetracker/MainActivity.kt
-@@ -46,7 +46,9 @@ import de.dbauer.expensetracker.model.notification.startAlarmLooper
+@@ -44,7 +44,9 @@ import de.dbauer.expensetracker.model.notification.startAlarmLooper
  import de.dbauer.expensetracker.security.BiometricPromptManager
  import de.dbauer.expensetracker.security.BiometricPromptManager.BiometricResult
  import de.dbauer.expensetracker.shared.asString
@@ -74,8 +73,8 @@ index fd79d38..d9d8cd8 100644
 +import de.dbauer.expensetracker.shared.data.UpcomingPane
  import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepository
  import de.dbauer.expensetracker.shared.model.notification.ExpenseNotificationManager
- import de.dbauer.expensetracker.shared.ui.MainContent
-@@ -59,7 +61,6 @@ import kotlinx.coroutines.Dispatchers
+ import de.dbauer.expensetracker.shared.model.sync.SyncCoordinator
+@@ -58,7 +60,6 @@ import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.flow.collectLatest
  import kotlinx.coroutines.flow.first
  import kotlinx.coroutines.launch
@@ -83,7 +82,7 @@ index fd79d38..d9d8cd8 100644
  import kotlinx.serialization.json.Json
  import org.jetbrains.compose.resources.stringResource
  import org.koin.android.ext.android.get
-@@ -153,13 +154,24 @@ class MainActivity : AppCompatActivity() {
+@@ -147,13 +148,24 @@ class MainActivity : AppCompatActivity() {
          }
  
          val canUseBiometric = biometricPromptManager.canUseAuthenticator()
@@ -110,7 +109,7 @@ index fd79d38..d9d8cd8 100644
  
          val invalidExpenseId = -1
          val expenseId = intent.getIntExtra(EXTRA_EXPENSE_ID, invalidExpenseId)
-@@ -322,7 +334,9 @@ class MainActivity : AppCompatActivity() {
+@@ -264,7 +276,9 @@ class MainActivity : AppCompatActivity() {
                                      }
                                  }
                              },
@@ -122,18 +121,10 @@ index fd79d38..d9d8cd8 100644
                      }
                  }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
-index 206930e..0ccbf31 100644
+index cd93ab3..ecde899 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
-@@ -59,6 +59,7 @@ import androidx.compose.ui.tooling.preview.Preview
- import androidx.compose.ui.unit.LayoutDirection
- import androidx.compose.ui.unit.dp
- import androidx.navigation.NavDestination.Companion.hasRoute
-+import androidx.navigation.NavGraph.Companion.findStartDestination
- import androidx.navigation.compose.NavHost
- import androidx.navigation.compose.composable
- import androidx.navigation.compose.currentBackStackEntryAsState
-@@ -123,6 +124,8 @@ fun MainContent(
+@@ -132,6 +132,8 @@ fun MainContent(
      updateWidget: () -> Unit,
      modifier: Modifier = Modifier,
      startRoute: MainNavRoute = HomePane(),
@@ -142,7 +133,7 @@ index 206930e..0ccbf31 100644
      mainNavigationViewModel: MainNavigationViewModel = koinViewModel<MainNavigationViewModel>(),
      whatsNew: IWhatsNew = koinInject<IWhatsNew>(),
  ) {
-@@ -140,6 +143,20 @@ fun MainContent(
+@@ -164,6 +166,20 @@ fun MainContent(
          { navController.navigate(EditExpensePane()) }
      }
  

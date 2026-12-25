@@ -14,7 +14,7 @@ Subject: [PATCH] Complete card layout editor, add About credits and Catppuccin
  .../KSafeUserPreferencesRepository.kt         |  11 +-
  .../shared/ui/RecurringExpenseOverview.kt     |  29 +-
  .../shared/ui/TillaExpenseCard.kt             | 178 +++++++-
- .../shared/ui/about/AboutScreen.kt            |  93 +++-
+ .../shared/ui/about/AboutScreen.kt            | 102 ++++-
  .../shared/ui/analytics/AnalyticsScreen.kt    |  35 +-
  .../editexpense/EditRecurringExpenseScreen.kt | 247 +++++-----
  .../shared/ui/home/CardLayoutPrefs.kt         |  79 +++-
@@ -26,7 +26,7 @@ Subject: [PATCH] Complete card layout editor, add About credits and Catppuccin
  .../expensetracker/shared/ui/theme/Theme.kt   |  85 +++-
  .../shared/ui/theme/ThemePreset.kt            |   6 +-
  .../shared/viewmodel/SettingsViewModel.kt     |  57 ++-
- 21 files changed, 1286 insertions(+), 282 deletions(-)
+ 21 files changed, 1294 insertions(+), 283 deletions(-)
  create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/CatppuccinMocha.kt
 
 diff --git a/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml b/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
@@ -96,7 +96,7 @@ index 123089f..6520045 100644
 +    <string name="settings_subscriptions_card_price_add_currency_summary">在账单价格下方同时显示换算后的价格</string>
  </resources>
 diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
-index 5bc53eb..2422533 100644
+index d6cf0b2..136cbde 100644
 --- a/shared/src/commonMain/composeResources/values/strings.xml
 +++ b/shared/src/commonMain/composeResources/values/strings.xml
 @@ -9,6 +9,8 @@
@@ -108,7 +108,7 @@ index 5bc53eb..2422533 100644
      <string name="notification_auto_archived_title">Expense auto-archived</string>
  
      <!-- Bottom Navigation -->
-@@ -381,4 +383,52 @@
+@@ -486,4 +488,52 @@
      <string name="settings_money_per_month">Per month</string>
      <string name="settings_money_per_year">Per year</string>
      <string name="settings_money_exchange_rates">Exchange rates: %1$s</string>
@@ -162,7 +162,7 @@ index 5bc53eb..2422533 100644
 +    <string name="settings_subscriptions_card_price_add_currency_summary">Show the converted price alongside the billed price</string>
  </resources>
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
-index cd86822..dd2f43d 100644
+index 04fd490..6dd098f 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/data/RecurringExpenseData.kt
 @@ -44,6 +44,8 @@ data class RecurringExpenseData(
@@ -175,7 +175,7 @@ index cd86822..dd2f43d 100644
      fun getNextPaymentDay(): LocalDate? {
          if (firstPayment == null) return null
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
-index f31bb7a..4018f5a 100644
+index a30b88c..60f7919 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 @@ -36,6 +36,11 @@ internal fun RecurringExpenseWithTagsEntry.toRecurringExpenseData(
@@ -570,10 +570,17 @@ index a9f0bdd..4bbb4da 100644
      val service: ExpenseService?,
      val background: Color,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/about/AboutScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/about/AboutScreen.kt
-index 4ede4f5..f8d59e5 100644
+index 75947a6..5bf171d 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/about/AboutScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/about/AboutScreen.kt
-@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.padding
+@@ -1,13 +1,16 @@
+ package de.dbauer.expensetracker.shared.ui.about
+ 
+ import androidx.compose.foundation.Image
++import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.padding
  import androidx.compose.foundation.layout.size
  import androidx.compose.foundation.rememberScrollState
  import androidx.compose.foundation.verticalScroll
@@ -583,7 +590,7 @@ index 4ede4f5..f8d59e5 100644
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
  import androidx.compose.ui.Alignment
-@@ -16,16 +18,26 @@ import androidx.compose.ui.Modifier
+@@ -15,16 +18,26 @@ import androidx.compose.ui.Modifier
  import androidx.compose.ui.platform.LocalUriHandler
  import androidx.compose.ui.unit.dp
  import de.dbauer.expensetracker.shared.getAppVersion
@@ -610,41 +617,39 @@ index 4ede4f5..f8d59e5 100644
  import recurringexpensetracker.shared.generated.resources.settings_about_version
  
  @Composable
-@@ -50,16 +62,54 @@ fun AboutScreen(
-                     .padding(vertical = 32.dp)
+@@ -50,13 +63,24 @@ fun AboutScreen(
                      .size(120.dp),
          )
-+        ListItem(
-+            headlineContent = {
-+                Text(text = stringResource(Res.string.settings_about_version))
-+            },
-+            supportingContent = {
-+                Text(getAppVersion())
-+            },
-+        )
          ListItem(
-             modifier =
-                 Modifier.clickable {
--                    uriHandler.openUri("https://github.com/dennisbauer/RecurringExpenseTracker")
-+                    uriHandler.openUri("https://github.com/DennisBauer/RecurringExpenseTracker")
-                 },
-             headlineContent = {
--                Text(text = stringResource(Res.string.settings_about_version))
-+                Text(text = stringResource(Res.string.settings_about_original_project_title))
+-            onClick = { uriHandler.openUri("https://github.com/dennisbauer/RecurringExpenseTracker") },
+-            content = {
++            headlineContent = {
+                 Text(text = stringResource(Res.string.settings_about_version))
              },
              supportingContent = {
--                Text(getAppVersion())
-+                Text(text = stringResource(Res.string.settings_about_original_project_summary))
-+            },
-+            trailingContent = {
-+                Image(
-+                    painter = painterResource(Res.drawable.github),
-+                    contentDescription = null,
-+                    modifier = Modifier.size(24.dp),
-+                )
-+            },
+                 Text(getAppVersion())
+             },
 +        )
 +        ListItem(
++            modifier =
++                Modifier.clickable {
++                    uriHandler.openUri("https://github.com/DennisBauer/RecurringExpenseTracker")
++                },
++            headlineContent = {
++                Text(text = stringResource(Res.string.settings_about_original_project_title))
++            },
++            supportingContent = {
++                Text(text = stringResource(Res.string.settings_about_original_project_summary))
++            },
+             trailingContent = {
+                 Image(
+                     painter = painterResource(Res.drawable.github),
+@@ -66,8 +90,72 @@ fun AboutScreen(
+             },
+         )
+         ListItem(
+-            onClick = { uriHandler.openUri("https://github.com/DennisBauer") },
+-            content = {
 +            modifier =
 +                Modifier.clickable {
 +                    uriHandler.openUri("https://github.com/PILIHU2022/Software-Repo")
@@ -665,13 +670,15 @@ index 4ede4f5..f8d59e5 100644
 +                        style = MaterialTheme.typography.bodySmall,
 +                    )
 +                }
-             },
-             trailingContent = {
-                 Image(
-@@ -69,6 +119,37 @@ fun AboutScreen(
-                 )
-             },
-         )
++            },
++            trailingContent = {
++                Image(
++                    painter = painterResource(Res.drawable.github),
++                    contentDescription = null,
++                    modifier = Modifier.size(24.dp),
++                )
++            },
++        )
 +        ListItem(
 +            modifier =
 +                Modifier.clickable {
@@ -703,10 +710,16 @@ index 4ede4f5..f8d59e5 100644
 +            },
 +        )
 +        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-         ListItem(
-             modifier =
-                 Modifier.clickable {
-@@ -123,5 +204,11 @@ fun AboutScreen(
++        ListItem(
++            modifier =
++                Modifier.clickable {
++                    uriHandler.openUri("https://github.com/DennisBauer")
++                },
++            headlineContent = {
+                 Text(text = stringResource(Res.string.settings_about_made_by) + " DennisBauer")
+             },
+             trailingContent = {
+@@ -110,5 +198,11 @@ fun AboutScreen(
                  Text(text = stringResource(Res.string.settings_about_libraries))
              },
          )
@@ -798,7 +811,7 @@ index 32e7c9c..96ac234 100644
      activeExpenses: List<RecurringExpenseData>,
      primary: Color,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
-index c7d9306..9d1485c 100644
+index aa880a4..05f7736 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
 @@ -1,5 +1,6 @@
@@ -918,7 +931,7 @@ index c7d9306..9d1485c 100644
 -                onAddReminder = viewModel::addReminder,
 -                onUpdateReminder = viewModel::updateReminder,
 -                onRemoveReminder = viewModel::removeReminder,
--                isReminderDuplicate = viewModel::isReminderDuplicate,
+-                isReminderInvalid = viewModel::isReminderInvalid,
 -                isNewReminderDuplicate = viewModel::isNewReminderDuplicate,
 -            )
 -        }
@@ -1015,7 +1028,7 @@ index c7d9306..9d1485c 100644
 +                    onAddReminder = viewModel::addReminder,
 +                    onUpdateReminder = viewModel::updateReminder,
 +                    onRemoveReminder = viewModel::removeReminder,
-+                    isReminderDuplicate = viewModel::isReminderDuplicate,
++                    isReminderInvalid = viewModel::isReminderInvalid,
 +                    isNewReminderDuplicate = viewModel::isNewReminderDuplicate,
 +                )
 +            }
@@ -1787,10 +1800,10 @@ index cc93615..a02ec05 100644
              text = stringResource(Res.string.settings_hub_version, appVersion),
              style = MaterialTheme.typography.bodySmall,
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
-index 9fcfbcd..d45c2bf 100644
+index e41fc89..ecb601c 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
-@@ -104,6 +104,7 @@ fun SettingsScreen(
+@@ -109,6 +109,7 @@ fun SettingsScreen(
                  onAppearanceClick = { settingsNavController.navigate(SettingsPaneAppearance) },
                  onSubscriptionsClick = { settingsNavController.navigate(SettingsPaneSubscriptions) },
                  onMoneyClick = { settingsNavController.navigate(SettingsPaneMoney) },
@@ -2113,10 +2126,10 @@ index b8c55aa..32e6c5e 100644
  
  private val lightInk = Color(0xFF141A18)
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt
-index bf9c1d8..a004ca0 100644
+index 11c81a7..79dcb37 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/viewmodel/SettingsViewModel.kt
-@@ -46,10 +46,15 @@ class SettingsViewModel(
+@@ -50,10 +50,15 @@ class SettingsViewModel(
      val dynamicColor = userPreferencesRepository.dynamicColor
      val cardStyle = userPreferencesRepository.cardStyle
      val cardCompact = userPreferencesRepository.cardCompact
@@ -2135,7 +2148,7 @@ index bf9c1d8..a004ca0 100644
      val averageExpensesPeriod = userPreferencesRepository.averageExpensesPeriod
      val upcomingPaymentNotification = userPreferencesRepository.upcomingPaymentNotification
      var upcomingPaymentNotificationTime = userPreferencesRepository.upcomingPaymentNotificationTime
-@@ -137,27 +142,57 @@ class SettingsViewModel(
+@@ -141,27 +146,57 @@ class SettingsViewModel(
          }
      }
  

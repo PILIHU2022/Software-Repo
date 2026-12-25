@@ -26,8 +26,8 @@ This adds a Health summary screen with:
   Traditional Chinese strings.
 
 The activity data comes from DailyTotals, so it follows the same per-device
-arithmetic as the existing charts. Sleep sessions are attributed to the day
-they end on; a device score is preferred and the age-based estimate is used
+arithmetic as the existing charts. Sleep sessions are attributed to the day of
+their midpoint; a device score is preferred and the age-based estimate is used
 only when it is enabled and the device has none. When several devices recorded
 the same day or night, the largest total is used, so wearing two watches does
 not double the summary.
@@ -1723,7 +1723,7 @@ index 0000000000..fc73cc45d2
 +}
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummary.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummary.kt
 new file mode 100644
-index 0000000000..6caff1198c
+index 0000000000..92daa34a1e
 --- /dev/null
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummary.kt
 @@ -0,0 +1,219 @@
@@ -1763,7 +1763,7 @@ index 0000000000..6caff1198c
 +}
 +
 +/**
-+ * One night of sleep, attributed to the day it ended on.
++ * One night of sleep, attributed to the day of its midpoint.
 + */
 +data class NightSleep(
 +    val date: LocalDate,
@@ -1948,7 +1948,7 @@ index 0000000000..6caff1198c
 +    if (total <= 0) 0 else ((part * 100) / total).toInt().coerceIn(0, 100)
 diff --git a/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummaryRepository.kt b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummaryRepository.kt
 new file mode 100644
-index 0000000000..4f2524ea60
+index 0000000000..1f19137b51
 --- /dev/null
 +++ b/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/util/sleep/SleepSummaryRepository.kt
 @@ -0,0 +1,173 @@
@@ -1985,7 +1985,7 @@ index 0000000000..4f2524ea60
 + * Reads the recorded sleep sessions and their scores, and hands per-night records to
 + * [SleepSummaryCalculator].
 + *
-+ * A session belongs to the day it ends on. When several devices recorded the same night, the
++ * A session belongs to the day of its midpoint. When several devices recorded the same night, the
 + * device with the longest sleep is used, so wearing two watches does not double the night. The
 + * score prefers the device's own score; when it has none and the user enabled the age-based
 + * estimate, the estimate is used instead.
@@ -2031,8 +2031,8 @@ index 0000000000..4f2524ea60
 +        try {
 +            val age = AgeSleepScore.getAge()
 +            val estimateEnabled = AgeSleepScore.isEnabled()
-+            val fromSeconds = start.minusDays(1).atStartOfDay(zone).toEpochSecond().toInt() - 1
-+            val toSeconds = endExclusive.atStartOfDay(zone).toEpochSecond().toInt() - 1
++            val fromSeconds = start.atStartOfDay(zone).toEpochSecond().toInt()
++            val toSeconds = endExclusive.atStartOfDay(zone).toEpochSecond().toInt()
 +            val scoreFromMillis = start.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
 +            val scoreToMillis = endExclusive.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 +            val nights = HashMap<LocalDate, NightSleep>()
@@ -2040,7 +2040,7 @@ index 0000000000..4f2524ea60
 +            for (device in devices) {
 +                val sessions = try {
 +                    device.deviceCoordinator.getSleepSessionProvider(device, db.daoSession)
-+                        .getSleepSessionsEndingIn(fromSeconds, toSeconds)
++                        .getSleepSessionsCenteredIn(fromSeconds, toSeconds)
 +                } catch (e: Exception) {
 +                    LOG.warn("Could not read the sleep sessions of {}", device.name, e)
 +                    continue
@@ -2060,7 +2060,7 @@ index 0000000000..4f2524ea60
 +                }
 +
 +                val sessionsByDate = sessions.groupBy {
-+                    Instant.ofEpochMilli(it.endTime).atZone(zone).toLocalDate()
++                    Instant.ofEpochMilli((it.startTime + it.endTime) / 2).atZone(zone).toLocalDate()
 +                }
 +                for ((date, daySessions) in sessionsByDate) {
 +                    if (date.isBefore(start) || !date.isBefore(endExclusive)) {
@@ -2144,7 +2144,7 @@ index 0000000000..b88e3f537a
 +</vector>
 diff --git a/app/src/main/res/values-zh-rCN/strings_activity_summary.xml b/app/src/main/res/values-zh-rCN/strings_activity_summary.xml
 new file mode 100644
-index 0000000000..ec677b77c0
+index 0000000000..49a9128264
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rCN/strings_activity_summary.xml
 @@ -0,0 +1,67 @@
@@ -2206,7 +2206,7 @@ index 0000000000..ec677b77c0
 +    <string name="sleep_summary_night_duration">%1$s 睡眠</string>
 +    <string name="sleep_summary_best_night">最佳：%1$s · %2$d</string>
 +    <string name="sleep_summary_longest_night">最长：%1$s · %2$s</string>
-+    <string name="sleep_summary_note">睡眠按醒来日归属。评分来自设备，或在启用「基于年龄的睡眠评分」时使用估算值。</string>
++    <string name="sleep_summary_note">睡眠按中点所在日归属。评分来自设备，或在启用「基于年龄的睡眠评分」时使用估算值。</string>
 +    <string name="sleep_summary_empty">本周期没有睡眠记录。请先同步设备，然后重试。</string>
 +    <string name="sleep_summary_error">无法读取睡眠数据：%1$s</string>
 +    <string name="sleep_summary_quality_excellent">优秀</string>
@@ -2217,7 +2217,7 @@ index 0000000000..ec677b77c0
 +</resources>
 diff --git a/app/src/main/res/values-zh-rTW/strings_activity_summary.xml b/app/src/main/res/values-zh-rTW/strings_activity_summary.xml
 new file mode 100644
-index 0000000000..07a6c04b60
+index 0000000000..c5aa77d00d
 --- /dev/null
 +++ b/app/src/main/res/values-zh-rTW/strings_activity_summary.xml
 @@ -0,0 +1,67 @@
@@ -2279,7 +2279,7 @@ index 0000000000..07a6c04b60
 +    <string name="sleep_summary_night_duration">%1$s 睡眠</string>
 +    <string name="sleep_summary_best_night">最佳：%1$s · %2$d</string>
 +    <string name="sleep_summary_longest_night">最長：%1$s · %2$s</string>
-+    <string name="sleep_summary_note">睡眠按醒來日歸屬。評分來自裝置，或在啟用「基於年齡的睡眠評分」時使用估算值。</string>
++    <string name="sleep_summary_note">睡眠按中點所在日歸屬。評分來自裝置，或在啟用「基於年齡的睡眠評分」時使用估算值。</string>
 +    <string name="sleep_summary_empty">本週期沒有睡眠記錄。請先同步裝置，然後重試。</string>
 +    <string name="sleep_summary_error">無法讀取睡眠資料：%1$s</string>
 +    <string name="sleep_summary_quality_excellent">優秀</string>
@@ -2290,7 +2290,7 @@ index 0000000000..07a6c04b60
 +</resources>
 diff --git a/app/src/main/res/values/strings_activity_summary.xml b/app/src/main/res/values/strings_activity_summary.xml
 new file mode 100644
-index 0000000000..cdc37e5784
+index 0000000000..33acc57843
 --- /dev/null
 +++ b/app/src/main/res/values/strings_activity_summary.xml
 @@ -0,0 +1,67 @@
@@ -2352,7 +2352,7 @@ index 0000000000..cdc37e5784
 +    <string name="sleep_summary_night_duration">%1$s asleep</string>
 +    <string name="sleep_summary_best_night">Best: %1$s · %2$d</string>
 +    <string name="sleep_summary_longest_night">Longest: %1$s · %2$s</string>
-+    <string name="sleep_summary_note">Sleep is attributed to the day it ends on. Scores come from the device, or from the age-based estimate when that setting is enabled.</string>
++    <string name="sleep_summary_note">Sleep is attributed to the day of its midpoint. Scores come from the device, or from the age-based estimate when that setting is enabled.</string>
 +    <string name="sleep_summary_empty">No sleep was recorded in this period. Sync your device, then retry.</string>
 +    <string name="sleep_summary_error">Could not read the sleep data: %1$s</string>
 +    <string name="sleep_summary_quality_excellent">Excellent</string>

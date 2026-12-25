@@ -69,7 +69,7 @@ index f251875..2dd8087 100644
      }
  }
 diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
-index fcb1c38..f637334 100644
+index b92b673..324c76c 100644
 --- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 +++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/database/RecurringExpenseWithTagsMapper.kt
 @@ -1,6 +1,7 @@
@@ -137,10 +137,10 @@ index b21d6db..6a46e0d 100644
  
      @Test
 diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt
-index 2bdbeac..a1ed05d 100644
+index a9ef586..c21d966 100644
 --- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt
 +++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/viewmodel/EditRecurringExpenseViewModelTest.kt
-@@ -898,7 +898,7 @@ class EditRecurringExpenseViewModelTest {
+@@ -980,7 +980,7 @@ class EditRecurringExpenseViewModelTest {
              viewModel.onNameChanged("Netflix")
              assertEquals("netflix", viewModel.selectedServiceId)
  
