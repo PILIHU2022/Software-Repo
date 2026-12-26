@@ -59,7 +59,7 @@ issue，而不是继续发布过期代码。
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)（`master`） | `d9b7dc82` | 20 | `0.1.3-patchwork`（11214，arm64-v8a） |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `73e4b6f` | 4 | `3.31-patchwork`（26012808，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `7ecb66f` | 9 | `2026.12.0-patchwork`（25822，arm64-v8a） |
-| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 3 | 首次 CI 构建（arm64-v8a） |
+| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 3 | `1.106.8-t0b1472be1-g0b492b0a4`（299708791，arm64-v8a） |
 | BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `3a45260` | 80 | `0.10.0.80` —— 上游 `0.10.0` + 80 个补丁（Flutter 界面 + Go 无头核心；linux/windows x86、Arch 包；Release + feed） |
 | BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `3a45260` | 80 | `0.8.4-patchwork.<n>`（80480<n> —— 基础号 804 × 100 + 80 个补丁，再乘 1000 加构建序号，Flutter 界面，arm64-v8a） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |

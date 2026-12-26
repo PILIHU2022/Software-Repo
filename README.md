@@ -57,7 +57,7 @@ code.
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `d9b7dc82` | 20 | `0.1.3-patchwork` (11214, arm64-v8a) |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `73e4b6f` | 4 | `3.31-patchwork` (26012808, arm64-v8a) |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `7ecb66f` | 9 | `2026.12.0-patchwork` (25822, arm64-v8a) |
-| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android) (`release-branch/1.106`) | `bf0e20f` | 3 | first CI build (arm64-v8a) |
+| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android) (`release-branch/1.106`) | `bf0e20f` | 3 | `1.106.8-t0b1472be1-g0b492b0a4` (299708791, arm64-v8a) |
 | BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `3a45260` | 80 | `0.10.0.80` — upstream `0.10.0` + 80 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
 | BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `3a45260` | 80 | `0.8.4-patchwork.<n>` (80480<n> — base 804 × 100 + 80 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
