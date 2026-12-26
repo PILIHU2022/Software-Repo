@@ -3,8 +3,8 @@ name: App build
 # Per-app build of the patchwork overlay.
 #
 # Every app has a thin workflow (expenses.yml, screentime.yml, fcitx5.yml,
-# gadgetbridge.yml) whose triggers only cover that app's own
-# directory, so a commit for one app never starts a build for another. Those
+# gadgetbridge.yml, tailscale-build.yml) whose triggers only cover that app's
+# own directory, so a commit for one app never starts a build for another. Those
 # files call this reusable workflow, which holds the whole pipeline for one app:
 #
 #  * watch: the 10-day gate, the upstream comparison and the re-anchor of the
@@ -300,6 +300,68 @@ jobs:
             "build-tools;36.1.0" \
             "cmake;3.31.6" \
             "ndk;28.0.13004108"
+
+      # Tailscale builds its Go core with gomobile and pins NDK 23.1.7779620
+      # (the link flags in its Makefile are NDK-23 specific), so the hosted
+      # runner's newer NDKs and 14 GB root filesystem need the same treatment.
+      - name: Free disk space (tailscale)
+        if: inputs.app == 'tailscale'
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            "$SDK_ROOT/emulator" \
+            "$SDK_ROOT/system-images"
+          sudo rm -rf \
+            "$SDK_ROOT"/ndk/* \
+            "$SDK_ROOT"/cmake/* \
+            "$SDK_ROOT"/platforms/android-3[0-5]* \
+            "$SDK_ROOT"/build-tools/3[0-5].*
+          sudo apt-get clean
+          df -h /
+
+      - name: Install Tailscale Android SDK packages
+        if: inputs.app == 'tailscale'
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          packages=(
+            "platforms;android-36"
+            "build-tools;36.0.0"
+            "ndk;23.1.7779620"
+          )
+          if ! sdkmanager --install "${packages[@]}"; then
+            echo "Stable channel failed; retrying with --channel=3"
+            sdkmanager --channel=3 --install "${packages[@]}"
+          fi
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/23.1.7779620" >> "$GITHUB_ENV"
+          df -h /
+
+      - name: Set up Go (tailscale)
+        if: inputs.app == 'tailscale'
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          # go.mod lives in the upstream checkout build-app.sh creates, not in
+          # this repository, so setup-go cannot read a version file here.
+          cache: false
+
+      - name: Configure Tailscale Go toolchain
+        if: inputs.app == 'tailscale'
+        run: |
+          set -euo pipefail
+          goroot="$(go env GOROOT)"
+          {
+            echo "TOOLCHAINDIR=$goroot"
+            echo "TOOLCHAIN_DIR=$goroot"
+            echo "GOTOOLCHAIN=local"
+          } >> "$GITHUB_ENV"
+          go version
+          echo "GOROOT=$goroot"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6

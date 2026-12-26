@@ -1,0 +1,32 @@
+name: Tailscale
+
+# Tailscale is built by app-build.yml. A push that touches only this app's
+# directory (or this workflow), and a manual dispatch, always build; the
+# separate tailscale-check.yml workflow decides when an upstream move should
+# trigger a build after the 10-day window.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/tailscale/**'
+      - '.github/workflows/tailscale-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: tailscale-build
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/app-build.yml
+    secrets: inherit
+    with:
+      app: tailscale

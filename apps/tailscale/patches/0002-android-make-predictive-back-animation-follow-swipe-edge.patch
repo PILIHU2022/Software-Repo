@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patchwork <patchwork@localhost>
+Date: Sat, 26 Dec 2026 00:19:18 +0800
+Subject: [PATCH] android: make predictive back animation follow the swipe edge
+
+The predictive transitions added in #1001 always slid the outgoing page to the right. Respect BackEventCompat.swipeEdge so a left-edge back gesture slides right and a right-edge back gesture slides left.
+
+Signed-off-by: Patchwork <patchwork@localhost>
+---
+ android/src/main/java/com/tailscale/ipn/MainActivity.kt | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/android/src/main/java/com/tailscale/ipn/MainActivity.kt b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+index 5988b60a..a4f47a82 100644
+--- a/android/src/main/java/com/tailscale/ipn/MainActivity.kt
++++ b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+@@ -20,6 +20,7 @@ import android.os.Build
+ import android.os.Bundle
+ import android.os.Process
+ import android.provider.Settings
++import androidx.activity.BackEventCompat
+ import androidx.activity.ComponentActivity
+ import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
+@@ -340,8 +341,12 @@ class MainActivity : ComponentActivity() {
+                 exitTransition = { slideAndFadeOut(toRight = false) },
+                 popEnterTransition = { slideAndFadeIn(fromRight = false) },
+                 popExitTransition = { slideAndFadeOut(toRight = true) },
+-                predictivePopEnterTransition = { slideAndFadeIn(fromRight = false) },
+-                predictivePopExitTransition = { slideAndFadeOut(toRight = true) },
++                predictivePopEnterTransition = { swipeEdge ->
++                  slideAndFadeIn(fromRight = swipeEdge == BackEventCompat.EDGE_RIGHT)
++                },
++                predictivePopExitTransition = { swipeEdge ->
++                  slideAndFadeOut(toRight = swipeEdge == BackEventCompat.EDGE_LEFT)
++                },
+             ) {
+               val mainViewNav =
+                   MainViewNavigation(

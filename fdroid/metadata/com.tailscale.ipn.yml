@@ -1,0 +1,28 @@
+Categories:
+  - Internet
+  - System
+License: BSD-3-Clause
+AuthorName: Tailscale Inc.
+Name: Tailscale
+Summary: Mesh VPN that connects your devices
+Description: |
+  Tailscale is a mesh VPN that makes devices reachable from anywhere.
+
+  This patchwork build starts from upstream and adds:
+  - predictive back navigation that follows the system gesture direction,
+    sliding the current page out towards the edge it came from;
+  - a workaround for Navigation Compose 2.10.2's early-swipe glitch when
+    opening a device's details page immediately after tapping it.
+
+  Note: the package name matches the official app but the signing key differs,
+  so the official version must be uninstalled before installing this build,
+  which also means local app data does not carry over.
+
+  Tailscale is free software under the BSD-3-Clause license; the corresponding
+  source is the upstream repository plus the patch queue in this repository.
+SourceCode: https://github.com/tailscale/tailscale-android
+IssueTracker: https://github.com/tailscale/tailscale-android/issues
+RepoType: git
+Repo: https://github.com/tailscale/tailscale-android.git
+UpdateCheckMode: None
+AutoUpdateMode: None

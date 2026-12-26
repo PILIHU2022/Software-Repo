@@ -1,6 +1,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 [![Gadgetbridge](https://github.com/PILIHU2022/Software-Repo/actions/workflows/gadgetbridge.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/gadgetbridge.yml)
+[![Tailscale](https://github.com/PILIHU2022/Software-Repo/actions/workflows/tailscale-build.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/tailscale-build.yml)
 [![Fcitx5 for Android](https://github.com/PILIHU2022/Software-Repo/actions/workflows/fcitx5.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/fcitx5.yml)
 [![Bitwarden](https://github.com/PILIHU2022/Software-Repo/actions/workflows/bitwarden.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/bitwarden.yml)
 [![Deploy Pages](https://github.com/PILIHU2022/Software-Repo/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/deploy-pages.yml)
@@ -8,9 +9,9 @@
 
 # Software-Repo — Patchwork build overlay
 
-A personal, patch-based build overlay for six Android apps — **ScreenTime**,
+A personal, patch-based build overlay for seven Android apps — **ScreenTime**,
 **RecurringExpenseTracker**, **Fcitx5 for Android**, **BasicSync**,
-**Gadgetbridge** and the **BaiduNetGo Android client** — plus the
+**Gadgetbridge**, the **BaiduNetGo Android client** and **Tailscale** — plus the
 **BaiduNetGo desktop** client and the **Bitwarden** browser/desktop clients,
 which are built here but are *not* Android/F-Droid apps.
 No application source is vendored here. The repository keeps ordered patch
@@ -21,7 +22,7 @@ extensions and three desktop packages are uploaded as workflow artifacts.
 
 > Personal project, not affiliated with or endorsed by the upstream authors
 > (Dennis Bauer, Atharok, the Fcitx5 for Android contributors, Andrew Gunnerson,
-> the Gadgetbridge contributors, pengstem).
+> the Gadgetbridge contributors, Tailscale Inc., pengstem).
 
 ## What this is
 
@@ -32,7 +33,8 @@ A *patchwork overlay* monorepo that stores two things and no app source:
    `desktop/bitwarden/patches/*.patch`: ordered changes that apply on top of
    the upstream branch with `git am -3`. The monitored branches are expenses
    `main`, screentime `main`, fcitx5 `master` (fcitx5-android's real default
-   branch), baidunetgo `main` and bitwarden/clients `main`.
+   branch), tailscale `release-branch/1.106`, baidunetgo `main` and
+   bitwarden/clients `main`.
 2. **Build and publish automation** — CI fetches the current upstream head,
    applies the queue, rewrites the version, builds signed APKs and updates the
    signed F-Droid repository; separately, `baidunetgo.yml` builds the patched
@@ -55,6 +57,7 @@ code.
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android) (`master`) | `d9b7dc82` | 20 | `0.1.3-patchwork` (11214, arm64-v8a) |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `73e4b6f` | 4 | `3.31-patchwork` (26012808, arm64-v8a) |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `7ecb66f` | 9 | `2026.12.0-patchwork` (25822, arm64-v8a) |
+| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android) (`release-branch/1.106`) | `bf0e20f` | 3 | first CI build (arm64-v8a) |
 | BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `3a45260` | 80 | `0.10.0.80` — upstream `0.10.0` + 80 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
 | BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `3a45260` | 80 | `0.8.4-patchwork.<n>` (80480<n> — base 804 × 100 + 80 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
@@ -86,7 +89,7 @@ desktop packaging on Ubuntu, Windows and macOS; the Linux job also boots the
 packaged app under headless Weston. See
 [`desktop/bitwarden/README.md`](desktop/bitwarden/README.md).
 
-The five Android apps are published in F-Droid. **BaiduNetGo desktop and
+The Android apps are published in F-Droid. **BaiduNetGo desktop and
 Bitwarden are not**: BaiduNetGo is a
 Go/MyGo desktop program, built on its own 10-day schedule. Its installers —
 `.deb`, `.tar.gz`, an Arch Linux `.pkg.tar.zst` (`sudo pacman -U`) and the
@@ -151,6 +154,20 @@ System, and auto backups zip `shared_prefs` + `databases` once per version bump
 and typing statistics survive future updates. Only `arm64-v8a` is published (upstream produces per-ABI APKs
 and no universal APK), and the APK is
 about 52 MB.
+
+**Tailscale** — the Android client for Tailscale's mesh VPN, built from
+`release-branch/1.106` plus three patches: backport upstream #1001 so the
+predictive-back gesture slides and fades instead of shrinking to 70%; make the
+predictive animation follow `swipeEdge` (left-edge and right-edge swipes move in
+opposite directions); and avoid Navigation Compose 2.10.2's early-swipe glitch
+when a device-details page is opened and immediately swiped back. The release
+APK is unsigned upstream; the pipeline builds the Go `libtailscale` AAR with
+gomobile and signs the arm64 APK with the patchwork key. The package name matches
+the official app but the signing key differs, so the official version must be
+uninstalled first. CI is split into `tailscale-check.yml` (daily cron + 10-day
+window; triggers the build only when a new upstream commit lands and the
+window is due) and
+`tailscale-build.yml` (push/workflow_dispatch, delegates to `app-build.yml`).
 
 **Gadgetbridge** — Bluetooth wearables without the vendor's app. The queue
 starts from upstream and adds nine patches:
@@ -353,7 +370,8 @@ the icons itself. Add the matching icon source when adding an app.
 ## How automation works
 
 Every app has its own pipeline workflow — `expenses.yml`, `screentime.yml`,
-`fcitx5.yml`, `basicsync.yml` and `gadgetbridge.yml` — and each of them only
+`fcitx5.yml`, `basicsync.yml`, `gadgetbridge.yml` and the Tailscale pair
+(`tailscale-check.yml` + `tailscale-build.yml`) — and each of them only
 declares that app's triggers, delegating the work to the reusable
 `app-build.yml`. A pipeline only ever starts for its own app: its `push` trigger
 is limited to `apps/<app>/**` (plus its workflow file), so a commit for one app
@@ -384,7 +402,9 @@ advanced by a run that really built and published.
    plus 16 KB realign and re-sign when `KEEP_ABIS` is set, then `apksigner` /
    `aapt` verification. The fcitx5 leg additionally frees ~10 GB of runner
    disk and installs `extra-cmake-modules`/`gettext`, NDK 28.0.13004108, CMake
-   3.31.6 and build-tools 36.1.0;
+   3.31.6 and build-tools 36.1.0; the tailscale leg frees disk, installs
+   NDK 23.1.7779620/build-tools 36.0.0/platform 36, sets up Go 1.27.x, runs
+   `make libtailscale` and signs the unsigned arm64 release APK;
 3. **publish** — `publish-fdroid.sh` keeps at most 3 APKs per package, dedupes
    by `(package, versionCode)`, signs the index with fdroidserver (`fdroid
    update`), commits `fdroid/repo` and `.build-state.json` with `[skip ci]`,
@@ -398,6 +418,12 @@ advanced by a run that really built and published.
 There is no workflow that builds every app anymore: `app-build.yml` is reusable
 and takes the app id as its only input, so a manual run means dispatching that
 app's workflow (or `scripts/build-app.sh <app>` locally).
+
+Tailscale uses the two-workflow shape: `tailscale-check.yml` is the daily
+cron/10-day check; when upstream moved it re-anchors the queue and commits that
+with `[skip ci]`, then triggers `tailscale-build.yml` only when the window is
+due. `tailscale-build.yml` has the push and manual-dispatch triggers and
+delegates the actual build/publish pipeline to `app-build.yml`.
 
 `baidunetgo.yml` is the desktop counterpart: a push touching
 `desktop/baidunetgo/**` (or the workflow file) builds immediately, a manual
@@ -493,6 +519,19 @@ digit is added and each published APK carries the architecture it was built for.
 The patch also narrows the ABI splits, which keeps the embedded Go/Syncthing
 runtime to one architecture.
 
+**Tailscale** cannot use the ×100 formula: upstream's versionCode is the current
+Unix minute times 10 (about 300,000,000), so multiplying by 100 overflows the
+32-bit field. `VERSION_STYLE=tailscale` runs `make tailscale.version`, keeps the
+native `VERSION_LONG` (for example `1.106.8-t0b1472be1-g<sha>`) and sets
+
+```
+versionCode = (now / 60 * 10) + PATCHWORK_REVISION
+```
+
+The timestamp makes every rebuild installable and the revision still
+distinguishes commits touching `apps/tailscale`. The Go version stamps stay
+native, so Tailscale's own version reporting keeps working.
+
 **BaiduNetGo (Android)** follows the same formula, with the queue's patch count
 as the revision (there is no `apps/<app>/` directory to count commits in):
 
@@ -530,7 +569,8 @@ is unchanged.
 │   ├── expenses/{app.conf,patches/}     # 0001..0018, KEEP_ABIS=ARM
 │   ├── screentime/{app.conf,patches/}   # 0001..0011, KEEP_ABIS=ARM
 │   ├── fcitx5/{app.conf,patches/}       # 0001..0017
-│   └── basicsync/{app.conf,patches/}    # 0001..0004, VERSION_STYLE=pinned
+│   ├── basicsync/{app.conf,patches/}    # 0001..0004, VERSION_STYLE=pinned
+│   └── tailscale/{app.conf,patches/}    # 0001..0003, VERSION_STYLE=tailscale
 ├── desktop/
 │   ├── baidunetgo/{app.conf,patches/}   # 0001..0041, desktop + Android client
 │   └── .build-state.json                # last upstream commit built
@@ -564,6 +604,12 @@ is unchanged.
 Prerequisites for the Android apps: bash, Git, JDK 21, Android SDK 37 (preview
 platform and build-tools); expenses/screentime also need `zip` to strip the
 non-ARM ABIs. They need no NDK.
+
+Tailscale additionally needs Go 1.27.x and an Android NDK (upstream pins
+23.1.7779620, which CI installs) plus platform 36 and build-tools 36.0.0.
+`build-app.sh tailscale` runs `make libtailscale` (gomobile) before Gradle and
+signs the unsigned arm64 release APK; set `TOOLCHAINDIR` to a Go toolchain if
+`go` is not on `PATH`.
 
 The desktop app needs Go (the version in the upstream `go.mod`), `zip` and, for
 the Windows installers, NSIS (`makensis`). MyGo needs no cgo, so `linux/amd64`

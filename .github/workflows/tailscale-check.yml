@@ -1,0 +1,173 @@
+name: Tailscale update check
+
+# The check-update half of Tailscale's two workflows. A daily cron implements
+# the 10-day window through .watch-state.json; a manual dispatch is useful for
+# testing. When upstream has a new commit it re-anchors the queue first, then
+# triggers tailscale-build.yml only when the window is due. A run with no
+# upstream move stays silent: no commit, no build, no notification.
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: tailscale-update-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check Tailscale upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      WATCH_INTERVAL_DAYS: '10'
+      APP: tailscale
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether upstream moved and the window is due
+        id: decide
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME:-}" != "main" ]]; then
+            echo "::error::This workflow only runs from main (got '${GITHUB_REF_NAME:-<unset>}')"
+            exit 1
+          fi
+          # shellcheck source=/dev/null
+          source "apps/$APP/app.conf"
+
+          head="$(git ls-remote "$UPSTREAM_URL" "refs/heads/$UPSTREAM_BRANCH" | awk 'NR == 1 { print $1 }')"
+          if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::could not resolve $UPSTREAM_URL ($UPSTREAM_BRANCH)"
+            exit 1
+          fi
+
+          last_built="$(jq -r --arg app "$APP" '.[$app] // empty' fdroid/.build-state.json 2>/dev/null || true)"
+          last_window="$(jq -r --arg app "$APP" '.[$app] // empty' .watch-state.json 2>/dev/null || true)"
+
+          moved=false
+          [[ "$head" != "$last_built" ]] && moved=true
+
+          days="${WATCH_INTERVAL_DAYS:-10}"
+          due=true
+          if [[ -n "$last_window" ]] && last_epoch="$(date -u -d "$last_window" +%s 2>/dev/null)"; then
+            age=$(( $(date -u +%s) - last_epoch ))
+            if (( age < days * 86400 )); then
+              due=false
+              echo "::notice::Last $APP window was ${age}s ago; the next one is due in $(( days * 86400 - age ))s."
+            fi
+          fi
+
+          trigger=false
+          [[ "$moved" == "true" && "$due" == "true" ]] && trigger=true
+          echo "app=$APP upstream=$head last_built=${last_built:-<unknown>} last_window=${last_window:-<unknown>}"
+          echo "moved=$moved due=$due trigger=$trigger"
+          {
+            echo "upstream=$head"
+            echo "moved=$moved"
+            echo "due=$due"
+            echo "trigger=$trigger"
+          } >> "$GITHUB_OUTPUT"
+
+      # Re-anchor before triggering the build. A conflict fails this job and
+      # the notify-failure job below opens the usual issue; the old build
+      # state and window stay untouched so the next daily run retries.
+      - name: Re-anchor the queue on the upstream head
+        if: steps.decide.outputs.moved == 'true'
+        run: ./scripts/rebase-queue.sh tailscale
+
+      - name: Commit the re-anchored queue
+        if: steps.decide.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git config user.name "DeepSeek Harness"
+          git config user.email "noreply@deepseek.com"
+          git add apps/tailscale/patches apps/tailscale/upstream.txt
+          if git diff --cached --quiet; then
+            echo "The queue was already anchored; nothing to commit"
+            exit 0
+          fi
+          git commit -m "Re-anchor the tailscale queue [skip ci]"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main \
+               && git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" HEAD:main; then
+              echo "::notice::Re-anchored queue pushed"
+              exit 0
+            fi
+            sleep $(( attempt * 5 ))
+          done
+          echo "::error::Could not push the re-anchored tailscale queue"
+          exit 1
+
+      - name: Trigger the Tailscale build workflow
+        if: steps.decide.outputs.trigger == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ steps.decide.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          # workflow_dispatch is allowed to be triggered with GITHUB_TOKEN.
+          gh workflow run tailscale-build.yml --ref main --repo "$GITHUB_REPOSITORY"
+          echo "::notice::Triggered tailscale-build.yml for upstream $UPSTREAM"
+
+  notify-failure:
+    name: Report update-check failure
+    needs: check
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update failure issue
+        uses: actions/github-script@v9
+        env:
+          APP: tailscale
+        with:
+          script: |
+            const app = process.env.APP || 'tailscale';
+            const title = 'Patchwork build failed';
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const body = [
+              `The patchwork update check failed for **${app}**: ${runUrl}`,
+              '',
+              'This usually means the patch queue no longer applies to the current upstream head.',
+              '',
+              'Re-anchor it locally:',
+              '```bash',
+              `./scripts/rebase-queue.sh ${app}`,
+              '```',
+              '',
+              `Resolve the conflict in \`.cache/work/${app}\` first; the script refuses to move the queue onto a commit it cannot apply.`,
+            ].join('\n');
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const existing = issues.find((issue) => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({ owner, repo, title, body });
+            }

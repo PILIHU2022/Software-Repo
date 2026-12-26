@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patchwork <patchwork@localhost>
+Date: Sat, 26 Dec 2026 00:41:54 +0800
+Subject: [PATCH] android: avoid predictive-back glitch when opening peer
+ details
+
+Navigation Compose 2.10.2 can seek a predictive back gesture with the forward transition when the gesture starts while the forward navigation is still animating. This is visible when opening PeerDetails and immediately swiping back. Make the forward transition to PeerDetails instant so there is no forward spec to misuse; the predictive pop transition still follows swipeEdge.
+
+Signed-off-by: Patchwork <patchwork@localhost>
+---
+ .../main/java/com/tailscale/ipn/MainActivity.kt | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/android/src/main/java/com/tailscale/ipn/MainActivity.kt b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+index a4f47a82..e1d46a59 100644
+--- a/android/src/main/java/com/tailscale/ipn/MainActivity.kt
++++ b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+@@ -54,6 +54,7 @@ import androidx.core.net.toUri
+ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+ import androidx.lifecycle.ViewModelProvider
+ import androidx.lifecycle.lifecycleScope
++import androidx.navigation.NavDestination.Companion.hasRoute
+ import androidx.navigation.NavHostController
+ import androidx.navigation.compose.NavHost
+ import androidx.navigation.compose.composable
+@@ -337,8 +338,20 @@ class MainActivity : ComponentActivity() {
+             NavHost(
+                 navController = navController,
+                 startDestination = MainRoute,
+-                enterTransition = { slideAndFadeIn(fromRight = true) },
+-                exitTransition = { slideAndFadeOut(toRight = false) },
++                enterTransition = {
++                  if (targetState.destination.hasRoute<PeerDetailsRoute>()) {
++                    EnterTransition.None
++                  } else {
++                    slideAndFadeIn(fromRight = true)
++                  }
++                },
++                exitTransition = {
++                  if (targetState.destination.hasRoute<PeerDetailsRoute>()) {
++                    ExitTransition.None
++                  } else {
++                    slideAndFadeOut(toRight = false)
++                  }
++                },
+                 popEnterTransition = { slideAndFadeIn(fromRight = false) },
+                 popExitTransition = { slideAndFadeOut(toRight = true) },
+                 predictivePopEnterTransition = { swipeEdge ->

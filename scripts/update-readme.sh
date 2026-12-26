@@ -193,6 +193,11 @@ for conf in "$ROOT"/apps/*/app.conf; do
     code="${APK_CODE[$PACKAGE]}"
     version="${APK_NAME[$PACKAGE]}"
     abi="${BUILD_ABI:-}"
+    if [[ -z "$abi" ]]; then
+        # KEEP_ABIS apps (expenses, screentime, tailscale) build one universal
+        # APK and record the surviving ABI(s) in build-info.txt.
+        abi="$(build_info_field "$apk" abis || true)"
+    fi
     patches="$(find "$ROOT/apps/$APP_ID/patches" -maxdepth 1 -type f -name '*.patch' | wc -l)"
 
     sha="$(state_sha "$APP_ID" || true)"

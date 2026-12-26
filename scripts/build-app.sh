@@ -7,8 +7,8 @@
 #   scripts/build-app.sh <app> [--out DIR] [--no-build]
 #
 # <app> is any directory under apps/ with an app.conf (currently expenses,
-# screentime, fcitx5, basicsync and gadgetbridge). The list is not hard-coded
-# here.
+# screentime, fcitx5, basicsync, gadgetbridge and tailscale). The list is not
+# hard-coded here.
 #
 # Environment:
 #   PATCHWORK_REVISION        revision appended after the upstream
@@ -39,7 +39,7 @@ usage() {
 Usage: scripts/build-app.sh <app> [--out DIR] [--no-build]
 
 <app> is any directory under apps/ with an app.conf (expenses, screentime,
-fcitx5, basicsync, gadgetbridge). Fetches the upstream branch into .cache/mirror/<app>.git, creates a
+fcitx5, basicsync, gadgetbridge, tailscale). Fetches the upstream branch into .cache/mirror/<app>.git, creates a
 fresh checkout in .cache/work/<app>, applies apps/<app>/patches/*.patch with
 `git am -3`, sets versionCode/versionName (file rewrite, or environment
 variables for VERSION_STYLE=build-logic), and builds a signed release APK.
@@ -491,6 +491,11 @@ ensure_commit_available() {
 
 echo "==> Applying ${#PATCHES[@]} patch(es)"
 if ! apply_patch_queue "$UPSTREAM_SHA"; then
+    if [[ "${ALLOW_FALLBACK:-1}" == "0" ]]; then
+        echo "ERROR: the patch queue does not apply to upstream $UPSTREAM_SHA ($UPSTREAM_BRANCH)." >&2
+        echo "       ALLOW_FALLBACK=0 for $APP, so no older upstream commit will be built." >&2
+        exit 1
+    fi
     FALLBACK_SHA="$(recorded_upstream_sha)"
     if [[ ! "$FALLBACK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
         if [[ -n "$FALLBACK_SHA" ]]; then
@@ -531,8 +536,54 @@ if ! apply_patch_queue "$UPSTREAM_SHA"; then
     echo "!! FALLBACK: patches applied on $UPSTREAM_SHA; upstream $UPSTREAM_HEAD is NOT included"
 fi
 
-VERSION_PATH="$WORK/$VERSION_FILE"
-[[ -f "$VERSION_PATH" ]] || die "version file not found in upstream: $VERSION_FILE"
+# Tailscale has no checked-in version file: `make tailscale.version` derives
+# it from go.mod plus the patched git HEAD. --no-build is used by
+# rebase-queue.sh in the watch job, which has no Go toolchain, so skip the
+# generation there and leave the version fields as placeholders.
+if [[ "${VERSION_STYLE:-gradle}" == "tailscale" ]]; then
+    if [[ "$NO_BUILD" -eq 1 ]]; then
+        VERSION_PATH=""
+    else
+        if [[ -z "${TOOLCHAINDIR:-}" ]] && command -v go >/dev/null 2>&1; then
+            export TOOLCHAINDIR="$(go env GOROOT)"
+        fi
+        if [[ -n "${TOOLCHAINDIR:-}" ]]; then
+            # tool/go reads TOOLCHAINDIR (no underscore); build-tags.sh reads
+            # TOOLCHAIN_DIR (with underscore). Keep both pointed at a stock
+            # Go when the caller supplied one, so the build does not download
+            # Tailscale's custom toolchain.
+            export TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-$TOOLCHAINDIR}"
+        fi
+        # Upstream's mkversion clones the whole tailscale.com repository to
+        # turn a module tag into a commit. That clone is slow and fails on
+        # restricted runners, so for a tagged tailscale.com module resolve the
+        # tag with ls-remote and hand mkversion the documented TS_VERSION_*
+        # overrides instead. Pseudo-versions (no exact tag) still use the
+        # upstream git path.
+        ts_version="$(awk '$1 == "tailscale.com" && $2 ~ /^v/ { print $2; exit }' "$WORK/go.mod")"
+        if [[ "$ts_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            ts_hash="$(git ls-remote https://github.com/tailscale/tailscale \
+                "refs/tags/${ts_version}^{}" 2>/dev/null | awk 'NR == 1 { print $1 }')" || ts_hash=""
+            if [[ -z "$ts_hash" ]]; then
+                ts_hash="$(git ls-remote https://github.com/tailscale/tailscale \
+                    "refs/tags/${ts_version}" 2>/dev/null | awk 'NR == 1 { print $1 }')" || ts_hash=""
+            fi
+            android_hash="$(git -C "$WORK" rev-parse HEAD)"
+            if [[ "$ts_hash" =~ ^[0-9a-f]{40}$ && "$android_hash" =~ ^[0-9a-f]{40}$ ]]; then
+                export TS_VERSION_LONG="${ts_version#v}-t${ts_hash:0:9}-g${android_hash:0:9}"
+                export TS_VERSION_GIT_HASH="$ts_hash"
+                export TS_VERSION_EXTRA_GIT_HASH="$android_hash"
+            fi
+        fi
+        echo "==> Generating tailscale.version"
+        (cd "$WORK" && rm -f tailscale.version && make tailscale.version) \
+            || die "could not generate tailscale.version (set TOOLCHAINDIR to a Go toolchain)"
+        VERSION_PATH="$WORK/tailscale.version"
+    fi
+else
+    VERSION_PATH="$WORK/$VERSION_FILE"
+    [[ -f "$VERSION_PATH" ]] || die "version file not found in upstream: $VERSION_FILE"
+fi
 
 # A fallback build must never look like a normal build of the upstream head:
 # embed the commit it was actually built from in versionName and build-info.
@@ -578,6 +629,27 @@ if [[ "${VERSION_STYLE:-gradle}" == "build-logic" ]]; then
     echo "    ABI:         $BUILD_ABI (id $ABI_ID)"
     echo "    versionCode: $UPSTREAM_CODE -> $NEW_CODE"
     echo "    versionName: $UPSTREAM_NAME -> $NEW_NAME"
+elif [[ "${VERSION_STYLE:-gradle}" == "tailscale" ]]; then
+    if [[ "$NO_BUILD" -eq 1 ]]; then
+        NEW_CODE=0
+        NEW_NAME="pending"
+        echo "==> Tailscale version is generated during the full build (skipped for --no-build)"
+    else
+        NEW_NAME="$(sed -nE 's/^VERSION_LONG="([^"]*)"$/\1/p' "$VERSION_PATH" | head -n 1)"
+        [[ -n "$NEW_NAME" ]] || die "could not read VERSION_LONG from tailscale.version"
+        # Upstream's versionCode is the current Unix minute times 10, with the
+        # final digit reserved for the platform. Multiplying that by 100 for
+        # the regular patchwork formula would overflow the 32-bit field, so
+        # add the queue revision directly. The timestamp keeps every rebuild
+        # installable and the revision still distinguishes commits touching
+        # apps/tailscale.
+        base=$(( $(date +%s) / 60 * 10 ))
+        NEW_CODE=$((10#$base + 10#$PATCHWORK_REVISION))
+        export VERSION_CODE_BASE="$NEW_CODE"
+        echo "==> Tailscale version comes from tailscale.version"
+        echo "    versionCode: $base + $PATCHWORK_REVISION -> $NEW_CODE"
+        echo "    versionName: $NEW_NAME"
+    fi
 elif [[ "${VERSION_STYLE:-gradle}" == "pinned" ]]; then
     # BasicSync derives versionCode/versionName from `git describe`: the code
     # packs the commit count into five bits (and the ABI into three), so a
@@ -752,6 +824,11 @@ elif [[ "$SIGNING_STYLE" == "basicsync" ]]; then
     export RELEASE_KEYSTORE_PASSPHRASE="$STORE_PASSWORD"
     export RELEASE_KEY_ALIAS="$KEY_ALIAS"
     export RELEASE_KEY_PASSPHRASE="$KEY_PASSWORD"
+elif [[ "$SIGNING_STYLE" == "tailscale" ]]; then
+    # Tailscale's release build is unsigned. The KEEP_ABIS block below strips
+    # the extra ABIs, aligns the APK and signs it with the patchwork key; no
+    # Gradle signing configuration is needed here.
+    :
 else
     die "unknown SIGNING_STYLE '$SIGNING_STYLE' in $CONF"
 fi
@@ -765,8 +842,20 @@ if [[ "${SUBMODULES:-}" == "recursive" ]]; then
     git -C "$WORK" submodule update --init --recursive
 fi
 
+GRADLE_DIR="${GRADLE_DIR:-.}"
+if [[ "${VERSION_STYLE:-gradle}" == "tailscale" ]]; then
+    # Tailscale's Android app consumes android/libs/libtailscale.aar, which is
+    # built by gomobile and then stripped by the upstream Makefile. Do this
+    # before Gradle so assembleRelease can package it.
+    echo "==> Building libtailscale AAR (Go/gomobile)"
+    (
+        cd "$WORK"
+        make -j12 libtailscale VERSION_CODE_BASE="$NEW_CODE"
+    ) || die "libtailscale build failed"
+fi
+
 echo "==> Building $GRADLE_TASK"
-chmod +x "$WORK/gradlew"
+chmod +x "$WORK/$GRADLE_DIR/gradlew"
 # Maven Central rate-limits the shared GitHub runner egress with HTTP 429, which
 # aborts dependency resolution before any task runs. That is transient, so retry
 # the whole invocation a couple of times with a growing pause instead of going
@@ -777,10 +866,18 @@ attempt=1
 while :; do
     set +e
     (
-        cd "$WORK"
-        ./gradlew "$GRADLE_TASK" \
-            --no-daemon \
-            --stacktrace
+        cd "$WORK/$GRADLE_DIR"
+        if [[ "${VERSION_STYLE:-gradle}" == "tailscale" ]]; then
+            ./gradlew "$GRADLE_TASK" \
+                --no-daemon \
+                --stacktrace \
+                --max-workers=12 \
+                -PVERSION_CODE_BASE="$NEW_CODE"
+        else
+            ./gradlew "$GRADLE_TASK" \
+                --no-daemon \
+                --stacktrace
+        fi
     ) 2>&1 | tee "$gradle_log"
     rc=${PIPESTATUS[0]}
     set -e
@@ -825,7 +922,13 @@ APK_FIND_NAME='*.apk'
 if [[ -n "${BUILD_ABI:-}" ]]; then
     APK_FIND_NAME="*-${BUILD_ABI}-release.apk"
 fi
-mapfile -t APKS < <(find "$APK_DIR" -maxdepth 1 -type f -name "$APK_FIND_NAME" ! -name '*-unsigned.apk' | LC_ALL=C sort)
+if [[ "$SIGNING_STYLE" == "tailscale" ]]; then
+    # Tailscale's release build is unsigned upstream; it is signed after the
+    # KEEP_ABIS strip below.
+    mapfile -t APKS < <(find "$APK_DIR" -maxdepth 1 -type f -name "$APK_FIND_NAME" | LC_ALL=C sort)
+else
+    mapfile -t APKS < <(find "$APK_DIR" -maxdepth 1 -type f -name "$APK_FIND_NAME" ! -name '*-unsigned.apk' | LC_ALL=C sort)
+fi
 [[ ${#APKS[@]} -gt 0 ]] || die "build succeeded but no APK was found in $APK_SUBDIR (filter: $APK_FIND_NAME)"
 APK_PATH="${APKS[0]}"
 
@@ -858,11 +961,13 @@ if [[ -n "${KEEP_ABIS:-}" ]]; then
                 remove+=("lib/$abi/*")
             fi
         done
-        if (( ${#remove[@]} > 0 )); then
-            command -v zip >/dev/null 2>&1 \
-                || die "zip is required to strip non-ARM ABIs from $(basename "$DEST")"
-            echo "==> Stripping non-ARM ABIs: ${remove[*]}"
-            zip -q -d "$DEST" "${remove[@]}"
+        if (( ${#remove[@]} > 0 )) || [[ "$SIGNING_STYLE" == "tailscale" ]]; then
+            if (( ${#remove[@]} > 0 )); then
+                command -v zip >/dev/null 2>&1 \
+                    || die "zip is required to strip non-ARM ABIs from $(basename "$DEST")"
+                echo "==> Stripping non-ARM ABIs: ${remove[*]}"
+                zip -q -d "$DEST" "${remove[@]}"
+            fi
             # Realign the remaining uncompressed .so files to 16 KB pages (what
             # AGP 8.5+ and Android 15 expect) and sign v2/v3 only: minSdk is
             # above 24, so a v1 JAR signature would just add ~270 KB.
@@ -877,7 +982,7 @@ if [[ -n "${KEEP_ABIS:-}" ]]; then
                 --out "$sign_tmp" "$align_tmp"
             mv -f "$sign_tmp" "$DEST"
             rm -f "$align_tmp"
-            echo "==> Re-signed $(basename "$DEST") after stripping"
+            echo "==> Re-signed $(basename "$DEST") after stripping/preparing"
             mapfile -t REMAINING_ABIS < <(unzip -Z1 "$DEST" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | LC_ALL=C sort -u)
             for abi in "${REMAINING_ABIS[@]}"; do
                 keep=0

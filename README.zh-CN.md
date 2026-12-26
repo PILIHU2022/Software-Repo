@@ -1,6 +1,7 @@
 [English](README.md) | **简体中文**
 
 [![Gadgetbridge](https://github.com/PILIHU2022/Software-Repo/actions/workflows/gadgetbridge.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/gadgetbridge.yml)
+[![Tailscale](https://github.com/PILIHU2022/Software-Repo/actions/workflows/tailscale-build.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/tailscale-build.yml)
 [![Fcitx5 for Android](https://github.com/PILIHU2022/Software-Repo/actions/workflows/fcitx5.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/fcitx5.yml)
 [![Bitwarden](https://github.com/PILIHU2022/Software-Repo/actions/workflows/bitwarden.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/bitwarden.yml)
 [![Deploy Pages](https://github.com/PILIHU2022/Software-Repo/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/PILIHU2022/Software-Repo/actions/workflows/deploy-pages.yml)
@@ -8,11 +9,11 @@
 
 # Software-Repo —— Patchwork 构建叠加仓库
 
-这是一个面向六个 Android 应用——**ScreenTime**、**RecurringExpenseTracker**、
-**Fcitx5 for Android**、**BasicSync**、**Gadgetbridge** 与
-**BaiduNetGo Android 客户端**——一个桌面应用
+这是一个面向七个 Android 应用——**ScreenTime**、**RecurringExpenseTracker**、
+**Fcitx5 for Android**、**BasicSync**、**Gadgetbridge**、**BaiduNetGo Android
+客户端** 与 **Tailscale**——一个桌面应用
 **BaiduNetGo**、**Bitwarden** 浏览器插件与桌面客户端，以及一个内置源码应用
-**[DataArk](dataark/README.md)** 的个人构建仓库。前六个 Android 应用与 Bitwarden
+**[DataArk](dataark/README.md)** 的个人构建仓库。这些 Android 应用与 Bitwarden
 走补丁队列；DataArk 的
 完整源码直接提交在 [`dataark/`](dataark/)（原创 Kotlin/Compose 应用数据备份工具，
 支持 Root / Shizuku / Dhizuku 三种特权来源，GPL-3.0-or-later，图标来自
@@ -26,7 +27,7 @@ BaiduNetGo 桌面版与 Bitwarden 只在这里构建，**不属于** Android / F
 Windows/Linux/macOS 桌面安装包并上传为 workflow artifact。
 
 > 个人项目，与上游作者（Dennis Bauer、Atharok、Fcitx5 for Android 贡献者、
-> Andrew Gunnerson、
+> Andrew Gunnerson、Tailscale Inc.、
 > pengstem）无关，也未获其背书。
 
 ## 这是什么
@@ -37,8 +38,8 @@ Windows/Linux/macOS 桌面安装包并上传为 workflow artifact。
    `desktop/baidunetgo/patches/*.patch` 与 `desktop/bitwarden/patches/*.patch`，
    都能按顺序用 `git am -3` 应用到上游分支之上。监控的分支分别是：expenses
    `main`、screentime `main`、fcitx5 `master`（GitHub 上 fcitx5-android 的真实
-   默认分支，不是 `main`；URL 不受影响）、baidunetgo `main` 与 bitwarden/clients
-   `main`；
+   默认分支，不是 `main`；URL 不受影响）、tailscale `release-branch/1.106`、
+   baidunetgo `main` 与 bitwarden/clients `main`；
 2. **构建与发布自动化** —— CI 拉取上游当前 `main`，应用补丁队列，改写版本号，
    构建签名 APK，并更新签名后的 F-Droid 仓库；另一条独立的 `baidunetgo.yml`
    只构建 x86 桌面安装包，把安装包发布成带 tag 的 Release，并提交更新 feed
@@ -58,11 +59,12 @@ issue，而不是继续发布过期代码。
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)（`master`） | `d9b7dc82` | 20 | `0.1.3-patchwork`（11214，arm64-v8a） |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `73e4b6f` | 4 | `3.31-patchwork`（26012808，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `7ecb66f` | 9 | `2026.12.0-patchwork`（25822，arm64-v8a） |
+| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 3 | 首次 CI 构建（arm64-v8a） |
 | BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `3a45260` | 80 | `0.10.0.80` —— 上游 `0.10.0` + 80 个补丁（Flutter 界面 + Go 无头核心；linux/windows x86、Arch 包；Release + feed） |
 | BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `3a45260` | 80 | `0.8.4-patchwork.<n>`（80480<n> —— 基础号 804 × 100 + 80 个补丁，再乘 1000 加构建序号，Flutter 界面，arm64-v8a） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
 
-五个 Android 应用发布在 F-Droid。**BaiduNetGo 桌面版与 Bitwarden 不发布到
+这些 Android 应用发布在 F-Droid。**BaiduNetGo 桌面版与 Bitwarden 不发布到
 F-Droid**：BaiduNetGo 是 Go/MyGo 桌面程序，按自己的 10 天周期构建：安装包（`.deb`、`.tar.gz`、Arch Linux 的
 `.pkg.tar.zst`（用 `sudo pacman -U` 安装）、Windows 安装版/便携版 `.zip`）发布成
 `baidunetgo-desktop-<version>-<short_sha>` 的 Release，同时保留
@@ -112,6 +114,16 @@ Rime 配置」，也可用
 另一个补丁让 `build-logic` 读取下游的 `PATCHWORK_REVISION` 环境变量；该变量未
 设置时行为与上游完全一致，官方/F-Droid 构建不受影响。只发布 `arm64-v8a`
 （上游按 ABI 拆包、没有 universal APK），APK 约 52 MB。
+
+**Tailscale** —— Tailscale 网状 VPN 的 Android 客户端，从
+`release-branch/1.106` 加三个补丁构建：回移上游 #1001，让预测性返回改为滑动+淡出，
+不再向中心缩小到 70%；让预测性动画跟随 `swipeEdge`（左缘右滑与右缘左滑方向相反）；
+规避 Navigation Compose 2.10.2 在刚打开设备详情页就立即侧滑返回时误用前进转场的
+问题。上游的 release APK 没有签名；流水线用 gomobile 构建 Go 的 `libtailscale` AAR，
+再用 patchwork 密钥给 arm64 APK 签名。包名与官方相同但签名不同，必须先卸载官方版。
+CI 拆成两个工作流：`tailscale-check.yml`（每日 cron + 10 天窗口，只有上游有新提交且
+窗口到期时才触发构建）和 `tailscale-build.yml`（push/workflow_dispatch，交给
+`app-build.yml`）。
 
 **Gadgetbridge** —— 不用厂商应用也能用手环/手表。补丁队列在上游之上加九个补丁：
 
@@ -264,7 +276,8 @@ content-addressed index-v2 图标，图标脚本会从同一批源文件恢复�
 ## 自动化流程
 
 每个 app 都有自己的流水线工作流——`expenses.yml`、`screentime.yml`、`fcitx5.yml`、
-`basicsync.yml`、`gadgetbridge.yml`——每个文件只声明那个 app 的触发条件，具体工作交给
+`basicsync.yml`、`gadgetbridge.yml`，以及 Tailscale 的
+`tailscale-check.yml` + `tailscale-build.yml`——每个文件只声明那个 app 的触发条件，具体工作交给
 可复用的 `app-build.yml`。流水线只为自己那个 app 启动：`push` 只匹配
 `apps/<app>/**`（加该工作流文件本身），因此改 A 应用不会启动 B 应用的构建，纯文档或
 `scripts/**` 提交则完全不触发 Actions。
@@ -289,7 +302,9 @@ content-addressed index-v2 图标，图标脚本会从同一批源文件恢复�
    release 构建、keystore 签名；设置了 `KEEP_ABIS` 的应用随后删除非 ARM ABI、
    按 16 KB 对齐并重新签名，再用 `apksigner` / `aapt` 校验。fcitx5 任务还会额外
    释放约 10 GB runner 磁盘并安装 `extra-cmake-modules`/`gettext`、NDK
-   28.0.13004108、CMake 3.31.6、build-tools 36.1.0；
+   28.0.13004108、CMake 3.31.6、build-tools 36.1.0；tailscale 任务会释放磁盘、
+   安装 NDK 23.1.7779620/build-tools 36.0.0/platform 36、配置 Go 1.27.x、运行
+   `make libtailscale`，并给未签名的 arm64 release APK 签名；
 3. **publish** —— `publish-fdroid.sh` 每个包最多保留 3 个 APK，按
    `(package, versionCode)` 去重，用 fdroidserver（`fdroid update`）签名索引，把
    `fdroid/repo` 与 `.build-state.json` 以 `[skip ci]` 提交回 `main`，更新 README
@@ -300,6 +315,11 @@ content-addressed index-v2 图标，图标脚本会从同一批源文件恢复�
 
 不再有“一次构建所有 app”的工作流：`app-build.yml` 可复用、只接收 app id，手动
 构建就派发对应 app 的工作流（或本地跑 `scripts/build-app.sh <app>`）。
+
+Tailscale 采用拆分的两个工作流：`tailscale-check.yml` 负责每日 cron/10 天窗口检查；
+上游有新提交时会先重锚队列并以 `[skip ci]` 提交，窗口到期时才触发
+`tailscale-build.yml`。后者带 push 与手动 `workflow_dispatch` 触发，并把实际
+构建/发布交给 `app-build.yml`。
 
 `baidunetgo.yml` 是桌面版对应的工作流，触发形状与其它 app 一致：`desktop/baidunetgo/**`
 （或该工作流文件）的 push 立即构建，手动 dispatch 也总是构建；每天（`43 4 * * *`）运行，按
@@ -381,6 +401,18 @@ versionName = "<major>.<minor>-patchwork"
 每个 APK 就是它自己架构的版本；补丁同时收窄 ABI 拆分，让内嵌的 Go/Syncthing
 运行时只编一次。
 
+**Tailscale** 不能用 ×100 公式：上游 versionCode 是当前 Unix 分钟数 ×10（约
+300,000,000），再乘 100 会溢出 32 位字段。`VERSION_STYLE=tailscale` 会运行
+`make tailscale.version`，保留原生 `VERSION_LONG`（例如
+`1.106.8-t0b1472be1-g<sha>`），并设置
+
+```
+versionCode = (now / 60 * 10) + PATCHWORK_REVISION
+```
+
+时间戳让每次重建都可安装，修订号仍区分触及 `apps/tailscale` 的提交。Go 的版本
+戳保持原生格式，因此 Tailscale 自己的版本上报不受影响。
+
 **BaiduNetGo（Android）** 采用同一公式，revision 取补丁队列长度（没有
 `apps/<app>/` 目录可数提交）：
 
@@ -417,7 +449,8 @@ applicationId + 同一把签名钥匙，Android 就会把新 APK 覆盖安装到
 │   ├── expenses/{app.conf,patches/}     # 0001..0018，KEEP_ABIS=ARM
 │   ├── screentime/{app.conf,patches/}   # 0001..0011，KEEP_ABIS=ARM
 │   ├── fcitx5/{app.conf,patches/}       # 0001..0017
-│   └── basicsync/{app.conf,patches/}    # 0001..0004，VERSION_STYLE=pinned
+│   ├── basicsync/{app.conf,patches/}    # 0001..0004，VERSION_STYLE=pinned
+│   └── tailscale/{app.conf,patches/}    # 0001..0003，VERSION_STYLE=tailscale
 ├── desktop/
 │   ├── baidunetgo/{app.conf,patches/}   # 0001..0041，桌面版 + Android 客户端
 │   └── .build-state.json                # 上次成功构建的上游提交
@@ -450,6 +483,11 @@ applicationId + 同一把签名钥匙，Android 就会把新 APK 覆盖安装到
 
 expenses / screentime 的前置条件：bash、Git、JDK 21、Android SDK 37（预览版
 platform 与 build-tools），以及用于剥离非 ARM ABI 的 `zip`。它们不需要 NDK。
+
+Tailscale 还需要 Go 1.27.x 和 Android NDK（上游钉住 23.1.7779620，CI 会安装它），
+以及 platform 36、build-tools 36.0.0。`build-app.sh tailscale` 会在 Gradle 之前运行
+`make libtailscale`（gomobile），并给未签名的 arm64 release APK 签名；如果 `go` 不在
+`PATH` 中，请把 `TOOLCHAINDIR` 指向一个 Go 工具链。
 
 桌面版需要 Go（版本以拉下来的上游 `go.mod` 为准）、`zip`，以及 Windows 安装包所需的
 NSIS（`makensis`）。MyGo 不需要 cgo，所以 `linux/amd64` 与 `windows/amd64` 都能在
