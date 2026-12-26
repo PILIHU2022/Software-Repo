@@ -1,0 +1,16 @@
+/build/
+
+# Flutter 界面与 Go 核心的构建产物
+/flutter/build/
+/flutter/.dart_tool/
+/flutter/.flutter-plugins-dependencies
+/flutter/android/.gradle/
+/flutter/android/local.properties
+/flutter/android/app/src/main/java/
+/android/app/src/main/jniLibs/
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/core/build/
+/android/local.properties

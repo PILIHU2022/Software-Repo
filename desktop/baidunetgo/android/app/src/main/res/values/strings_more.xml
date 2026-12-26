@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 更多页：标题、分段与通用操作 -->
+    <string name="more_title">更多</string>
+    <string name="more_back">返回</string>
+    <string name="more_tab_shares">分享</string>
+    <string name="more_tab_recycle">回收站</string>
+    <string name="more_tab_offline">离线下载</string>
+    <string name="more_refresh">刷新</string>
+    <string name="more_retry">重试</string>
+    <string name="more_load_failed">加载失败</string>
+    <string name="more_error_unknown">未知错误</string>
+    <string name="more_action_failed">操作失败：%1$s</string>
+    <string name="more_copy_failed">复制失败</string>
+    <string name="more_up">上一级</string>
+    <string name="more_folder">文件夹</string>
+    <string name="more_core_unavailable_title">Go 核心未运行</string>
+    <string name="more_core_unavailable_hint">核心还没有启动完成，暂时无法管理分享、回收站和离线下载。请稍后重试或重新打开应用。</string>
+    <string name="more_core_unavailable_action">返回</string>
+
+    <!-- 分享 -->
+    <string name="more_share_open">打开分享链接</string>
+    <string name="more_share_empty_title">还没有分享链接</string>
+    <string name="more_share_empty_hint">在文件页长按文件，选择「分享」创建一条；也可以打开别人的链接</string>
+    <string name="more_share_no_link">（无链接）</string>
+    <string name="more_share_expires">到期 %1$s</string>
+    <string name="more_share_permanent">永久有效</string>
+    <string name="more_share_meta">%1$s · %2$s · 浏览 %3$d</string>
+    <string name="more_share_active">有效</string>
+    <string name="more_share_expired">已失效</string>
+    <string name="more_share_copy">复制链接</string>
+    <string name="more_share_copy_label">分享链接</string>
+    <string name="more_share_link_copied">已复制分享链接</string>
+    <string name="more_share_no_copy">这条分享没有可复制的链接</string>
+    <string name="more_share_cancel">取消分享</string>
+    <string name="more_share_cancel_title">取消分享？</string>
+    <string name="more_share_cancel_message">取消后链接会失效，其他人将无法再打开。</string>
+    <string name="more_share_cancelled">已取消分享</string>
+    <string name="more_share_saved">已保存 %1$d 项到「%2$s」</string>
+
+    <!-- 打开分享链接 / 转存 -->
+    <string name="more_share_open_title">打开分享链接</string>
+    <string name="more_share_open_heading">打开别人的分享</string>
+    <string name="more_share_open_intro">粘贴链接和提取码，浏览后转存到自己的网盘</string>
+    <string name="more_share_link_label">分享链接或分享码</string>
+    <string name="more_share_link_hint">https://pan.baidu.com/s/1… 提取码: abcd</string>
+    <string name="more_share_pwd_label">提取码（没有可留空）</string>
+    <string name="more_share_paste">粘贴并识别</string>
+    <string name="more_share_open_action">打开</string>
+    <string name="more_share_open_missing">请先粘贴分享链接或分享码</string>
+    <string name="more_share_clipboard_empty">剪贴板里没有文本</string>
+    <string name="more_share_owner_unknown">分享</string>
+    <string name="more_share_selected">已选 %1$d</string>
+    <string name="more_share_empty">这个分享是空的</string>
+    <string name="more_share_select_all">全选</string>
+    <string name="more_share_select_none">全不选</string>
+    <string name="more_share_save_action">保存到网盘</string>
+    <string name="more_share_save_count">保存到网盘 (%1$d)</string>
+    <string name="more_share_save_nothing">请先选择要保存的文件</string>
+    <string name="more_share_dest_title">保存到哪个文件夹</string>
+    <string name="more_share_dest_confirm">保存到这里</string>
+
+    <!-- 目录选择 -->
+    <string name="more_dir_empty">这个文件夹里没有子文件夹</string>
+
+    <!-- 回收站 -->
+    <string name="more_recycle_count">%1$d 项</string>
+    <string name="more_recycle_meta">%1$s · 还有 %2$d 天</string>
+    <string name="more_recycle_empty_title">回收站是空的</string>
+    <string name="more_recycle_empty_hint">删除的文件会先移到这里，30 天内可以还原</string>
+    <string name="more_recycle_empty_action">清空回收站</string>
+    <string name="more_recycle_restore">还原</string>
+    <string name="more_recycle_restored">已还原</string>
+    <string name="more_recycle_purge">彻底删除</string>
+    <string name="more_recycle_purge_title">彻底删除？</string>
+    <string name="more_recycle_purge_message">删除后无法恢复。</string>
+    <string name="more_recycle_purged">已彻底删除</string>
+    <string name="more_recycle_empty_confirm_title">清空回收站？</string>
+    <string name="more_recycle_empty_confirm_message">回收站里的文件会被永久删除，无法恢复。</string>
+    <string name="more_recycle_emptied">回收站已清空</string>
+
+    <!-- 离线下载 -->
+    <string name="more_offline_hint">把磁力链、HTTP 直链或种子交给网盘离线下载</string>
+    <string name="more_offline_new">新建离线任务</string>
+    <string name="more_offline_new_title">新建离线下载</string>
+    <string name="more_offline_source_label">链接或种子地址</string>
+    <string name="more_offline_source_hint">磁力链 / HTTP 直链 / 种子地址</string>
+    <string name="more_offline_source_required">请先填入磁力链、HTTP 直链或种子地址</string>
+    <string name="more_offline_dir_label">保存目录</string>
+    <string name="more_offline_dir_hint">/</string>
+    <string name="more_offline_browse">浏览目录</string>
+    <string name="more_offline_add">添加</string>
+    <string name="more_offline_added">已添加离线下载</string>
+    <string name="more_offline_empty_title">还没有离线任务</string>
+    <string name="more_offline_empty_hint">点「新建离线任务」粘贴链接</string>
+    <string name="more_offline_status_done">已完成</string>
+    <string name="more_offline_status_unknown">未知状态</string>
+    <string name="more_offline_meta">%1$s · %2$s</string>
+    <string name="more_offline_cancel">取消任务</string>
+    <string name="more_offline_cancelled">已取消离线任务</string>
+    <string name="more_offline_delete">删除记录</string>
+    <string name="more_offline_delete_title">删除任务记录？</string>
+    <string name="more_offline_delete_message">只会删除这条记录，网盘里已经下载好的文件不受影响。</string>
+    <string name="more_offline_deleted">已删除离线任务</string>
+    <string name="more_offline_dir_pick_title">保存到哪个文件夹</string>
+    <string name="more_offline_dir_pick_confirm">保存到这里</string>
+
+</resources>

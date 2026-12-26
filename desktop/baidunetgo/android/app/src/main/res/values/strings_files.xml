@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Strings for the 文件 browser's write actions (rename / move / copy / delete),
+    undo, download, share links and the target-folder picker. The older read-only
+    strings stay in strings.xml; everything added by task-15 lives here so the
+    two files never collide.
+-->
+<resources>
+    <!-- top bar: undo / multi-select / more -->
+    <string name="files_undo">撤销</string>
+    <string name="files_undo_action">撤销「%1$s」</string>
+    <string name="files_undo_none">没有可撤销的操作</string>
+    <string name="files_undo_done">已撤销：%1$s</string>
+    <string name="files_undo_done_plain">已撤销</string>
+    <string name="files_undo_failed">撤销失败：%1$s</string>
+    <string name="files_multi_select">多选</string>
+    <string name="files_more_entry">更多（分享 / 回收站 / 离线下载）</string>
+    <string name="files_action_preview">预览</string>
+
+    <!-- download -->
+    <string name="files_download_action">下载</string>
+    <string name="files_download_queued">已加入下载队列（%1$d 项）</string>
+    <string name="files_download_failed">下载失败：%1$s</string>
+
+    <!-- create Baidu share link -->
+    <string name="files_share_link_action">分享文件</string>
+    <string name="files_share_link_title">分享链接已创建</string>
+    <string name="files_share_link_message">链接已生成，可以复制后发给好友；可在“更多”页的分享中查看或取消。</string>
+    <string name="files_share_link_copy">复制链接</string>
+    <string name="files_share_link_failed">创建分享失败：%1$s</string>
+    <string name="files_share_link_invalid">网盘没有返回分享链接</string>
+
+    <!-- rename -->
+    <string name="files_rename_title">重命名</string>
+    <string name="files_rename_unchanged">名称未修改</string>
+    <string name="files_rename_done">已重命名为「%1$s」</string>
+    <string name="files_rename_failed">重命名失败：%1$s</string>
+
+    <!-- delete (move to recycle bin) -->
+    <string name="files_delete_action">删除</string>
+    <string name="files_delete_title">移到回收站？</string>
+    <string name="files_delete_message_one">「%1$s」会被移到回收站，可稍后从“更多”页的回收站还原。</string>
+    <string name="files_delete_message_many">已选 %1$d 项会被移到回收站，可稍后从“更多”页的回收站还原。</string>
+    <string name="files_delete_confirm">删除</string>
+    <string name="files_delete_done">已移到回收站（%1$d 项）</string>
+    <string name="files_delete_failed">删除失败：%1$s</string>
+
+    <!-- move / copy -->
+    <string name="files_move_action">移动到…</string>
+    <string name="files_copy_to_action">复制到…</string>
+    <string name="files_move_title">移动到哪里</string>
+    <string name="files_copy_title">复制到哪里</string>
+    <string name="files_move_done">已移动</string>
+    <string name="files_move_failed">移动失败：%1$s</string>
+    <string name="files_copy_done">已复制</string>
+    <string name="files_copy_failed">复制失败：%1$s</string>
+
+    <!-- same-name conflict policy (Go: rename / replace / skip) -->
+    <string name="files_conflict_title_move">移动：目标已有同名项</string>
+    <string name="files_conflict_title_copy">复制：目标已有同名项</string>
+    <string name="files_conflict_message">目标文件夹中已有 %1$d 个同名项，请选择处理方式：</string>
+    <string name="files_conflict_more">… 共 %1$d 项</string>
+    <string name="files_conflict_rename">保留两者（重命名）</string>
+    <string name="files_conflict_rename_desc">新条目自动改名，例如「名称 (1)」</string>
+    <string name="files_conflict_replace">覆盖</string>
+    <string name="files_conflict_replace_desc">把已有的同名项移到回收站，再放入新条目</string>
+    <string name="files_conflict_skip">跳过</string>
+    <string name="files_conflict_skip_desc">保留已有项，跳过同名的新条目</string>
+
+    <!-- target-folder picker -->
+    <string name="files_dir_picker_empty">这里没有子文件夹</string>
+    <string name="files_dir_picker_up">上一级</string>
+    <string name="files_dir_picker_confirm">选择此文件夹</string>
+    <string name="files_dir_picker_hint">选择当前文件夹，或进入子文件夹后再确认。</string>
+    <string name="files_dir_picker_retry">重试</string>
+
+    <!-- multi-select action sheet -->
+    <string name="files_selection_sheet_hint_actions">操作会直接作用于网盘；删除的项目会进入回收站，可以撤销。</string>
+
+    <!-- upload folder (SAF tree → staged → Go upload queue) -->
+    <string name="files_fab_upload_folder">上传文件夹</string>
+    <string name="files_upload_folder_empty">所选文件夹里没有可上传的文件</string>
+    <string name="files_upload_folder_done">已上传文件夹「%1$s」（%2$d 个文件）</string>
+</resources>

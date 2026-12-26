@@ -16,8 +16,17 @@ the binaries at build time.
 --dist is the build output directory (build-info.txt and subdirectories are
 ignored), --tag is the release the assets are attached to, --notes is a
 markdown file with the changelog (without it the notes are synthesized from
-build-info.txt), and --platforms defaults to the two x86 targets the build
-publishes: linux/amd64 and windows/amd64 (linux-amd64 also works).
+build-info.txt), and --platforms defaults to the two x86 targets the feed
+knows how to publish: linux/amd64 and windows/amd64 (linux-amd64 also works).
+The desktop pipeline builds both: Linux from Flutter
+(scripts/build-baidunetgo-flutter.sh --linux-only) and Windows from MyGo
+(scripts/build-baidunetgo-mygo.sh). The desktop version is VERSION.REVISION
+(four segments, for example 0.16.1.17), shared by both assets.
+
+The build-info.txt is written by either builder from the full
+desktop/baidunetgo source tree; its source_commit, version_source, revision
+and version fields feed the synthesized notes. Old upstream_commit and
+patch_count fields are no longer written and are ignored if present.
 
 A platform named in --platforms with no usable installer in --dist is an
 error, never a feed entry: a feed that silently drops a platform would leave
@@ -119,13 +128,21 @@ def synthesized_notes(build_info_path: str) -> str:
     out of the sentence instead of failing the feed.
     """
     fields = read_build_info(build_info_path)
-    parts = ["社区修复版（x86）"]
-    commit = fields.get("upstream_commit", "")
+    parts = ["社区修复版（x86，完整源码）", "协议层使用 baidupcs"]
+    version = (
+        fields.get("version_source")
+        or fields.get("version_name")
+        or fields.get("version")
+        or ""
+    )
+    if version:
+        parts.append(f"版本 {version}")
+    revision = fields.get("revision", "")
+    if revision:
+        parts.append(f"修订 {revision}")
+    commit = fields.get("source_commit", "")
     if commit:
-        parts.append(f"基于上游 {commit[:7]}")
-    patch_count = fields.get("patch_count", "")
-    if patch_count:
-        parts.append(f"含 {patch_count} 个补丁")
+        parts.append(f"源码提交 {commit[:7]}")
     return "，".join(parts) + "。"
 
 

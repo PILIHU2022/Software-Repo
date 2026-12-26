@@ -1,0 +1,59 @@
+BaiduNetGo
+Copyright (c) 2026 pengstem
+Modifications and additions copyright their respective contributors.
+
+The combined BaiduNetGo work in this directory is distributed under the GNU
+General Public License, version 3 (GPL-3.0); see LICENSE. This is a modified
+and extended version of the upstream BaiduNetGo project. The copyright
+notices of the upstream projects and third-party components are retained
+below.
+
+BaiduNetGo upstream
+-------------------
+https://github.com/pengstem/baidunetgo
+Copyright (c) 2026 pengstem
+Licensed under the Apache License, Version 2.0.
+
+BaiduNetGo was originally written by pengstem. This repository contains a
+modified, extended version of that source, including the Flutter interface,
+the headless Go core and the protocol-layer migration. The upstream Apache-2.0
+license and copyright notice remain in force for the upstream portions; the
+combined work is distributed under GPL-3.0 as stated above.
+
+BaiduPCS-Go
+-----------
+https://github.com/qjfoidnh/BaiduPCS-Go
+Apache License, Version 2.0.
+
+The netdisk protocol layer is built on
+github.com/qjfoidnh/BaiduPCS-Go/baidupcs. Parts of its upload logic are
+adapted in internal/pcsport.
+
+BaiduPCS-Go depends on baidu-tools
+(https://github.com/qjfoidnh/baidu-tools), GPL-3.0, and Baidu-Login
+(https://github.com/qjfoidnh/Baidu-Login), GPL-3.0. Both are linked into the
+Go core, so GPL-3.0 obligations apply to the combined work through these
+transitive dependencies as well as through this project's own GPL-3.0
+distribution.
+
+Other third-party components
+----------------------------
+- MyGo (https://github.com/egoist/mygo), MIT License.
+- Lucide icons (https://lucide.dev), ISC License, in app/icons.
+- Mage Icons (https://mageicons.com/; repository
+  https://github.com/Mage-Icons/mage-icons, pinned commit
+  eef3df3c9690256e0c4a2170c335c83f004e236c), Apache License 2.0. The Kotlin
+  Android client's interface icons are 61 icons from svg/stroke, converted to
+  android/app/src/main/res/drawable/mage_*.xml and exposed through
+  ui/icons/MageIcons.kt; per-icon sources, SHA-256 and the full License.txt are
+  in android/app/src/main/assets/licenses/mage-icons/.
+- Flutter and the Dart SDK (https://flutter.dev), BSD-3-Clause; the Flutter
+  interface in flutter/ is built with them.
+- package:ffi (https://pub.dev/packages/ffi), BSD-3-Clause, vendored in
+  flutter/third_party/ffi.
+- Other Go module dependencies keep their own licenses; see go.mod, go.sum
+  and the corresponding module sources.
+
+Full license texts for the Apache-2.0, MIT, ISC and BSD-3-Clause components
+are available in the corresponding upstream repositories (Apache-2.0:
+https://www.apache.org/licenses/LICENSE-2.0).

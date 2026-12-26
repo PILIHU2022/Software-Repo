@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设置页：传输 / 网络与省电 / 外观 / 更新（与 Flutter 设置页对等） -->
+
+    <string name="settings_group_transfer">传输</string>
+    <string name="settings_group_network">网络与省电</string>
+    <string name="settings_group_appearance">外观</string>
+    <string name="settings_group_update">更新</string>
+
+    <!-- 传输：连接数 / 同时任务数 / 限速 -->
+    <string name="settings_default">默认</string>
+    <string name="settings_threads">下载连接数</string>
+    <string name="settings_threads_desc">单个文件同时开几个连接；留空或 0 表示默认</string>
+    <string name="settings_parallel_down">同时下载数</string>
+    <string name="settings_parallel_down_desc">一次跑几个下载任务，和上传分开算；留空或 0 跟随默认</string>
+    <string name="settings_upload_conns">上传连接数</string>
+    <string name="settings_upload_conns_desc">单个文件同时开几个连接；留空或 0 表示默认</string>
+    <string name="settings_down_limit">下载限速</string>
+    <string name="settings_down_limit_desc">MB/s，0 表示不限速</string>
+    <string name="settings_up_limit">上传限速</string>
+    <string name="settings_up_limit_desc">MB/s，0 表示不限速</string>
+    <string name="settings_rate_value">%1$d MB/s</string>
+    <string name="settings_rate_unlimited">不限速</string>
+    <string name="settings_number_label">数值</string>
+    <string name="settings_number_hint_default">留空或 0 表示默认（范围 1–%1$d）</string>
+    <string name="settings_number_hint_limit">0 或留空表示不限速（最大 %1$d MB/s）</string>
+    <string name="settings_number_invalid">请输入 0–%1$d 之间的整数</string>
+
+    <!-- 下载位置：应用私有目录 / 应用外部目录 / 系统文件夹（SAF） -->
+    <string name="settings_download_location">下载位置</string>
+    <string name="settings_download_location_default">默认：应用私有目录</string>
+    <string name="settings_download_location_private">应用私有目录</string>
+    <string name="settings_download_location_external">应用外部目录</string>
+    <string name="settings_download_location_external_desc">文件管理器可见，卸载应用时删除</string>
+    <string name="settings_download_location_tree">选择系统文件夹…</string>
+    <string name="settings_download_location_tree_desc">下载完成后自动复制到所选文件夹</string>
+    <string name="settings_download_location_tree_current">当前：%1$s</string>
+    <string name="settings_download_location_tree_suffix">下载完成后复制到所选文件夹</string>
+    <string name="settings_download_location_tree_stop">不再复制到系统文件夹</string>
+    <string name="settings_download_location_tree_stop_desc">改回应用私有目录；已下载的文件不移动</string>
+    <string name="settings_download_location_pick_title">下载位置</string>
+    <string name="settings_download_location_selected">当前使用</string>
+    <string name="settings_download_tree_default_name">所选文件夹</string>
+    <string name="settings_download_tree_set">下载完成后会自动复制到所选文件夹</string>
+    <string name="settings_download_saved">已保存到「%1$s」</string>
+    <string name="settings_download_saved_default">已保存到所选文件夹</string>
+    <string name="settings_download_copy_failed">下载完成，但复制到所选文件夹失败：%1$s</string>
+
+    <!-- 网络与省电 -->
+    <string name="settings_current_network">当前网络</string>
+    <string name="settings_lowest_cellular">流量下播放最低画质</string>
+    <string name="settings_lowest_cellular_desc">移动流量打开视频时从最低画质开始；Wi-Fi 仍是原画</string>
+    <string name="settings_no_backup_power_save">省电模式下不自动备份</string>
+    <string name="settings_no_backup_power_save_desc">省电模式只跳过自动备份，不影响画质</string>
+
+    <!-- 外观：强调色 -->
+    <string name="settings_accent_color">强调色</string>
+    <string name="settings_accent_color_desc_default">默认：跟随系统动态配色（Android 12+）或应用蓝色</string>
+    <string name="settings_accent_color_desc_custom">自定义主色 %1$s</string>
+    <string name="settings_accent_default_value">默认</string>
+    <string name="settings_accent_color_dialog_title">强调色</string>
+    <string name="settings_accent_color_dialog_desc">选择主色后覆盖主题主色；默认跟随系统动态配色（Android 12+）或应用蓝色。</string>
+    <string name="settings_accent_color_follow_default">跟随默认</string>
+    <string name="settings_accent_blue">蓝</string>
+    <string name="settings_accent_purple">紫</string>
+    <string name="settings_accent_teal">青</string>
+    <string name="settings_accent_orange">橙</string>
+    <string name="settings_accent_pink">粉</string>
+
+    <!-- 更新：当前版本与更新地址 -->
+    <string name="settings_current_version">当前版本</string>
+    <string name="settings_current_version_desc">已安装的版本与构建号</string>
+    <string name="settings_update_url">更新地址</string>
+    <string name="settings_update_url_default">默认：内置更新地址</string>
+    <string name="settings_update_url_placeholder">https://example.com/baidunetgo.json</string>
+    <string name="settings_update_url_hint">留空使用内置更新地址</string>
+    <string name="settings_update_url_invalid">请输入 http:// 或 https:// 开头的完整地址</string>
+    <string name="settings_update_url_dialog_desc">JSON feed 字段：versionCode / versionName / notes / apk / fdroid（除 versionCode 外都可省略）。留空使用内置更新地址。</string>
+</resources>

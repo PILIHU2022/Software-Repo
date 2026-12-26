@@ -9,22 +9,18 @@
 
 # Software-Repo —— Patchwork 构建叠加仓库
 
-这是一个面向七个 Android 应用——**ScreenTime**、**RecurringExpenseTracker**、
-**Fcitx5 for Android**、**BasicSync**、**Gadgetbridge**、**BaiduNetGo Android
-客户端** 与 **Tailscale**——一个桌面应用
-**BaiduNetGo**、**Bitwarden** 浏览器插件与桌面客户端，以及一个内置源码应用
-**[DataArk](dataark/README.md)** 的个人构建仓库。这些 Android 应用与 Bitwarden
-走补丁队列；DataArk 的
-完整源码直接提交在 [`dataark/`](dataark/)（原创 Kotlin/Compose 应用数据备份工具，
-支持 Root / Shizuku / Dhizuku 三种特权来源，GPL-3.0-or-later，图标来自
-Android-DataBackup），其 CI（[.github/workflows/dataark.yml](.github/workflows/dataark.yml)）
+这是一个个人多项目构建仓库：六个 Android 应用——**ScreenTime**、
+**RecurringExpenseTracker**、**Fcitx5 for Android**、**BasicSync**、
+**Gadgetbridge**、**Tailscale**——与 **Bitwarden** 浏览器插件/桌面客户端走补丁队列；**DataArk**
+与 **BaiduNetGo** 是直接提交在本仓库内的完整源码项目。DataArk 是原创 Kotlin/Compose
+应用数据备份工具（支持 Root / Shizuku / Dhizuku 三种特权来源，GPL-3.0-or-later，
+图标来自 Android-DataBackup），其 CI（[.github/workflows/dataark.yml](.github/workflows/dataark.yml)）
 默认**永久休眠**：2 月 30 日的 cron、不可达的分支过滤、再加 `if: false` 三重保险，
-不会自动或手动触发。
-BaiduNetGo 桌面版与 Bitwarden 只在这里构建，**不属于** Android / F-Droid 应用。
-仓库里不保存任何应用源码，只保存按顺序应用的补丁队列，以及把补丁应用到上游当前
-代码、构建签名 APK、发布签名 F-Droid 仓库的 CI；BaiduNetGo 桌面版构建 x86 安装包，
-发布成带 tag 的 GitHub Release 并附一份更新 feed，Bitwarden 则构建浏览器插件和
-Windows/Linux/macOS 桌面安装包并上传为 workflow artifact。
+不会自动或手动触发。BaiduNetGo 由 Go 无头核心 + Flutter Linux 桌面 + MyGo Windows
+桌面 + Kotlin/Compose Android 组成（GPL-3.0），不再从 `pengstem/baidunetgo` 上游拉取
+代码或重放补丁；其 Linux/Windows 桌面包与 Android APK 发布为带 tag 的 GitHub Release
+并附更新 feed，Android 同时发布到 F-Droid。Bitwarden 只在这里构建，**不属于** Android / F-Droid 应用，构建浏览器
+插件和 Windows/Linux/macOS 桌面安装包并上传为 workflow artifact。
 
 > 个人项目，与上游作者（Dennis Bauer、Atharok、Fcitx5 for Android 贡献者、
 > Andrew Gunnerson、Tailscale Inc.、
@@ -32,23 +28,25 @@ Windows/Linux/macOS 桌面安装包并上传为 workflow artifact。
 
 ## 这是什么
 
-一个 *patchwork overlay*（补丁叠加）单仓库，只存两样东西，不存应用源码：
+一个 *patchwork overlay*（补丁叠加）单仓库，另有完整源码项目直接提交在仓库内：
 
 1. **补丁队列** —— Android 应用在 `apps/<app>/patches/*.patch`，桌面应用在
-   `desktop/baidunetgo/patches/*.patch` 与 `desktop/bitwarden/patches/*.patch`，
-   都能按顺序用 `git am -3` 应用到上游分支之上。监控的分支分别是：expenses
-   `main`、screentime `main`、fcitx5 `master`（GitHub 上 fcitx5-android 的真实
-   默认分支，不是 `main`；URL 不受影响）、tailscale `release-branch/1.106`、
-   baidunetgo `main` 与 bitwarden/clients `main`；
+   `desktop/bitwarden/patches/*.patch`，都能按顺序用 `git am -3` 应用到上游分支
+   之上。监控的分支分别是：expenses `main`、screentime `main`、fcitx5 `master`
+   （GitHub 上 fcitx5-android 的真实默认分支，不是 `main`；URL 不受影响）、
+   tailscale `release-branch/1.106` 与 bitwarden/clients `main`；
 2. **构建与发布自动化** —— CI 拉取上游当前 `main`，应用补丁队列，改写版本号，
-   构建签名 APK，并更新签名后的 F-Droid 仓库；另一条独立的 `baidunetgo.yml`
-   只构建 x86 桌面安装包，把安装包发布成带 tag 的 Release，并提交更新 feed
-   `desktop/baidunetgo/update.json`，完全不碰 F-Droid；`bitwarden.yml` 构建浏览器
-   插件和 Windows、Linux、macOS 桌面客户端。
+   构建签名 APK，并更新签名后的 F-Droid 仓库；`baidunetgo.yml` 直接从
+   `desktop/baidunetgo/` 的完整源码构建 Flutter Linux 桌面包、MyGo Windows 桌面包与
+   Kotlin Android APK，发布带 tag 的 Release 并提交桌面/Android 更新 feed；`bitwarden.yml` 构建浏览器插件
+   和 Windows、Linux、macOS 桌面客户端。
+3. **完整源码项目** —— `dataark/`（原创 Kotlin/Compose 备份应用）与
+   `desktop/baidunetgo/`（Go 无头核心 + Flutter Linux 桌面 + MyGo Windows 桌面 +
+   Kotlin/Compose Android），不经过上游拉取或补丁队列。
 
-每次构建都把补丁重新应用到最新的上游提交上，因此上游的修复和新功能会自动进入
-构建，而不需要长期维护一个已经分叉的 fork。补丁一旦无法应用，流水线会失败并开
-issue，而不是继续发布过期代码。
+对走补丁队列的应用，每次构建都把补丁重新应用到最新的上游提交上，因此上游的修复
+和新功能会自动进入构建，而不需要长期维护一个已经分叉的 fork。补丁一旦无法应用，
+流水线会失败并开 issue，而不是继续发布过期代码。
 
 ## 应用
 
@@ -60,18 +58,18 @@ issue，而不是继续发布过期代码。
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `73e4b6f` | 4 | `3.31-patchwork`（26012808，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `7ecb66f` | 9 | `2026.12.0-patchwork`（25822，arm64-v8a） |
 | Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 3 | `1.106.8-t0b1472be1-g0b492b0a4`（299708791，arm64-v8a） |
-| BaiduNetGo（桌面） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`） | `3a45260` | 80 | `0.10.0.80` —— 上游 `0.10.0` + 80 个补丁（Flutter 界面 + Go 无头核心；linux/windows x86、Arch 包；Release + feed） |
-| BaiduNetGo（Android） | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo)（`main`）—— 与桌面版共用同一条队列 | `3a45260` | 80 | `0.8.4-patchwork.<n>`（80480<n> —— 基础号 804 × 100 + 80 个补丁，再乘 1000 加构建序号，Flutter 界面，arm64-v8a） |
+| BaiduNetGo（桌面） | *仓库内* —— 源码在 [`desktop/baidunetgo/`](desktop/baidunetgo/)（无上游；GPL-3.0；Go 核心 + Flutter Linux / MyGo Windows） | — | — | `0.16.1` / REVISION `17` —— 桌面版本 `0.16.1.17`；Linux 桌面（Flutter）与 Windows 桌面（MyGo） |
+| BaiduNetGo（Android） | *仓库内* —— 同一源码树，Kotlin/Compose 界面（`com.pengstem.baidunetgo`；Flutter Android 保留作对等参照） | — | — | `0.16.1` / REVISION `17` —— 初始 `versionCode` 161170001，`versionName` `0.16.1.17.<seq>`；Kotlin APK（已接入 Go 核心；真机已验证读取与主要写入类操作，完整备份运行 / 转存 / 离线下载 / 应用内更新尚未 live 验证） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
 
-这些 Android 应用发布在 F-Droid。**BaiduNetGo 桌面版与 Bitwarden 不发布到
-F-Droid**：BaiduNetGo 是 Go/MyGo 桌面程序，按自己的 10 天周期构建：安装包（`.deb`、`.tar.gz`、Arch Linux 的
-`.pkg.tar.zst`（用 `sudo pacman -U` 安装）、Windows 安装版/便携版 `.zip`）发布成
-`baidunetgo-desktop-<version>-<short_sha>` 的 Release，同时保留
-`baidunetgo-x86-<sha>` artifact；Linux 上下载更新后可以就地安装并重启，pacman
-装的副本则改为提示用 `pacman -U`。每次构建还会提交更新 feed
+Android 应用发布在 F-Droid（包括 BaiduNetGo 的 Kotlin/Compose Android 客户端）。
+**BaiduNetGo 桌面版与 Bitwarden 不发布到 F-Droid**：BaiduNetGo 桌面版由完整源码构建，
+以 Linux `.tar.gz`（Flutter）与 Windows 便携 zip / NSIS 安装包（MyGo）发布到带 tag 的
+GitHub Release `baidunetgo-desktop-<version>-<short_sha>`（不标 `latest`），并保留
+`baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>` artifact。每次构建还会提交桌面更新 feed
 `desktop/baidunetgo/update.json`（地址
-<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>，已内置进二进制），永远不会变成 APK。
+<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>，
+构建时内置，列出 `linux-amd64` 与 `windows-amd64`），永远不会变成 APK。
 
 **Bitwarden** —— 浏览器插件与 Electron 客户端由 `bitwarden/clients` 加两个补丁构建。
 第一个补丁在扩展弹窗和桌面窗口中加入离线的**安全检测**：弱口令、重复口令、已泄露
@@ -184,43 +182,53 @@ Release APK 由本仓库签名而不是上游：`PATCHWORK_SIGN_*` 交给队列�
   长期维护的队列会溢出），而且默认要为四种 ABI 各编一遍 Go/Syncthing 运行时。
   三个变量在上游构建里都不存在，因此不影响上游行为。
 
-**BaiduNetGo（桌面，不进 F-Droid）** —— 基于 pengstem 的纯 Go 百度网盘客户端做的
-社区修复版：查重、应用内文件剪贴板与撤销、Finder 风格的框选与拖动移动、窗口/字体
-自适应，以及可配置的更新检查 feed。这一版起界面改用 **Flutter**，Go 只当无头
-后端（`internal/service` + `internal/webapi`，本机 HTTP/JSON + SSE，Android 与
-桌面共用同一套界面）；旧的 MyGo 原生界面仍在队列里，`scripts/build-baidunetgo.sh`
-继续为 x86 安装包构建它，新的 Flutter 桌面版由
-`scripts/build-baidunetgo-flutter.sh --linux` 构建（bundle 里带
-`libbngcore.so`）。所有 BaiduNetGo 构建都从 `desktop/baidunetgo/patches` 出发，
-**桌面安装包只出 x86**（`linux/amd64`、`windows/amd64`），每次都把队列用
-`git am -3`（导出成补丁的 rebase 形式）重放到新的上游头上；另外 `scripts/build-baidunetgo-arch.sh` 会在
-`archlinux:base-devel` 容器里跑 makepkg，补上 Arch Linux 的 `.pkg.tar.zst`
-（`sudo pacman -U <文件>` 安装）。安装包发布成带 tag 的 Release 并保留
-`baidunetgo-x86-<sha>` artifact；Linux 上应用可以就地安装下载的更新并重启，
-pacman 装的副本会拒绝并提示用 `pacman -U`。每次构建还提交
-`desktop/baidunetgo/update.json`（应用在「设置 → 更新」里读的 feed，地址
-<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>
-已内置进二进制），不进入 F-Droid。
+**BaiduNetGo（桌面，不进 F-Droid）** —— 基于 pengstem 的百度网盘客户端做的完整源码
+项目，Linux 桌面用 **Flutter**、Windows 桌面用 **MyGo**，Go 为无头核心
+（`internal/service` + `internal/webapi`：本机 HTTP/JSON + SSE），协议层基于 baidupcs
+（`internal/baidu`）。源码 —— Go 核心、Flutter 界面、MyGo 应用（`app/`、`main.go`、
+`mygo.json`、`resources/`）、Kotlin/Compose Android 客户端、构建工具、`VERSION`/`REVISION`、
+`update.json` —— 都在 `desktop/baidunetgo/`；不再有上游拉取、补丁队列或预置源码树。
+GPL-3.0 源码直接构建：Linux 由 `scripts/build-baidunetgo-flutter.sh --linux-only`
+交叉编译 Go 核心为 `libbngcore.so`，运行 `flutter build linux`，打包为
+`BaiduNetGo-<version>-linux-amd64.tar.gz`；Windows 由
+`scripts/build-baidunetgo-mygo.sh --installer` 生成便携 zip 与 NSIS 安装包。Linux 包、
+Windows 包和 `build-info.txt` 上传为 `baidunetgo-linux-<sha>` /
+`baidunetgo-windows-<sha>` artifact，并附加到带 tag 的 Release
+`baidunetgo-desktop-<version>-<short_sha>`（不标 `latest`）；每次构建还提交
+`desktop/baidunetgo/update.json`：Linux Flutter 端在「设置 → 更新」里读取它
+（<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>，
+构建时内置为默认 feed，可在设置中覆盖），Go 核心 API 也提供它。Windows MyGo 端改用
+MyGo 自带的签名 updater；当前 `mygo.json` 不配置 `updates`（指向上游会引导安装上游
+签名版本），因此 Windows 的「检查更新…」不可用，更新需从 Release 或本 feed 的
+`windows-amd64` 地址手动下载。桌面版本为 `VERSION.REVISION`（`0.16.1.17`），
+feed 列出 `linux-amd64` 与 `windows-amd64`。
 
-**BaiduNetGo（Android）** —— 同一条队列的另一半：**Flutter** 客户端（包名
-`com.pengstem.baidunetgo`），界面与桌面版基本统一；Go 核心以
-`libbngcore.so`（`-buildmode=c-shared`）在应用进程内运行，Flutter 通过
-dart:ffi 启动它、再用本机 HTTP/JSON + SSE 与它通信，所以两边共用同一份实现。
-登录支持扫码、**手机号登录**（应用内 WebView 打开百度官方登录页，登录成功后
-自动抓取 Cookie 并保存会话）与粘贴 Cookie；文件页可浏览、搜索、上传下载、
-重命名/移动/复制/删除、预览图片/文本/视频；备份页把选中的文件夹与相册按计划
-备份到网盘 —— 每个上传文件都可以用 OpenPGP 对称加密成 `.gpg`，任何电脑上的
-`gpg -d` 都能解开，与桌面端备份写出的格式一致。桌面版和 Android 版重放同一条
-`desktop/baidunetgo/patches` 队列、构建自同一个上游提交
-（`scripts/build-baidunetgo.sh --prepare` 准备好树后，Android 的一半由
-`scripts/build-baidunetgo-flutter.sh` 交叉编译 Go 核心并跑 `flutter build apk`，
-SDK/JDK 步骤与其他应用相同）。签名后的 APK 有三个出口：带 tag 的 GitHub Release
-（`baidunetgo-android-<version>-<short_sha>`，不标 `latest`）、F-Droid 仓库，
+**BaiduNetGo（Android）** —— 同一完整源码树的 Kotlin/Compose 客户端（包名
+`com.pengstem.baidunetgo`，GPL-3.0），最终 Android 目标；Go 核心以
+`libbngcore.so`（`-buildmode=c-shared`）在应用进程内运行，Kotlin 通过薄 JNI 启动它、
+再用本机 HTTP/JSON + SSE 与它通信，所以 Linux、Windows 与 Android 共用同一份实现。
+设置、备份、文件、传输、查重、分享与登录均走 Go 核心；遗留的 `:core`、BouncyCastle、
+`material-icons-extended` 与 `material-icons-core` 已删除。Android 客户端界面图标为
+61 个 Mage Icons（Apache-2.0，https://mageicons.com/）资源 drawable，位于
+`android/app/src/main/res/drawable/mage_*.xml`、经 `ui/icons/MageIcons.kt` 引用；
+许可证与逐图标来源在 `android/app/src/main/assets/licenses/mage-icons/`。
+Flutter Android 源码保留作功能对等参照，CI 不再构建。Flutter 参照与 Kotlin 客户端的目标功能一致：
+扫码、**手机号登录**（应用内 WebView 打开百度官方登录页，登录成功后自动抓取 Cookie
+并保存会话）与粘贴 Cookie；浏览、搜索、上传下载、重命名/移动/复制/删除，预览图片/
+文本/视频；以及把选中的文件夹与相册按计划备份到网盘 —— 每个上传文件都可以用 OpenPGP
+（RFC 9580）加密成 `.gpg`，可用 `sq` 或兼容工具解开，旧文件仍可用 `gpg -d`，与桌面端
+备份写出的格式一致。
+Go 核心迁移代码已落盘，但真实账号与设备回归验证仍待进行；详见
+[`desktop/baidunetgo/docs/MIGRATION.md`](desktop/baidunetgo/docs/MIGRATION.md)。
+`scripts/build-baidunetgo-kotlin.sh` 先构建 Go 核心 `libbngcore.so`，再运行 Gradle
+并签名 APK；Flutter 构建脚本仍保留 Android 对等模式用于本地检查，但 CI 只构建
+`--linux-only`。签名后的 APK 有三个出口：带 tag 的 GitHub Release
+（`baidunetgo-android-<version_name>-<short_sha>`，不标 `latest`）、F-Droid 仓库，
 以及应用内更新 feed `fdroid/baidunetgo/update.json`
 （<https://software.sparkzh.top/baidunetgo/update.json>，由
 `scripts/baidunetgo-android-feed.py` 在每次构建后重新生成，
-`deploy-pages.yml` 随 `fdroid/` 一起部署）。它与其它应用一样用仓库里的
-patchwork 测试密钥签名；上游树里的 `dev.jks` 只是开发用密钥，从不参与发布。
+`deploy-pages.yml` 随 `fdroid/` 一起部署）。它与其它应用一样用仓库里的 patchwork
+测试密钥签名；`android/` 树里的 `dev.jks` 只是开发用密钥，从不参与发布。
 
 两个带预编译原生依赖的 Android 应用（RecurringExpenseTracker、ScreenTime）都只编译
 **ARM**：其 `app.conf` 里的 `KEEP_ABIS="arm64-v8a armeabi-v7a"` 会让
@@ -321,26 +329,25 @@ Tailscale 采用拆分的两个工作流：`tailscale-check.yml` 负责每日 cr
 `tailscale-build.yml`。后者带 push 与手动 `workflow_dispatch` 触发，并把实际
 构建/发布交给 `app-build.yml`。
 
-`baidunetgo.yml` 是桌面版对应的工作流，触发形状与其它 app 一致：`desktop/baidunetgo/**`
-（或该工作流文件）的 push 立即构建，手动 dispatch 也总是构建；每天（`43 4 * * *`）运行，按
-`.watch-state.json` 的 `baidunetgo` 时间戳过 10 天闸门，用 `git ls-remote` 解析
-`pengstem/baidunetgo` 的 `main`；SHA 与 `desktop/.build-state.json` 不同时，把
-`desktop/baidunetgo/patches` 用 `git am -3 --keep-cr` 重放到新 head（不适用时回退到上次成功
-构建的提交重试一次），用 `go tool mygo build` 构建 `linux/amd64,windows/amd64`，
-上传 `baidunetgo-x86-<sha>` artifact，同时把安装包发布到
-`baidunetgo-desktop-<version>-<short_sha>` 的 Release（`.deb`、`.tar.gz`、在
-`archlinux:base-devel` 容器里用 makepkg 打出的 Arch `.pkg.tar.zst`、Windows
-安装版/便携版 `.zip`，不标 `latest`），并提交
-`desktop/baidunetgo/update.json`——补丁版在「设置 → 更新」里检查的 feed，地址
-<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>
-在构建时内置进二进制。回退构建不会记录新 head，下一个 10 天窗口会继续重试。
-同一条工作流里的第二个任务会构建队列中的 Android 客户端（与 app-build.yml 相同的
-SDK/JDK/keystore 步骤），用 patchwork 密钥签名，发布到
-`baidunetgo-android-<version>-<short_sha>` Release 与 F-Droid 仓库，并提交
+`baidunetgo.yml` 直接从 `desktop/baidunetgo/` 的完整源码树构建 BaiduNetGo：触及
+`desktop/baidunetgo/**`、Flutter/MyGo/Kotlin 构建脚本、feed 脚本或工作流文件的 push
+立即构建，手动 `workflow_dispatch` 也总是构建；没有上游拉取、补丁重放、10 天窗口或回退。
+`test` 任务运行版本/feed 回归脚本以及 `go vet`/`go test`/`go build ./...`、`flutter test`
+与 Kotlin 单元测试；`desktop` 任务构建 Linux 桌面包（`build-baidunetgo-flutter.sh
+--linux-only`）与 Windows 桌面包（`build-baidunetgo-mygo.sh --installer`），上传
+`baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>` artifact，发布到带 tag 的 Release
+`baidunetgo-desktop-<version>-<short_sha>`（不标 `latest`），并提交
+`desktop/baidunetgo/update.json`（feed 地址
+<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>，
+`linux-amd64` 与 `windows-amd64`）；`android` 任务用 `build-baidunetgo-kotlin.sh`
+构建 Go 核心并签名 Kotlin APK，发布到
+`baidunetgo-android-<version_name>-<short_sha>` Release 与 F-Droid 仓库，并提交
 Android 更新 feed `fdroid/baidunetgo/update.json`
 （<https://software.sparkzh.top/baidunetgo/update.json>，由 `deploy-pages.yml`
-部署）。10 天窗口在检查完成且无需构建、或两个构建都成功后推进；构建失败不推进，
-下一天的定时运行会重试。
+部署）。CI 不再构建 Flutter Android；原
+`baidunetgo-flutter.yml` 已删除并合并进本工作流，旧的
+`build-baidunetgo.sh`、`build-baidunetgo-android.sh`、`build-baidunetgo-arch.sh`
+脚本已随补丁队列移除。
 
 最近一次完整构建
 （[run 40076793167](https://github.com/PILIHU2022/Software-Repo/actions/runs/40076793167)）
@@ -397,14 +404,10 @@ versionCode = (major << 16 | minor << 11 | count << 3) × 100 + PATCHWORK_REVISI
 versionName = "<major>.<minor>-patchwork"
 ```
 
-每次构建只编一个 ABI（`BUILD_ABI=arm64-v8a`），所以不再叠加 ABI 位，
-每个 APK 就是它自己架构的版本；补丁同时收窄 ABI 拆分，让内嵌的 Go/Syncthing
-运行时只编一次。
-
 **Tailscale** 不能用 ×100 公式：上游 versionCode 是当前 Unix 分钟数 ×10（约
 300,000,000），再乘 100 会溢出 32 位字段。`VERSION_STYLE=tailscale` 会运行
 `make tailscale.version`，保留原生 `VERSION_LONG`（例如
-`1.106.8-t0b1472be1-g<sha>`），并设置
+`1.106.8-t0b1472be1-g<sha>`）作为 `versionName`，并使用：
 
 ```
 versionCode = (now / 60 * 10) + PATCHWORK_REVISION
@@ -413,30 +416,33 @@ versionCode = (now / 60 * 10) + PATCHWORK_REVISION
 时间戳让每次重建都可安装，修订号仍区分触及 `apps/tailscale` 的提交。Go 的版本
 戳保持原生格式，因此 Tailscale 自己的版本上报不受影响。
 
-**BaiduNetGo（Android）** 采用同一公式，revision 取补丁队列长度（没有
-`apps/<app>/` 目录可数提交）：
+每次构建只编一个 ABI（`BUILD_ABI=arm64-v8a`），所以不再叠加 ABI 位，
+每个 APK 就是它自己架构的版本；补丁同时收窄 ABI 拆分，让内嵌的 Go/Syncthing
+运行时只编一次。
+
+**BaiduNetGo** 的版本保存在完整源码树中：`desktop/baidunetgo/VERSION`
+（`MAJOR.MINOR.PATCH`）与 `REVISION`，两者手工递增。桌面（Linux Flutter、Windows
+MyGo）使用 4 段版本 `VERSION.REVISION`（`0.16.1.17`）；Android（Kotlin，Flutter
+Android 对等构建同公式）计算：
 
 ```
-基础号 = 804 × 100 + 补丁数              （80 个补丁 -> 80480）
-versionCode = 基础号 × 1000 + 构建序号    （-> 80480001、80480002、…）
-versionName = "<上游 versionName>-patchwork.<n>"  （0.8.4 -> "0.8.4-patchwork.2"）
+VERSION_PART = MAJOR × 1000 + MINOR × 10 + PATCH
+VERSION_BASE = VERSION_PART × 100 + REVISION
+versionCode  = VERSION_BASE × 10000 + BUILD_SEQ
+versionName  = MAJOR.MINOR.PATCH.REVISION.BUILD_SEQ
 ```
 
-基础号保留原来的公式，已发布 APK 的新旧顺序不变；低三位是构建序号
-（`BNG_BUILD_NUMBER`，CI 用 `github.run_number`，本地用计数器），所以同一条
-队列重跑一次也一定拿到**更大的 versionCode**。这正是无损更新的前提：同一个
-applicationId + 同一把签名钥匙，Android 就会把新 APK 覆盖安装到旧版本上，
-应用数据（登录会话、设置、传输记录、备份与查重状态）全部保留；换钥匙则会被
+当前 `0.16.1` / `17`、`BUILD_SEQ=1` 时为 `versionCode=161170001`、
+`versionName=0.16.1.17.1`；没有补丁数，也没有 99 上限。`BUILD_SEQ` 来自
+`BNG_BUILD_NUMBER`（CI 用 `github.run_number`，本地用计数器），所以同一条源码重跑
+一次也一定拿到**更大的 versionCode**。这正是无损更新的前提：同一个 applicationId +
+同一把签名钥匙，Android 就会把新 APK 覆盖安装到旧版本上，应用数据（登录会话、设置、
+传输记录、备份与查重状态）全部保留；换钥匙则会被
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 挡住，只能卸载重装、数据全丢，所以
-`signing/patchwork-test.jks` 必须一直是那一把，每次构建的 `build-info.txt` 里
-都记着 `signer_sha256`。
-
-`scripts/build-baidunetgo-flutter.sh` 在构建前把算好的版本写进 prepared 树的
-`flutter/pubspec.yaml`（`version: 0.8.4-patchwork.2+80480002`，Flutter 用 `+` 前的
-部分当 versionName、后面的数字当 versionCode），补丁数超过 99 或构建序号超过
-999 时直接报错；旧的 Compose 客户端仍可用 `scripts/build-baidunetgo-android.sh`
-构建（它还用老公式，产物 versionCode 比新 Flutter 包小）。桌面版自己的版本策略
-（`0.10.0` + `.<补丁数>` = `0.10.0.80`）不变。
+`signing/patchwork-test.jks` 必须一直是那一把，Android 构建的 `build-info.txt` 里
+都记着 `signer_sha256`。脚本会拒绝低于已发布旧版 Android `100097055`
+（0.10.0-patchwork.55）或桌面 `0.10.0.97` 的版本，并在溢出时直接失败。Android
+applicationId 仍为 `com.pengstem.baidunetgo`；不再构建 Arch。
 
 ## 仓库结构
 
@@ -452,16 +458,16 @@ applicationId + 同一把签名钥匙，Android 就会把新 APK 覆盖安装到
 │   ├── basicsync/{app.conf,patches/}    # 0001..0004，VERSION_STYLE=pinned
 │   └── tailscale/{app.conf,patches/}    # 0001..0003，VERSION_STYLE=tailscale
 ├── desktop/
-│   ├── baidunetgo/{app.conf,patches/}   # 0001..0041，桌面版 + Android 客户端
+│   ├── baidunetgo/            # 完整源码：Go 核心 + Flutter（Linux/Android 对等）+ MyGo Windows + Kotlin Android、VERSION/REVISION、update.json
 │   └── .build-state.json                # 上次成功构建的上游提交
 ├── .watch-state.json          # 每个 app 的上次 10 天窗口
 ├── scripts/
 │   ├── build-app.sh           # 拉上游、打补丁、改版本、构建、校验
 │   ├── baidunetgo-feed.py     # 生成更新 feed（update.json）
 │   ├── baidunetgo-android-feed.py # 生成 Android 更新 feed
-│   ├── build-baidunetgo.sh    # 拉上游、rebase 补丁队列、构建 x86 桌面版
-│   ├── build-baidunetgo-android.sh # 构建并签名队列中的 Android 客户端
-│   ├── build-baidunetgo-arch.sh # 容器里跑 makepkg，打 Arch 包
+│   ├── build-baidunetgo-flutter.sh # 构建 Flutter Linux 桌面 bundle（Android 对等模式仅本地检查）
+│   ├── build-baidunetgo-mygo.sh # 构建 Windows MyGo 桌面包
+│   ├── build-baidunetgo-kotlin.sh # 构建 Go 核心 + Kotlin Android APK 并签名
 │   ├── check-upstream.sh      # 上游 SHA 差异 -> CI 矩阵
 │   ├── publish-fdroid.sh      # 发布 APK 并签名索引
 │   ├── test-baidunetgo-feed.sh # 上面那个生成器的回归测试
@@ -489,9 +495,16 @@ Tailscale 还需要 Go 1.27.x 和 Android NDK（上游钉住 23.1.7779620，CI �
 `make libtailscale`（gomobile），并给未签名的 arm64 release APK 签名；如果 `go` 不在
 `PATH` 中，请把 `TOOLCHAINDIR` 指向一个 Go 工具链。
 
-桌面版需要 Go（版本以拉下来的上游 `go.mod` 为准）、`zip`，以及 Windows 安装包所需的
-NSIS（`makensis`）。MyGo 不需要 cgo，所以 `linux/amd64` 与 `windows/amd64` 都能在
-任意机器上构建。
+BaiduNetGo 由完整源码构建：Go（版本见 `desktop/baidunetgo/go.mod`）。Linux 桌面用
+Flutter，需要 GTK 3/clang/cmake/ninja/pkg-config 构建包（工作流安装 `clang cmake
+ninja-build pkg-config libgtk-3-dev liblzma-dev`）；Windows 桌面用 MyGo，需要 `zip`，
+`--installer` 还需要 NSIS（`makensis`）；Android APK 需要 Android SDK/NDK 与 JDK 21。
+
+两个桌面构建脚本都接受 `BNG_DESKTOP_FEED_URL` 以内置默认更新 feed；MyGo 脚本会把
+`-X ...defaultFeed=<url>` 追加到 `MYGO_LDFLAGS`，并在构建后 grep 校验 Windows/Linux
+二进制，CI 另对 Windows 可执行文件做独立 grep 校验。桌面构建会拒绝不高于 `0.10.0.97`
+的版本。内置 feed 由 Flutter Linux 端经 Go 核心 API 读取；Windows MyGo 界面使用
+MyGo 自带 updater（当前未配置，见上文）。
 
 BasicSync 在纯 Gradle 应用里工具链最特殊：Android SDK 包
 `build-tools;37.0.0`、`platforms;android-37.0`、`ndk;30.0.16248370`（
@@ -529,27 +542,28 @@ export GRADLE_USER_HOME=/home/Spark/Projects/GitHub_APPS/.toolchain/gradle-home
 ./scripts/sync-patches.sh --check            # 对比作者仓库与补丁队列
 ./scripts/test-publish-fdroid.sh dist/RecurringExpenseTracker-0.21.4-patchwork.apk
 
-# 桌面版（只出 x86）：--prepare 拉上游并 rebase 补丁队列，--build 再编译。
-# --out 默认是 dist/baidunetgo。
-./scripts/build-baidunetgo.sh --prepare
-./scripts/build-baidunetgo.sh --build
-PATCHWORK_PLATFORMS=linux/amd64 ./scripts/build-baidunetgo.sh   # 本地没有 NSIS 时
-
-# 同一条队列的 Android 客户端：先 --prepare，再跑 Gradle 构建并签名
-# （需要上面的 JDK 21 与 ANDROID_HOME）。默认使用仓库里的 patchwork 测试密钥。
-./scripts/build-baidunetgo-android.sh --out dist/baidunetgo-android  # 旧 Compose 客户端
-./scripts/build-baidunetgo-flutter.sh --out dist/baidunetgo-flutter-android  # 新的 Flutter 界面
-./scripts/build-baidunetgo-flutter.sh --linux  # 同一套 UI 的 Linux 桌面 bundle
+# BaiduNetGo：Linux 桌面（Flutter）、Windows 桌面（MyGo）、Android（Kotlin，同时构建
+# Go 核心）。--version-only 只打印版本号。
+./scripts/build-baidunetgo-flutter.sh --linux-only
+./scripts/build-baidunetgo-mygo.sh --installer
+./scripts/build-baidunetgo-kotlin.sh --out dist/baidunetgo-kotlin-android
+./scripts/build-baidunetgo-kotlin.sh --version-only
+# 仅本地对等检查：Flutter 构建脚本的默认模式仍会构建 Flutter Android APK，CI 不构建。
+./scripts/build-baidunetgo-flutter.sh --out dist/baidunetgo-flutter-android
+./scripts/test-baidunetgo-version.sh
+./scripts/test-baidunetgo-feed.sh
 ./scripts/test-baidunetgo-android-feed.sh
 ```
 
-`dist/build-info.txt` 记录 `upstream_commit`、`patch_count`、`version_code`、
+`dist/build-info.txt`（`build-app.sh`）记录 `upstream_commit`、`version_code`、
 `version_name`、`variant`、`built_at`、`apk`、`apk_size`、`sha256`；按 ABI 构建的
-应用（如 fcitx5）还会多一行 `abi`，只出 ARM 的应用多一行 `abis`。桌面构建把同类
-信息写到 `dist/baidunetgo/`（或 `--out` 指定目录）下的 `build-info.txt`：
-`upstream_head`、`upstream_commit`、`upstream_fallback`、`patch_count`、`version`、
-`platforms`、`built_at`，以及每个安装包一行 `file=`（含大小与 SHA-256）。构建
-缓存（`.cache/`）和产物（`dist/`）都已 gitignore。
+应用（如 fcitx5）还会多一行 `abi`，只出 ARM 的应用多一行 `abis`。BaiduNetGo 的构建
+把 `build-info.txt` 写到 `--out` 目录：`source_commit`、`update_feed`、
+`version_source`、`revision`、`version_base`、`build_seq`、`version_code`、
+`version_name`、`version`、`built_at`、`sha256`，以及产物字段（Android 为
+`apk`/`apk_size`，Linux 为 `linux_archive`/`linux_archive_size`）；Android 还记录
+`signer_sha256`。Windows MyGo 构建写出自己的 `build-info.txt`（`kind=go-desktop-mygo`
+与 `file=...` 行）。构建缓存（`.cache/`）和产物（`dist/`）都已 gitignore。
 
 如果本地 GitHub HTTPS 拉取卡住（例如代理损坏），只对那一次运行改用 SSH，不要改
 脚本：
@@ -567,8 +581,7 @@ GIT_SSH_COMMAND='ssh -F /dev/null -o BatchMode=yes' \
 补丁仍在五个独立的 app clone 中开发；本仓库只消费导出的补丁文件。expenses 与
 screentime 的队列放在 `.patchwork/patches/`（或 `patchwork` 分支）；fcitx5-android
 的队列在 `feat/rime-sync-manager` 分支上，用
-`git format-patch master..feat/rime-sync-manager` 导出；BaiduNetGo 的队列则直接
-叠在 `main` 上（上游 + 社区提交），相对 `origin/main` 导出。
+`git format-patch master..feat/rime-sync-manager` 导出。
 
 ```bash
 # 1. 在 app clone 中从上游 main 建 feature 分支并开发
@@ -588,30 +601,6 @@ git add apps/screentime/patches
 git commit -m "Update ScreenTime patch queue"
 git push origin main
 ```
-
-BaiduNetGo 的队列从作者 clone 的 `main` 导出（没有 `.patchwork/` 目录）：
-
-```bash
-cd desktop/baidunetgo-clone
-git fetch origin
-rm -f ../baidunetgo/patches/*.patch
-git format-patch --no-signature --zero-commit --no-numbered \
-  origin/main..main -o ../baidunetgo/patches
-
-cd ..
-git add desktop/baidunetgo/patches
-git commit -m "Update the BaiduNetGo patch queue"
-git push origin main
-```
-
-队列同时承载应用的两半 —— 桌面客户端，以及 Android 客户端加入之后的
-`android/` Gradle 工程 —— 其中一个补丁带入了 CRLF 行尾的
-`android/gradlew.bat`。裸的 `git am` 会剥掉所有行尾 CR（mailinfo 把补丁当作
-CRLF 格式的邮件处理），因此 `build-baidunetgo.sh` 用
-`git am -3 --keep-cr` 重放队列：重放出的树与作者 clone 的 `main` 树逐字节一致。
-
-`sync-patches.sh` 只认识三个 Android clone；桌面队列按上面的命令手动导出（工作流
-会在 10 天内重建，也可以手动运行 `baidunetgo.yml`）。
 
 `./scripts/sync-patches.sh --check` 只报告差异（不同步时退出码为 1），适合 CI 或
 本地提交前检查。对 expenses / screentime，如果 clone 不在 `patchwork` 分支，脚本
@@ -652,8 +641,8 @@ CRLF 格式的邮件处理），因此 `build-baidunetgo.sh` 用
 
 Copyright (C) 2026 PILIHU2022 (Spark)。
 
-本仓库 —— 构建脚本、CI、文档与补丁队列 —— 以 **GPL-3.0-only** 授权，完整文本见
-[`LICENSE`](LICENSE)。
+本仓库 —— 构建脚本、CI、文档、补丁队列与完整源码 BaiduNetGo —— 以
+**GPL-3.0-only** 授权，完整文本见 [`LICENSE`](LICENSE)。
 
 **为什么是 GPL-3.0-only**：补丁是自由软件上游的衍生作品 —— ScreenTime 为
 GPL-3.0-or-later，RecurringExpenseTracker 为 GPL-3.0-only，Fcitx5 for Android
@@ -665,6 +654,10 @@ GPL-3.0，Fcitx5 for Android 为 **LGPL-2.1-only**。其对应源码是上面列
 （对应提交），加上本仓库中的补丁队列。`fdroid/metadata/` 中每个应用的元数据保留
 各自上游项目的许可证声明（fcitx5 为 `License: LGPL-2.1-only`，另外两个分别为
 `GPL-3.0-only` / `GPL-3.0-or-later`）。
+
+`desktop/baidunetgo/` 中的 BaiduNetGo 以 GPL-3.0 分发；其 `NOTICE` 记录了上游
+Apache-2.0 部分以及通过 baidupcs 链接的 GPL-3.0 传递依赖（baidu-tools 与
+Baidu-Login）。
 
 `signing/patchwork-test.jks` 及其密码是**公开的测试签名密钥**，不是秘密，也不附带
 任何信任预期：任何人都可以用它给 APK 签名。超出个人用途请更换密钥。仓库其余部分

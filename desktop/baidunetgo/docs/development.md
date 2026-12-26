@@ -1,0 +1,125 @@
+# 开发与发版
+
+BaiduNetGo 现在是完整源码项目：Linux 桌面界面用 Flutter（`flutter/`），Windows 桌面用 Go/MyGo（`app/`、`main.go`、`mygo.json`），Android 最终为 Kotlin + Jetpack Compose（`android/`，已接入 Go 核心；自动化测试与三平台构建通过，真机验证已覆盖读取与主要写入类操作，见 [MIGRATION.md](MIGRATION.md)），核心用 Go（`internal/`、`cmd/`），协议层以 `baidupcs` 为底层。Flutter Android 源码保留作功能对等参照，CI 不构建；MyGo Windows 桌面入口已恢复并保留。
+
+## 环境
+
+- Go 1.27.3+（见 `go.mod`）
+- Flutter SDK（仓库根 `.toolchain/flutter` 或系统安装；构建 Linux 桌面与 Flutter Android 对等参照）
+- Android 构建：JDK 21、Android SDK、NDK 28.0.13004108（Kotlin APK 与 Flutter Android 对等构建）
+- Linux 桌面构建：clang、cmake、ninja、pkg-config、GTK 3 开发包、liblzma-dev
+- Windows 桌面构建：`zip`；`--installer` 需要 NSIS（`makensis`）
+
+## 构建
+
+在仓库根目录运行：
+
+```bash
+./scripts/build-baidunetgo-flutter.sh --linux-only # Linux 桌面（Flutter）
+./scripts/build-baidunetgo-mygo.sh --installer      # Windows 桌面（MyGo）
+./scripts/build-baidunetgo-kotlin.sh                # Android APK（Kotlin + Go 核心）
+./scripts/build-baidunetgo-flutter.sh               # 仅本地对等参考：Flutter Android APK
+./scripts/build-baidunetgo-flutter.sh --version-only
+```
+
+脚本读取 `VERSION`/`REVISION` 计算版本号，公式与上限见脚本头部：桌面（Linux Flutter、Windows MyGo）为 `VERSION.REVISION`，Android（Kotlin 与 Flutter 对等构建）为 `VERSION.REVISION.<BUILD_SEQ>`。构建时把默认更新 feed 通过 `-ldflags -X` 内置进 Go 核心，桌面与 Android 分别由 `BNG_DESKTOP_FEED_URL`、`BNG_ANDROID_FEED_URL` 控制；该 feed 由 Flutter Linux 端经 Go 核心 `internal/updates` 读取；Kotlin Android 的「检查更新」由 Kotlin 的 `data/UpdateChecker` 读取 `BuildConfig.UPDATE_FEED_URL`（与 `BNG_ANDROID_FEED_URL` 同值），可在「设置 → 更新 → 更新地址」覆盖为 Android 格式 feed（`versionCode`/`versionName`/`notes`/`apk`/`fdroid`），留空回退内置值；Windows MyGo 的「检查更新…」使用 MyGo 自带 updater，不读它（见「发版」）。MyGo 脚本设置 `BNG_DESKTOP_FEED_URL` 后会把 `-X github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/updates.defaultFeed=<url>` 追加到 `MYGO_LDFLAGS`，并在构建后 grep 校验 Windows/Linux 二进制；CI 另保留独立 grep 校验（双重校验）。桌面构建（Flutter Linux 与 MyGo）会拒绝不高于 `0.10.0.97` 的版本；MyGo 在 `--version-only` 之前检查，非数字本地 `--version` 覆盖跳过下限。`scripts/test-baidunetgo-version.sh` 覆盖 MyGo 的 `0.10.0.96`/`0.10.0.97` 拒绝与 `0.10.0.98` 接受用例。
+
+只构建 Go 核心：
+
+```bash
+cd desktop/baidunetgo
+tools/build-bngcore-desktop.sh build
+tools/build-bngcore-android.sh "" arm64-v8a
+```
+
+## 测试
+
+```bash
+cd desktop/baidunetgo
+go vet ./internal/... ./cmd/...
+go test ./internal/... ./cmd/...
+go build ./...
+cd flutter
+flutter test
+cd ../android
+./gradlew :app:testDebugUnitTest --max-workers=12
+```
+
+版本与 feed 回归：
+
+```bash
+./scripts/test-baidunetgo-version.sh
+./scripts/test-baidunetgo-feed.sh
+./scripts/test-baidunetgo-android-feed.sh
+```
+
+## 调试
+
+```bash
+cd desktop/baidunetgo
+BAIDUNETGO_FAKE=1 go run ./cmd/bngcore   # 无头核心 + 内置模拟网盘
+```
+
+`cmd/bngcore` 会打印 `{port,token,version}`；Flutter 通过本机 HTTP/JSON + SSE 与它通信，Kotlin 通过薄 JNI（`goapi/GoCore`、`BngApi`）启动并用同一本机 API 通信。`cmd/fakepand` 可单独启动假网盘。Android 后台由 WorkManager/前台服务驱动：`Config.Background` 关闭 Go 核心自己的定时器，`BngStart`/`nativeStart` 与 `BngStop`/`nativeStop` 使用引用计数，`/api/backup/run` 的 `background` 请求受网络/省电门控并在冲突时静默跳过。`go tool mygo dev` 等 MyGo 命令仍适用于 Windows 桌面。
+
+## 发版
+
+- 版本由 `VERSION`（`MAJOR.MINOR.PATCH`）与 `REVISION` 手工维护；每次改动应递增 `REVISION`（或 `VERSION`），CI 用 `github.run_number` 作为 Android 构建序号。桌面版本为 `VERSION.REVISION`，Android 为 `VERSION.REVISION.<BUILD_SEQ>`。
+- `.github/workflows/baidunetgo.yml` 在推送到 `desktop/baidunetgo/**`、构建/feed 脚本或手动触发时运行：`test` → `desktop`（Linux Flutter + Windows MyGo）与 `android`（Kotlin APK）→ 发布 Release、更新 feed、F-Droid；CI 不构建 Flutter Android。
+- 发布流程与 feed 生成在仓库根 `scripts/`；不要手工伪造 feed 或覆盖已发布 APK。桌面 feed 列出 `linux-amd64` 与 `windows-amd64`。
+- 不再构建 Arch；Windows 桌面由 MyGo 构建，Linux 桌面由 Flutter 构建。
+- `mygo.json` 不启用 MyGo 自带的签名更新（`updates`）：Windows MyGo 的「检查更新…」由 `github.com/egoist/mygo/plugins/updater` 驱动，依赖 `mygo.json` 的 `updates`（`updates.github`/`publicKey` 会注入 `mygo.packageUpdateFeed`/`packageUpdateKey`）；移除后该功能不可用（提示无法自更新），也不会误装上游签名版本。Windows 更新改为手动下载 Release 或 `desktop/baidunetgo/update.json` 里的 `windows-amd64` zip；本仓 Release 标 `--latest=false`、tag/资产名也不符合 MyGo updater 约定，`install.ps1` 不参与本仓发布。桌面 feed 由 Linux Flutter 端经 Go 核心 `internal/updates` 读取，Go 核心 API 也提供它。
+
+## 音频兼容：WAV 的 blockAlign
+
+个别广播系统、录音设备和剪辑工具写出的 WAV 在 `fmt ` 块里把 `blockAlign`（一帧的字节数）
+写错：PCM 16 bit 立体声应当是 4，文件里却是 2，而同一块的 `byteRate` 反而是按 4 算的。VLC
+与系统播放器忽略这个字段照常播放，Media3 的 `WavExtractor` 则严格校验并报
+`Expected block size: 4; got: 2`，ExoPlayer 随后显示 `Source error` /
+`ERROR_CODE_PARSING_CONTAINER_MALFORMED`。
+
+`internal/stream` 的回环流服务器（`wavfix.go`）在发出第一块数据时按
+`channels × bitsPerSample / 8` 把这一个字段改对，因此 Kotlin 内置播放器与 Flutter 参照端
+都能直接播放这类文件：网盘上的文件不动、响应长度不变，只处理 PCM、IEEE float 与
+`WAVE_FORMAT_EXTENSIBLE`；ADPCM 等编码的 `blockAlign` 是编码器自己的包长，不改，`JUNK` 等
+块排在 `fmt` 之前也能定位，非 WAV 内容即使叫 `.wav` 也不改。
+
+## 备份加密（OpenPGP / sq）
+
+备份加密在 Go 核心 `internal/pgp` 中完成，使用
+`github.com/ProtonMail/go-crypto v1.5.2` 的 `openpgp/v2`（RFC 9580），不再调用 gpg 命令行，
+与 `sq`（Sequoia）互通。加密方式（密码、收件人公钥、密码 + 公钥）、签名与密钥导入的既有
+设置保持兼容；`.gpg` 后缀保留以兼容已上传文件和旧备份状态，`BackupStatus` 结构不变。
+
+- **密钥**：`POST /api/backup/keys/generate` 接受可选的 `algorithm` 参数（Flutter 侧
+  `Api.generateBackupKey`/`Store.generateBackupKey` 也提供同名可选参数）：
+  - 默认 `pqc`：v6 主密钥 ML-DSA-65+Ed25519（签名/认证）+ v6 加密子密钥 ML-KEM-768+X25519；
+  - `rsa3072`：v4 RSA-3072；
+  - `ed25519`：v4 EdDSA/Curve25519 兼容档。
+
+  Android 的密钥生成对话框可选择这三档；Flutter 桌面目前没有生成密钥界面（仅保留 API）。
+  已有 v4 密钥（RSA、ECDSA、ECDH、EdDSA 等）和 v6 密钥都可以导入并用于加密/签名。
+- **新消息**：默认按 RFC 9580 输出——密码消息使用 v6 SKESK + Argon2、AES-256、AEAD OCB；
+  向 v6 密钥加密使用 v6 PKESK。向 v4 收件人加密时自动回退经典格式（v4 PKESK、SEIPD v1），
+  gpg 2.4 可以解密。
+- **解密与兼容**：读取时自动识别 ASCII Armor 与二进制；兼容旧 `gpg` 产生的 v4/SEIPD v1
+  `.gpg` 文件。旧文件仍可用 gpg 2.4 解密；新文件用 `sq decrypt` 或兼容 RFC 9580 的工具
+  解密。gpg 2.4 不能解 v6 密钥、新 Argon2 消息或 AEAD 密码消息，不能用它验证这些新文件
+  （除非该文件按 v4 收件人格式生成）。
+- **签名**：仍由备份设置中的「签名」开关控制；私钥在导入时提供保护口令（未加密可留空），
+  签名按密钥版本使用 v4 或 v6 格式。
+
+## 界面图标
+
+Android 客户端的界面图标全部使用 [Mage Icons](https://mageicons.com/)（Apache-2.0，上游
+`https://github.com/Mage-Icons/mage-icons`，pinned commit
+`eef3df3c9690256e0c4a2170c335c83f004e236c`，`svg/stroke`）的 61 个图标：
+`android/app/src/main/res/drawable/mage_*.xml` 是由官方 SVG 转换来的 vector drawable，
+`android/app/src/main/java/com/pengstem/baidunetgo/ui/icons/MageIcons.kt` 是
+`@DrawableRes` 常量表（`MageIcons.X`，配 `painterResource`）。改图标时同时增改对应的
+`mage_*.xml` 与 `MageIcons.kt` 条目。许可证全文、逐图标来源与 SHA-256 见
+`android/app/src/main/assets/licenses/mage-icons/`（`License.txt`、`NOTICE.md`、`readme.md`）。
+
+## 历史文档
+
+`docs/course/` 是上游课程材料，保留作历史参考；其中提到的 MyGo 界面、`tools/release`、`tools/appicon` 等现在仍存在于仓库（Windows MyGo 桌面）。

@@ -1,0 +1,15 @@
+{
+  "name": "BaiduNetGo",
+  "identifier": "com.pengstem.baidunetgo",
+  "version": "0.16.1",
+  "out": "build",
+  "linux": {
+    "webview": false,
+    "command": ["baidunetgo"],
+    "comment": "百度网盘桌面客户端（社区修复版）",
+    "categories": ["Network"]
+  },
+  "macos": {
+    "entitlements": "entitlements.plist"
+  }
+}

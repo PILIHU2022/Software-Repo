@@ -6,12 +6,14 @@
 # It builds throwaway dist directories in a temporary directory (empty files
 # with the real installer names — the generator only reads names) and checks
 # the feed it writes:
-#   1. a full dist publishes both x86 platforms with release asset URLs, the
-#      --notes text and parseable JSON;
+#   1. a full dist (Linux Flutter tarball + Windows MyGo zip, desktop version
+#      VERSION.REVISION) publishes both x86 platforms with release asset URLs,
+#      the --notes text and parseable JSON;
 #   2. a dist with only the setup exe, or only the .deb, falls back to it;
 #   3. a requested platform without an installer fails the run and is named in
 #      the error;
-#   4. without --notes the notes are synthesized from build-info.txt;
+#   4. without --notes the notes are synthesized from build-info.txt, naming
+#      the full source and baidupcs and omitting fields the build did not record;
 #   5. the feed is 0644, ends with a newline, keeps its keys sorted and leaves
 #      no temporary file behind.
 #
@@ -47,9 +49,9 @@ ok() {
     echo "ok ${cases}: $*"
 }
 
-TAG="baidunetgo-desktop-0.8.4-abc1234"
 REPO="PILIHU2022/Software-Repo"
-VERSION="0.8.4"
+VERSION="0.16.1.17"
+TAG="baidunetgo-desktop-$VERSION-abc1234"
 ASSET_BASE="https://github.com/$REPO/releases/download/$TAG"
 RAW_FEED="https://raw.githubusercontent.com/$REPO/main/desktop/baidunetgo/update.json"
 
@@ -84,12 +86,12 @@ mode_of() {
 
 full="$TMP/dist-full"
 new_dist "$full" \
-    "baidunetgo-$VERSION-linux-amd64.tar.gz" \
+    "BaiduNetGo-$VERSION-linux-amd64.tar.gz" \
     "baidunetgo_${VERSION}_amd64.deb" \
     "BaiduNetGo-$VERSION-windows-amd64.zip" \
     "baidunetgo-setup-$VERSION-amd64.exe" \
     "build-info.txt"
-printf '%s\n' '# 0.8.4' '' '- 修复登录' >"$TMP/notes.md"
+printf '%s\n' '# 0.16.1.17' '' '- 修复登录' >"$TMP/notes.md"
 
 stdout="$(feed "$full" "$TMP/notes.md" "$TMP/full.json")"
 [[ "$stdout" == "feed: $RAW_FEED (2 platforms)" ]] \
@@ -98,11 +100,11 @@ stdout="$(feed "$full" "$TMP/notes.md" "$TMP/full.json")"
     || fail "the feed is not valid JSON"
 [[ "$(jq -r .version "$TMP/full.json")" == "$VERSION" ]] \
     || fail "version is '$(jq -r .version "$TMP/full.json")', expected $VERSION"
-[[ "$(jq -r '.url["linux-amd64"]' "$TMP/full.json")" == "$ASSET_BASE/baidunetgo-$VERSION-linux-amd64.tar.gz" ]] \
+[[ "$(jq -r '.url["linux-amd64"]' "$TMP/full.json")" == "$ASSET_BASE/BaiduNetGo-$VERSION-linux-amd64.tar.gz" ]] \
     || fail "wrong linux URL: $(jq -r '.url["linux-amd64"]' "$TMP/full.json")"
 [[ "$(jq -r '.url["windows-amd64"]' "$TMP/full.json")" == "$ASSET_BASE/BaiduNetGo-$VERSION-windows-amd64.zip" ]] \
     || fail "wrong windows URL: $(jq -r '.url["windows-amd64"]' "$TMP/full.json")"
-[[ "$(jq -r .notes "$TMP/full.json")" == "# 0.8.4
+[[ "$(jq -r .notes "$TMP/full.json")" == "# 0.16.1.17
 
 - 修复登录" ]] || fail "notes are not the --notes text: $(jq -r .notes "$TMP/full.json")"
 ok "a full dist publishes both platforms with the --notes text"
@@ -111,7 +113,7 @@ ok "a full dist publishes both platforms with the --notes text"
 
 exe_only="$TMP/dist-exe"
 new_dist "$exe_only" \
-    "baidunetgo-$VERSION-linux-amd64.tar.gz" \
+    "BaiduNetGo-$VERSION-linux-amd64.tar.gz" \
     "baidunetgo-setup-$VERSION-amd64.exe"
 feed "$exe_only" "" "$TMP/exe.json" >/dev/null
 [[ "$(jq -r '.url["windows-amd64"]' "$TMP/exe.json")" == "$ASSET_BASE/baidunetgo-setup-$VERSION-amd64.exe" ]] \
@@ -129,7 +131,7 @@ ok "a missing zip or tarball falls back to the setup exe and the .deb"
 # --- 3. a missing platform fails the run ------------------------------------
 
 linux_only="$TMP/dist-linux"
-new_dist "$linux_only" "baidunetgo-$VERSION-linux-amd64.tar.gz"
+new_dist "$linux_only" "BaiduNetGo-$VERSION-linux-amd64.tar.gz"
 if feed "$linux_only" "" "$TMP/missing.json" >"$TMP/missing.out" 2>"$TMP/missing.err"; then
     fail "a dist without a windows installer should fail"
 fi
@@ -142,21 +144,40 @@ ok "a requested platform without an installer fails and is named"
 
 meta="$TMP/dist-meta"
 new_dist "$meta" \
-    "baidunetgo-$VERSION-linux-amd64.tar.gz" \
+    "BaiduNetGo-$VERSION-linux-amd64.tar.gz" \
     "BaiduNetGo-$VERSION-windows-amd64.zip"
 {
+    echo "app=baidunetgo-mygo"
+    echo "project=BaiduNetGo Windows desktop"
+    echo "source=desktop/baidunetgo"
+    echo "source_commit=0123456789abcdef0123456789abcdef01234567"
+    echo "version_source=0.16.1"
+    echo "revision=17"
+    echo "desktop_version=$VERSION"
+    echo "version_name=$VERSION"
     echo "version=$VERSION"
-    echo "upstream_commit=0123456789abcdef0123456789abcdef01234567"
-    echo "patch_count=7"
+    echo "platforms=windows/amd64"
 } >"$meta/build-info.txt"
 feed "$meta" "" "$TMP/meta.json" >/dev/null
 notes="$(jq -r .notes "$TMP/meta.json")"
-[[ "$notes" == *"0123456"* ]] \
-    || fail "synthesized notes lack the short upstream commit: $notes"
-[[ "$notes" == *"7 个补丁"* ]] \
-    || fail "synthesized notes lack the patch count: $notes"
-[[ "$notes" == *"x86"* ]] \
-    || fail "synthesized notes lack the platform hint: $notes"
+expected="社区修复版（x86，完整源码），协议层使用 baidupcs，版本 0.16.1，修订 17，源码提交 0123456。"
+[[ "$notes" == "$expected" ]] \
+    || fail "synthesized notes are '$notes', expected '$expected'"
+
+partial="$TMP/dist-meta-partial"
+new_dist "$partial" \
+    "BaiduNetGo-$VERSION-linux-amd64.tar.gz" \
+    "BaiduNetGo-$VERSION-windows-amd64.zip"
+{
+    echo "app=baidunetgo-mygo"
+    echo "version_name=$VERSION"
+    echo "version=$VERSION"
+} >"$partial/build-info.txt"
+feed "$partial" "" "$TMP/partial.json" >/dev/null
+notes="$(jq -r .notes "$TMP/partial.json")"
+expected="社区修复版（x86，完整源码），协议层使用 baidupcs，版本 $VERSION。"
+[[ "$notes" == "$expected" ]] \
+    || fail "synthesized notes with missing fields are '$notes', expected '$expected'"
 ok "without --notes the notes come from build-info.txt"
 
 # --- 5. file format ---------------------------------------------------------

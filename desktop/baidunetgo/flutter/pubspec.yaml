@@ -1,0 +1,25 @@
+name: baidunetgo
+description: BaiduNetGo 的 Flutter 界面（桌面与 Android 共用），Go 核心在进程内提供 HTTP/JSON + SSE API。
+publish_to: 'none'
+version: 0.16.1+17
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Vendored so the project resolves without pub.dev (the build环境离线).
+  ffi:
+    path: third_party/ffi
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  # 真机上的 PDF/视频等只有 Android 才暴露的问题用 integration_test 跑
+  # （flutter test integration_test/... -d <serial>），见 docs/FLUTTER.md 第 8 节。
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

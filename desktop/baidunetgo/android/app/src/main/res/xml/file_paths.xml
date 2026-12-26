@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Pictures downloaded for an external viewer (see AppViewModel). -->
+    <cache-path name="netdisk_media" path="netdisk-media/" />
+    <!-- Update APKs downloaded by UpdateDialog and handed to the system
+         installer by ApkInstaller (cacheDir/updates/). -->
+    <cache-path name="updates" path="updates/" />
+</paths>

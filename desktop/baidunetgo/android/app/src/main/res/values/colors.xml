@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Accent blue taken from the desktop app. -->
+    <color name="ic_launcher_background">#FF2F6BFF</color>
+    <!-- Adaptive-icon backgrounds of the 启动图标 variants: solid colors that
+         match each art's edge (the fg bitmaps are full-bleed squares, so these
+         only ever show through the mask corner slivers). -->
+    <color name="ic_launcher_bg_classic">#FFFFFFFF</color>
+    <color name="ic_launcher_bg_intl">#FFF7FBFF</color>
+    <color name="ic_launcher_bg_svip">#FF0A0130</color>
+    <color name="ic_launcher_bg_op">#FFFFF5F7</color>
+    <color name="window_background">#FFFDFBFF</color>
+</resources>

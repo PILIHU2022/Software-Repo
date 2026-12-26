@@ -1,0 +1,8 @@
+analyzer:
+  errors:
+    unused_import: warning
+  exclude:
+    - third_party/**
+    - build/**
+    - android/**
+    - linux/**

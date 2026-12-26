@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Go core listens only on a random 127.0.0.1 port; the Kotlin client
+     talks plain HTTP to it (see goapi.BngApi). Allow cleartext for loopback
+     only; every other host keeps the platform default (HTTPS). -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

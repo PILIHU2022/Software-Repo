@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设置页：自动优化传输 / 网络测速（Go core /api/tune） -->
+
+    <string name="settings_auto_tune">自动优化传输</string>
+    <string name="settings_auto_tune_desc">测速后按实测结果自动选择下载线路、每个文件的连接数和预读；关闭时使用下方手动连接数</string>
+    <string name="settings_tune_title">网络测速</string>
+    <string name="settings_tune_best_host">最快节点 %1$s</string>
+    <string name="settings_tune_result">最快节点 %1$s · 约 %2$s · %3$s</string>
+    <string name="settings_tune_result_nohost">上次测速 约 %1$s · %2$s</string>
+    <string name="settings_tune_not_measured">尚未测速；测速会选出最快下载线路并自动应用</string>
+    <string name="settings_tune_running">正在测速：%1$s</string>
+    <string name="settings_tune_stage_prepare">准备中</string>
+    <string name="settings_tune_failed">上次测速失败：%1$s</string>
+    <string name="settings_tune_login_hint">登录后可测速；测速结果会自动应用到下载、上传、预览和流式播放</string>
+    <string name="settings_tune_config">当前生效：每个文件 %1$d 个连接 · 同时 %2$d 个文件 · 上传 %3$d 连接 · 请求块 %4$s · 预读 %5$d</string>
+    <string name="settings_tune_config_auto">自动优化已开启，连接数来自最近一次测速</string>
+    <string name="settings_tune_config_manual">手动连接数生效；测速仍会采用实测的线路、块大小与预读</string>
+    <string name="settings_tune_start">开始测速</string>
+    <string name="settings_tune_retest">重新测速</string>
+    <string name="settings_tune_running_button">测速中…</string>
+</resources>

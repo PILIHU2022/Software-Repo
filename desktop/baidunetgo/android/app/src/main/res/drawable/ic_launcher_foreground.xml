@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher foreground: a white cloud with a downward arrow (the "back up /
+     download" gesture of the desktop app). Drawn in code, no external assets. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Cloud: two circles plus a rounded body. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,43 A13,13 0 1,0 67,43 A13,13 0 1,0 41,43 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M55,32 A17,17 0 1,0 89,32 A17,17 0 1,0 55,32 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M28,43 L80,43 A8,8 0 0,1 88,51 L88,55 A8,8 0 0,1 80,63 L28,63 A8,8 0 0,1 20,55 L20,51 A8,8 0 0,1 28,43 Z" />
+
+    <!-- Downward arrow below the cloud, in the app's accent blue. -->
+    <path
+        android:fillColor="#FF2F6BFF"
+        android:pathData="M49,67 L59,67 L59,78 L69,78 L54,93 L39,78 L49,78 Z" />
+</vector>

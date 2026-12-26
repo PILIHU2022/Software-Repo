@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 传输 screen: live queue, task controls and the backup run controls. -->
+
+    <!-- Live queue overview -->
+    <string name="transfer_live_title">传输队列</string>
+    <string name="transfer_live_loading">正在读取传输队列…</string>
+    <string name="transfer_live_counts">下载中 %1$d · 上传中 %2$d · 排队 %3$d</string>
+    <string name="transfer_live_speed_down">下载 %1$s</string>
+    <string name="transfer_live_speed_up">上传 %1$s</string>
+    <string name="transfer_live_connecting">连接中…</string>
+    <string name="transfer_live_connections_down">下载 %1$d 连接 × %2$d 个</string>
+    <string name="transfer_live_connections_up">上传 %1$d 连接 × %2$d 个</string>
+    <string name="transfer_live_refresh_error">刷新失败：%1$s</string>
+    <string name="transfer_core_unavailable">无法连接本机核心</string>
+    <string name="transfer_core_unavailable_hint">Go 核心未运行或启动失败，暂时无法读取传输队列与备份状态。传输历史仍会显示在下方。</string>
+    <string name="transfer_clear_finished">清空已完成</string>
+
+    <!-- Task kinds and states (Go: queued / running / paused / done / failed) -->
+    <string name="transfer_kind_download">下载</string>
+    <string name="transfer_kind_upload">上传</string>
+    <string name="transfer_state_downloading">下载中</string>
+    <string name="transfer_state_uploading">上传中</string>
+    <string name="transfer_state_queued">排队中</string>
+    <string name="transfer_state_paused">已暂停</string>
+    <string name="transfer_retries">重试 %1$d 次</string>
+    <string name="transfer_progress_bytes">%1$s / %2$s</string>
+    <string name="transfer_progress_bytes_speed">%1$s / %2$s · %3$s</string>
+    <string name="transfer_path_local">本地：%1$s</string>
+    <string name="transfer_path_remote">远端：%1$s</string>
+
+    <!-- Remaining-time estimates -->
+    <string name="transfer_eta_under_minute">剩余不到 1 分钟</string>
+    <string name="transfer_eta_minutes">剩余 %1$d 分钟</string>
+    <string name="transfer_eta_hours">剩余 %1$d 小时</string>
+    <string name="transfer_eta_hours_minutes">剩余 %1$d 小时 %2$d 分</string>
+
+    <!-- Task list, filters and empty states -->
+    <string name="transfer_tasks_title">传输任务</string>
+    <string name="transfer_filter_all">全部</string>
+    <string name="transfer_filter_active">进行中</string>
+    <string name="transfer_filter_done">已完成</string>
+    <string name="transfer_filter_failed">失败</string>
+    <string name="transfer_filter_empty">没有符合条件的任务</string>
+    <string name="transfer_filter_empty_hint">切换上方分类查看其他任务</string>
+    <string name="transfer_queue_empty_hint">在文件页上传或下载，任务会出现在这里</string>
+    <string name="transfer_queue_empty_hint_backup">备份文件正在上传，见上方列表</string>
+    <string name="transfer_queue_empty_hint_backup_recent">备份刚处理过的文件见上方列表</string>
+    <string name="transfer_history_empty_hint">完成的备份会记录在这里</string>
+
+    <!-- Task buttons and action feedback -->
+    <string name="transfer_action_pause">暂停</string>
+    <string name="transfer_action_resume">继续</string>
+    <string name="transfer_action_retry">重试</string>
+    <string name="transfer_action_cancel">取消</string>
+    <string name="transfer_action_remove">移除</string>
+    <string name="transfer_action_cancel_upload">取消上传</string>
+    <string name="transfer_pause_all">全部暂停</string>
+    <string name="transfer_resume_all">全部继续</string>
+    <string name="transfer_notice_paused">已暂停任务</string>
+    <string name="transfer_notice_resumed">已继续任务</string>
+    <string name="transfer_notice_retried">已重试任务</string>
+    <string name="transfer_notice_cancelled">已取消任务</string>
+    <string name="transfer_notice_removed">已移除任务</string>
+    <string name="transfer_notice_pause_all">已暂停全部任务</string>
+    <string name="transfer_notice_resume_all">已继续全部任务</string>
+    <string name="transfer_notice_updated">已更新</string>
+
+    <!-- Backup run card -->
+    <string name="transfer_backup_status_running">备份进行中</string>
+    <string name="transfer_backup_status_paused">备份已暂停</string>
+    <string name="transfer_backup_pause">暂停备份</string>
+    <string name="transfer_backup_resume">继续备份</string>
+    <string name="transfer_backup_cancel">取消备份</string>
+    <string name="transfer_backup_cancel_title">取消备份？</string>
+    <string name="transfer_backup_cancel_message">正在进行的备份会停止；已经上传的文件会保留，下次备份可以继续。</string>
+    <string name="transfer_backup_cancel_confirm">停止备份</string>
+    <string name="transfer_backup_paused_hint">备份已暂停，已上传的文件不会重复</string>
+    <string name="transfer_backup_counts">%1$d 上传 · %2$d 跳过 · %3$d 失败</string>
+    <string name="transfer_backup_processed">已处理 %1$d / %2$d 个文件</string>
+    <string name="transfer_backup_remaining">剩余 %1$d 项</string>
+    <string name="transfer_backup_uploaded_bytes">已上传 %1$s</string>
+    <string name="transfer_backup_phase_elapsed">%1$s · 已 %2$d 秒</string>
+
+    <!-- Backup phases (Go: index / scan / hash / upload / compare / wait) -->
+    <string name="transfer_phase_index">读取云端目录</string>
+    <string name="transfer_phase_scan">遍历本机</string>
+    <string name="transfer_phase_hash">算本机 MD5</string>
+    <string name="transfer_phase_upload">上传中</string>
+    <string name="transfer_phase_compare">等待确认冲突</string>
+    <string name="transfer_phase_wait">等待你选择</string>
+
+    <!-- Backup file list (Go: hashing / uploading / skipped / failed / paused / canceled) -->
+    <string name="transfer_backup_files_uploading">备份正在上传 %1$d 个文件</string>
+    <string name="transfer_backup_files_recent">备份最近处理 %1$d 个文件</string>
+    <string name="transfer_backup_files_more">还有 %1$d 个文件</string>
+    <string name="transfer_file_hashing">比对中</string>
+    <string name="transfer_file_paused">已暂停</string>
+    <string name="transfer_file_skipped">已跳过</string>
+    <string name="transfer_file_failed">失败</string>
+    <string name="transfer_file_canceled">已取消</string>
+    <string name="transfer_notice_backup_paused">已暂停备份</string>
+    <string name="transfer_notice_backup_resumed">已继续备份</string>
+    <string name="transfer_notice_backup_cancelled">已取消备份</string>
+    <string name="transfer_notice_file_paused">已暂停该文件</string>
+    <string name="transfer_notice_file_resumed">已继续该文件</string>
+    <string name="transfer_notice_file_cancelled">已取消该文件</string>
+</resources>

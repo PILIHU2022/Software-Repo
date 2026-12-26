@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- In-app file previews: 文本 / 图片 / PDF / 音频 (see FilePreviewDialogs.kt). -->
+
+    <!-- Opening the preview: /api/preview can download text and PDFs first. -->
+    <string name="preview_loading">正在打开预览…</string>
+    <string name="preview_fetching">正在获取文件…</string>
+    <string name="preview_parsing">正在解析 PDF…</string>
+    <string name="preview_progress_detail">%1$s / %2$s · %3$s</string>
+    <string name="preview_load_failed_title">预览加载失败</string>
+    <string name="preview_failed">预览失败：%1$s</string>
+    <string name="preview_retry">重试</string>
+    <string name="preview_download">下载</string>
+    <string name="preview_core_unavailable_title">核心服务不可用</string>
+    <string name="preview_core_unavailable_hint">Go 核心没有运行，暂时无法预览文件</string>
+
+    <!-- Oversized / unsupported kinds -->
+    <string name="preview_too_large_title">文件太大，无法在应用内预览</string>
+    <string name="preview_too_large_hint">可以先下载到本机再打开</string>
+    <string name="preview_unsupported_title">这种文件不能预览</string>
+    <string name="preview_unsupported_hint">可以先下载到本机再打开</string>
+
+    <!-- Text -->
+    <string name="preview_text_empty">（空文件）</string>
+
+    <!-- Image -->
+    <string name="preview_image_loading">正在载入图片…</string>
+    <string name="preview_image_failed">图片载入失败</string>
+    <string name="preview_image_open_external">用其他应用打开</string>
+    <string name="preview_image_zoom_hint">双指缩放，双击放大</string>
+
+    <!-- Audio (Media3 ExoPlayer) -->
+    <string name="preview_audio_preparing">正在准备音频…</string>
+    <string name="preview_audio_buffering">正在缓冲…</string>
+    <string name="preview_audio_play">播放</string>
+    <string name="preview_audio_pause">暂停</string>
+    <string name="preview_audio_failed">播放失败：%1$s</string>
+
+    <!-- PDF (pages rendered by the Go core as PNG) -->
+    <string name="preview_pdf_loading">正在渲染 PDF…</string>
+    <string name="preview_pdf_failed_title">无法预览 PDF</string>
+    <string name="preview_pdf_empty">PDF 没有页面</string>
+    <string name="preview_pdf_page_indicator">第 %1$d / %2$d 页</string>
+    <string name="preview_pdf_page_loading">第 %1$d 页渲染中…</string>
+    <string name="preview_pdf_page_failed">第 %1$d 页渲染失败</string>
+    <string name="preview_pdf_page_desc">PDF 第 %1$d 页</string>
+</resources>

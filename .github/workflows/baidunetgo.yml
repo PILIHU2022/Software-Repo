@@ -1,63 +1,38 @@
 name: BaiduNetGo build
 
-# Watches github.com/pengstem/baidunetgo and rebuilds the patched app when its
-# main branch moves. BaiduNetGo has two halves built from the same patch queue
-# (desktop/baidunetgo/patches): the Go/MyGo desktop client (x86 installers,
-# GitHub Releases, the desktop update feed) and the Android client in the
-# queue's android/ directory (a signed APK published to the F-Droid repo, a
-# tagged Release and its own update feed fdroid/baidunetgo/update.json).
+# Builds BaiduNetGo directly from the complete source tree in
+# desktop/baidunetgo/. There is no upstream checkout, patch queue,
+# prepare/rebase step or watch window any more: a push touching the source
+# tree, a build script, a feed script or this workflow builds immediately, and
+# workflow_dispatch is the manual trigger.
 #
-# A successful desktop build also publishes the installers to a Release tagged
-# `baidunetgo-desktop-<version>-<short_sha>` (an explicit tag, never marked
-# `latest`: the repository may point `latest` at something else later) and
-# commits desktop/baidunetgo/update.json, the update feed the patched app
-# reads from Settings → Updates. The feed URL is compiled into the binary
-# (PATCHWORK_FEED_URL -> internal/updates.defaultFeed), so a released build
-# checks for its own updates with no configuration. The feed covers the two
-# x86 platforms only; the workflow artifact (90 days) is kept as the quick
-# grab, since a Release download is one click more.
+# Targets:
+#   - desktop: Linux from Flutter (scripts/build-baidunetgo-flutter.sh
+#     --linux-only) and Windows from MyGo (scripts/build-baidunetgo-mygo.sh
+#     --installer). Both use the four-segment desktop version VERSION.REVISION
+#     (0.16.1.17). The job publishes one Release with both assets and writes
+#     desktop/baidunetgo/update.json with linux-amd64 and windows-amd64 URLs.
+#   - android: the Kotlin/Compose client (scripts/build-baidunetgo-kotlin.sh),
+#     which builds the Go core (libbngcore.so) into jniLibs, runs Gradle
+#     :app:assembleRelease, signs and verifies the APK. It publishes the APK to
+#     a Release, the signed F-Droid repository and fdroid/baidunetgo/update.json.
 #
-# On Linux the build also packages the release for Arch Linux: an
-# archlinux:base-devel container runs makepkg on the inputs mygo wrote next to
-# the build, and the resulting baidunetgo-<version>-1-x86_64.pkg.tar.zst
-# (`sudo pacman -U <file>`) is uploaded to the same Release as an extra asset.
-# The feed keeps pointing linux downloads at the .tar.gz; the Arch package is a
-# convenience for pacman users, not a third feed platform. If makepkg fails,
-# the build fails without publishing.
+# Flutter Android is NOT built in CI. The Flutter builder still has its
+# Android parity mode for local checks, but CI uses --linux-only only.
 #
-# Cadence: every 10 days. GitHub crons cannot express "every 10 days" (a
-# `*/10` day-of-month rule fires on the 1st, 11th, 21st and 31st), so the
-# workflow runs daily and the check job returns early unless
-# .watch-state.json's `baidunetgo` timestamp is 10 days old. A scheduled run that
-# finishes (even with a fallback build) advances that timestamp; only a hard
-# failure leaves it in place, so the next daily run retries.
+# Version scheme: desktop/baidunetgo/VERSION and REVISION are maintained in
+# the source tree. Desktop = VERSION.REVISION (4 segments). Android =
+# VERSION.REVISION.<BUILD_SEQ> with versionCode =
+# ((MAJOR*1000 + MINOR*10 + PATCH)*100 + REVISION)*10000 + BUILD_SEQ, where
+# BUILD_SEQ = github.run_number. The Android scripts reject versions at or
+# below the last published Android versionCode (100097055) and desktop version
+# (0.10.0.97); see their headers for the full formula and limits.
 #
-# Trigger shape matches the Android app pipelines: a push touching
-# desktop/baidunetgo/** (or this workflow file) builds immediately, a daily
-# schedule builds only after the 10-day window and an upstream move, and a
-# manual dispatch always builds. A successful push/dispatch build also advances
-# the 10-day timestamp, so the next automatic build is at least 10 days later.
-#
-# The queue in desktop/baidunetgo/patches is replayed onto the upstream head
-# with `git am -3` (the exported-commit form of rebasing the authoring branch).
-# When it no longer applies, the build retries once on the last successful
-# upstream commit recorded in desktop/.build-state.json.
-#
-# x86 only: linux/amd64 and windows/amd64, cross-built on the x86 runner.
-#
-# The Android job builds the same patched tree's Flutter app (Go core as
-# libbngcore.so through c-shared + dart:ffi, UI in flutter/) with the SDK/JDK/
-# Flutter setup the other pipelines use, signs the APK with the patchwork
-# keystore (scripts/build-baidunetgo-flutter.sh), then
-# publishes it three ways: a Release tagged `baidunetgo-android-<version>-
-# <short_sha>`, the signed F-Droid repository (publish-fdroid.sh, same as
-# app-build.yml's publish job), and the in-app update feed
-# fdroid/baidunetgo/update.json — deployed by deploy-pages.yml, canonical at
-# https://software.sparkzh.top/baidunetgo/update.json, generated by
-# scripts/baidunetgo-android-feed.py. The APK is signed with the committed
-# patchwork test keystore (or PATCHWORK_KEYSTORE_BASE64 and friends, the same
-# secrets app-build.yml's Materialize keystore step reads); the dev.jks inside the
-# upstream tree is never used.
+# The former baidunetgo-flutter.yml is merged into this workflow: the `test`
+# job runs the Go, Flutter, version/feed and Kotlin tests, and the desktop and
+# android jobs upload their artifacts. There is no separate Flutter workflow
+# any more, so every CI build shares one github.run_number sequence and
+# nothing is published twice.
 
 on:
   push:
@@ -65,9 +40,15 @@ on:
       - main
     paths:
       - 'desktop/baidunetgo/**'
+      - 'scripts/build-baidunetgo-flutter.sh'
+      - 'scripts/build-baidunetgo-mygo.sh'
+      - 'scripts/build-baidunetgo-kotlin.sh'
+      - 'scripts/baidunetgo-feed.py'
+      - 'scripts/baidunetgo-android-feed.py'
+      - 'scripts/test-baidunetgo-version.sh'
+      - 'scripts/test-baidunetgo-feed.sh'
+      - 'scripts/test-baidunetgo-android-feed.sh'
       - '.github/workflows/baidunetgo.yml'
-  schedule:
-    - cron: '43 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -78,237 +59,366 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WATCH_INTERVAL_DAYS: '10'
+  # The Go scripts and the direct `go test` / `go build` commands use the
+  # workspace caches by default; pin them here so the explicit cache steps
+  # below cover both the test job and the Android/desktop build scripts.
+  GOCACHE: ${{ github.workspace }}/.cache/go-build
+  GOMODCACHE: ${{ github.workspace }}/.cache/go-mod
 
 jobs:
-  check:
-    name: Check upstream
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      due: ${{ steps.gate.outputs.due }}
-      changed: ${{ steps.check.outputs.changed }}
-      force: ${{ steps.check.outputs.force }}
-      build: ${{ steps.check.outputs.build }}
-      sha: ${{ steps.check.outputs.sha }}
-      short_sha: ${{ steps.check.outputs.short_sha }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-
-      - name: Respect the 10-day window
-        id: gate
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          # Same rule as the app pipelines: the state commits below push to
-          # main, so a manual dispatch from another branch must not run.
-          if [[ "${GITHUB_REF_NAME:-}" != "main" ]]; then
-            echo "::error::This pipeline only runs from main (got '${GITHUB_REF_NAME:-<unset>}')"
-            exit 1
-          fi
-          days="${WATCH_INTERVAL_DAYS:-10}"
-          due=true
-          if [[ "$EVENT" == "schedule" ]]; then
-            last="$(jq -r '.baidunetgo // empty' .watch-state.json 2>/dev/null || true)"
-            if [[ -n "$last" ]]; then
-              if last_epoch="$(date -u -d "$last" +%s 2>/dev/null)"; then
-                age=$(( $(date -u +%s) - last_epoch ))
-                if (( age < days * 86400 )); then
-                  due=false
-                  echo "::notice::Last BaiduNetGo watch was ${age}s ago; the next one is due in $(( days * 86400 - age ))s."
-                fi
-              else
-                echo "::warning::Unreadable timestamp '$last' in .watch-state.json; checking upstream anyway."
-              fi
-            fi
-          fi
-          echo "due=$due" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve the upstream head
-        id: check
-        if: steps.gate.outputs.due == 'true'
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          upstream_url="https://github.com/pengstem/baidunetgo.git"
-          sha=""
-          for attempt in 1 2 3; do
-            sha="$(git ls-remote "$upstream_url" refs/heads/main 2>/dev/null | awk 'NR == 1 { print $1 }' || true)"
-            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
-            echo "    ls-remote attempt ${attempt}/3 failed; retrying"
-            sleep $(( attempt * 5 ))
-          done
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Could not resolve $upstream_url main"; exit 1; }
-
-          previous="$(jq -r '.baidunetgo // empty' desktop/.build-state.json 2>/dev/null || true)"
-          changed=false
-          [[ "$sha" != "$previous" ]] && changed=true
-
-          # A push that touches desktop/baidunetgo/** is an explicit queue
-          # change, and a manual dispatch is an explicit request; both build
-          # immediately exactly like the other apps' pipelines, even when the
-          # upstream SHA has not moved.
-          force=false
-          if [[ "$EVENT" == "push" || "$EVENT" == "workflow_dispatch" ]]; then
-            force=true
-          fi
-          build=false
-          if [[ "$changed" == "true" || "$force" == "true" ]]; then
-            build=true
-          fi
-
-          echo "    upstream:  $sha"
-          echo "    last built: ${previous:-none}"
-          echo "    changed:   $changed"
-          echo "    force:     $force"
-          echo "    build:     $build"
-          {
-            echo "sha=$sha"
-            echo "short_sha=${sha:0:7}"
-            echo "changed=$changed"
-            echo "force=$force"
-            echo "build=$build"
-          } >> "$GITHUB_OUTPUT"
-
-  build:
-    name: Build x86
-    needs: check
-    if: needs.check.result == 'success' && needs.check.outputs.build == 'true'
+  test:
+    name: Test
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    outputs:
-      built_sha: ${{ steps.info.outputs.built_sha }}
-      fallback: ${{ steps.info.outputs.fallback }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      # Runs before setup-go so the Go version can be read from the patched
-      # tree's go.mod (upstream may move to a newer Go than the runner's).
-      - name: Fetch upstream and rebase the queue
-        run: ./scripts/build-baidunetgo.sh --prepare
+      # The feed steps below commit and push to main, so a manual dispatch
+      # from another branch must not publish. Push triggers are main-only.
+      - name: Refuse to publish from a non-main branch
+        if: github.ref_name != 'main'
+        run: |
+          echo "::error::This publishing workflow only runs from main (got '${{ github.ref_name }}')"
+          exit 1
 
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version-file: .cache/work/baidunetgo/go.mod
-          cache: true
-          cache-dependency-path: .cache/work/baidunetgo/go.sum
+          go-version-file: desktop/baidunetgo/go.mod
+          cache: false
 
-      - name: Install NSIS, for the Windows installers
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cache/go-build
+            .cache/go-mod
+          key: go-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/go.mod', 'desktop/baidunetgo/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Cache the Flutter pub packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
+
+      # 版本号决定无损更新能不能装上去（versionCode 必须一次比一次大），单独回归。
+      - name: Test the version scheme
+        run: ./scripts/test-baidunetgo-version.sh
+
+      - name: Test the feed generators
+        run: |
+          ./scripts/test-baidunetgo-feed.sh
+          ./scripts/test-baidunetgo-android-feed.sh
+
+      # 核心的行为由 Go 测试守住（假网盘端到端、挂载、冲突、撤销），界面由
+      # widget 测试守住（返回键、长按详情、视频页控件、冲突弹窗、工具条布局）。
+      # go build ./... 还要验证 MyGo 入口（main.go/app）能编译。
+      - name: Test the Go core
+        env:
+          # Workspace convention: Go build parallelism is fixed at 12 workers.
+          GOFLAGS: -p=12
+        run: |
+          cd desktop/baidunetgo
+          go vet ./internal/... ./cmd/...
+          go test ./internal/... ./cmd/...
+          go build ./...
+
+      - name: Test the Flutter UI
+        run: |
+          cd desktop/baidunetgo/flutter
+          flutter pub get --offline || flutter pub get
+          flutter test
+
+      # Mirror the Android job: the hosted ubuntu-24.04 image ships an Android
+      # SDK; verify it and install the packages the Kotlin app tests need.
+      - name: Verify Android SDK
+        run: |
+          set -euo pipefail
+          uname -a
+          java -version
+          echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK_ROOT=$SDK_ROOT"
+          if [[ ! -d "$SDK_ROOT" ]]; then
+            echo "::error::Android SDK directory not found: $SDK_ROOT"
+            ls -la /usr/local/lib/android 2>/dev/null || true
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            shopt -s nullglob
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager "$SDK_ROOT"/cmdline-tools/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                echo "Adding $(dirname "$candidate") to PATH"
+                echo "$(dirname "$candidate")" >> "$GITHUB_PATH"
+                export PATH="$(dirname "$candidate"):$PATH"
+                break
+              fi
+            done
+            shopt -u nullglob
+          fi
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            ls -la "$SDK_ROOT" || true
+            exit 1
+          fi
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager --version
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          packages=(
+            "platform-tools"
+            "build-tools;36.0.0"
+            "build-tools;37.0.0"
+            "platforms;android-37.0"
+          )
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          if ! sdkmanager --install "${packages[@]}"; then
+            echo "Stable channel failed; retrying with --channel=3 (preview packages)"
+            sdkmanager --channel=3 --install "${packages[@]}"
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+
+      - name: Test the Kotlin app
+        run: |
+          cd desktop/baidunetgo/android
+          ./gradlew :app:testDebugUnitTest --max-workers=12
+
+  desktop:
+    name: Build desktop
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      source_commit: ${{ steps.info.outputs.source_commit }}
+      linux_archive: ${{ steps.info.outputs.linux_archive }}
+      windows_zip: ${{ steps.info.outputs.windows_zip }}
+      windows_setup: ${{ steps.info.outputs.windows_setup }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install the desktop toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nsis
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            nsis zip
 
-      - name: Build linux/amd64 and windows/amd64
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/baidunetgo/go.mod
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cache/go-build
+            .cache/go-mod
+          key: go-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/go.mod', 'desktop/baidunetgo/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Cache the Flutter pub packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
+
+      # --linux-only skips the Flutter Android APK (and the Android SDK /
+      # keystore); the Android job below builds the Kotlin APK separately.
+      # The Linux bundle is BaiduNetGo-<VERSION.REVISION>-linux-amd64.tar.gz
+      # plus build-info.txt in BNG_LINUX_OUT.
+      - name: Build the Linux desktop bundle
         env:
-          PATCHWORK_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
-        run: ./scripts/build-baidunetgo.sh --build --out "$RUNNER_TEMP/dist"
+          BNG_LINUX_OUT: ${{ runner.temp }}/dist-linux
+          BNG_DESKTOP_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
+        run: ./scripts/build-baidunetgo-flutter.sh --linux-only
 
-      # The runner has docker but no pacman/makepkg: the script pulls
-      # archlinux:base-devel, maps the runner uid/gid into it and runs makepkg
-      # there. The package lands in $RUNNER_TEMP/dist, so the Release and the
-      # workflow artifact pick it up with the other installers.
-      - name: Build the Arch Linux package
-        timeout-minutes: 15
-        run: ./scripts/build-baidunetgo-arch.sh --dist "$RUNNER_TEMP/dist"
+      # The Windows MyGo build uses the four-segment desktop version. The
+      # builder passes -version to `go tool mygo build` and, with
+      # BNG_DESKTOP_FEED_URL, embeds the default feed in the Go core (read by
+      # the Flutter Linux client and the core API). The Windows MyGo UI checks
+      # updates through MyGo's own signed updater, which mygo.json leaves
+      # unconfigured; Windows updates are manual from the release/feed. The
+      # next step proves the -X symbol really landed in the executable (-X
+      # ignores a missing symbol silently).
+      - name: Build the Windows MyGo package
+        env:
+          BAIDUNETGO_MYGO_BUILD_DIR: ${{ runner.temp }}/mygo-build
+          BNG_DESKTOP_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
+        run: ./scripts/build-baidunetgo-mygo.sh --out "$RUNNER_TEMP/dist-windows" --installer
+
+      - name: Verify the Windows update feed is linked
+        env:
+          BAIDUNETGO_MYGO_BUILD_DIR: ${{ runner.temp }}/mygo-build
+          FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
+        run: |
+          set -euo pipefail
+          exe="$BAIDUNETGO_MYGO_BUILD_DIR/windows-amd64/BaiduNetGo.exe"
+          [[ -f "$exe" ]] || { echo "::error::Windows executable missing: $exe"; exit 1; }
+          if ! grep -qaF -- "$FEED_URL" "$exe"; then
+            echo "::error::the default update feed '$FEED_URL' is not linked into $exe"
+            exit 1
+          fi
+          echo "::notice::Windows default update feed verified: $FEED_URL"
 
       - name: Read the build info
         id: info
         run: |
           set -euo pipefail
-          info="$RUNNER_TEMP/dist/build-info.txt"
-          [[ -f "$info" ]] || { echo "::error::build-info.txt missing"; exit 1; }
-          built_sha="$(sed -n 's/^upstream_commit=//p' "$info" | head -n 1)"
-          fallback="$(sed -n 's/^upstream_fallback=//p' "$info" | head -n 1)"
-          version="$(sed -n 's/^version=//p' "$info" | head -n 1)"
-          arch_pkg="$(sed -n 's/^file=\(.*\.pkg\.tar\.zst\) size=.*/\1/p' \
-            "$info" | head -n 1)"
+          linux_info="$RUNNER_TEMP/dist-linux/build-info.txt"
+          win_info="$RUNNER_TEMP/dist-windows/build-info.txt"
+          [[ -f "$linux_info" ]] || { echo "::error::Linux build-info.txt missing"; exit 1; }
+          [[ -f "$win_info" ]] || { echo "::error::Windows build-info.txt missing"; exit 1; }
+          version="$(sed -n 's/^version=//p' "$linux_info" | head -n 1)"
+          source_commit="$(sed -n 's/^source_commit=//p' "$linux_info" | head -n 1)"
+          linux_archive="$(sed -n 's/^linux_archive=//p' "$linux_info" | head -n 1)"
+          windows_version="$(sed -n 's/^version=//p' "$win_info" | head -n 1)"
+          windows_zip="$(sed -n 's/^file=\([^ ]*windows-amd64\.zip\) .*/\1/p' "$win_info" | head -n 1)"
+          windows_setup="$(sed -n 's/^file=\([^ ]*-setup-[^ ]*\.exe\) .*/\1/p' "$win_info" | head -n 1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::desktop version '$version' is not 4 segments"; exit 1; }
+          [[ "$version" == "$windows_version" ]] \
+            || { echo "::error::Linux version '$version' != Windows version '$windows_version'"; exit 1; }
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::bad source_commit '$source_commit'"; exit 1; }
+          [[ -n "$linux_archive" && -f "$RUNNER_TEMP/dist-linux/$linux_archive" ]] \
+            || { echo "::error::Linux archive missing: '$linux_archive'"; exit 1; }
+          [[ -n "$windows_zip" && -f "$RUNNER_TEMP/dist-windows/$windows_zip" ]] \
+            || { echo "::error::Windows zip missing: '$windows_zip'"; exit 1; }
+          [[ -n "$windows_setup" && -f "$RUNNER_TEMP/dist-windows/$windows_setup" ]] \
+            || { echo "::error::Windows NSIS installer missing: '$windows_setup'"; exit 1; }
           {
-            echo "built_sha=$built_sha"
-            echo "fallback=$fallback"
             echo "version=$version"
+            echo "source_commit=$source_commit"
+            echo "short_sha=${source_commit:0:7}"
+            echo "linux_archive=$linux_archive"
+            echo "windows_zip=$windows_zip"
+            echo "windows_setup=$windows_setup"
           } >> "$GITHUB_OUTPUT"
           {
-            echo '### BaiduNetGo x86 build'
+            echo '### BaiduNetGo desktop build'
             echo ''
-            echo "- upstream head: \`${{ needs.check.outputs.sha }}\`"
-            echo "- built commit: \`$built_sha\` (fallback: ${fallback:-0})"
-            echo "- version: ${version:-unknown}"
-            echo "- Arch Linux package: \`${arch_pkg:-none}\` (\`pacman -U\`)"
-            echo ''
-            echo '| file | size |'
-            echo '| --- | --- |'
-            find "$RUNNER_TEMP/dist" -maxdepth 1 -type f ! -name build-info.txt -printf '| %f | %s B |\n' | sort
+            echo "- source commit: \`$source_commit\`"
+            echo "- version: ${version}"
+            echo "- Linux archive: \`${linux_archive}\`"
+            echo "- Windows zip: \`${windows_zip}\`"
+            echo "- Windows NSIS installer: \`${windows_setup}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Test the feed generator
-        run: ./scripts/test-baidunetgo-feed.sh
-
-      - name: Upload the x86 installers
+      - name: Upload the Linux desktop artifact
         uses: actions/upload-artifact@v7
         with:
-          name: baidunetgo-x86-${{ needs.check.outputs.short_sha }}
-          path: ${{ runner.temp }}/dist
+          name: baidunetgo-linux-${{ steps.info.outputs.short_sha }}
+          path: ${{ runner.temp }}/dist-linux
           if-no-files-found: error
 
-      - name: Publish the installers
+      - name: Upload the Windows desktop artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: baidunetgo-windows-${{ steps.info.outputs.short_sha }}
+          path: ${{ runner.temp }}/dist-windows
+          if-no-files-found: error
+
+      # One directory for the release and the feed: both desktop assets, the
+      # Windows installer, and the two build-info files (the feed reads
+      # build-info.txt; build-info-windows.txt is metadata only).
+      - name: Stage the desktop release assets
+        env:
+          LINUX_ARCHIVE: ${{ steps.info.outputs.linux_archive }}
+          WINDOWS_ZIP: ${{ steps.info.outputs.windows_zip }}
+          WINDOWS_SETUP: ${{ steps.info.outputs.windows_setup }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/dist-desktop"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp "$RUNNER_TEMP/dist-linux/$LINUX_ARCHIVE" "$stage/"
+          cp "$RUNNER_TEMP/dist-linux/build-info.txt" "$stage/build-info.txt"
+          cp "$RUNNER_TEMP/dist-windows/$WINDOWS_ZIP" "$stage/"
+          cp "$RUNNER_TEMP/dist-windows/$WINDOWS_SETUP" "$stage/"
+          cp "$RUNNER_TEMP/dist-windows/build-info.txt" "$stage/build-info-windows.txt"
+          ls -la "$stage"
+
+      - name: Publish the desktop release
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           VERSION: ${{ steps.info.outputs.version }}
-          BUILT_SHA: ${{ steps.info.outputs.built_sha }}
-          UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+          SHORT_SHA: ${{ steps.info.outputs.short_sha }}
         run: |
           set -euo pipefail
           [[ -n "$VERSION" ]] || { echo "::error::no version in build-info.txt"; exit 1; }
-          SHORT_SHA="${BUILT_SHA:0:7}"
-          [[ "$SHORT_SHA" =~ ^[0-9a-f]{7}$ ]] || { echo "::error::bad built commit '$BUILT_SHA'"; exit 1; }
           TAG="baidunetgo-desktop-${VERSION}-${SHORT_SHA}"
-          NOTES="$RUNNER_TEMP/feed-notes.md"
-          patch_count="$(sed -n 's/^patch_count=//p' "$RUNNER_TEMP/dist/build-info.txt" | head -n 1)"
-          fallback="$(sed -n 's/^upstream_fallback=//p' "$RUNNER_TEMP/dist/build-info.txt" | head -n 1)"
+          NOTES="$RUNNER_TEMP/desktop-notes.md"
           {
-            echo "社区修复版（x86），基于上游 ${SHORT_SHA}，含 ${patch_count:-若干} 个补丁。"
-            if [[ "${fallback:-0}" == "1" ]]; then
-              echo ''
-              echo "补丁队列没能应用到上游最新的 ${UPSTREAM_SHA}，这一版基于上次成功构建的提交，下一轮会重试新的上游。"
-            fi
+            echo "社区修复版（Linux Flutter + Windows MyGo 桌面，完整源码），协议层使用 baidupcs，版本 ${VERSION}，源码提交 ${SHORT_SHA}。"
+            echo ''
+            echo "包含 Linux amd64 tar.gz、Windows amd64 便携 zip 与 NSIS 安装包。"
           } > "$NOTES"
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "::notice::Release $TAG already exists; replacing its assets"
           else
             gh release create "$TAG" --repo "$REPO" \
-              --title "BaiduNetGo $VERSION (x86)" \
+              --title "BaiduNetGo $VERSION (desktop)" \
               --notes-file "$NOTES" \
               --latest=false
           fi
 
-          files=()
-          for file in "$RUNNER_TEMP/dist"/*; do
-            [[ -f "$file" ]] || continue
-            [[ "$(basename "$file")" == "build-info.txt" ]] && continue
-            files+=("$file")
-          done
-          (( ${#files[@]} > 0 )) || { echo "::error::no installers in $RUNNER_TEMP/dist"; exit 1; }
-          gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber \
-            || { echo "::error::could not upload the installers to release $TAG"; exit 1; }
+          gh release upload "$TAG" "$RUNNER_TEMP/dist-desktop"/* \
+            --repo "$REPO" --clobber \
+            || { echo "::error::could not upload the desktop assets to release $TAG"; exit 1; }
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "::notice::Published ${#files[@]} assets to release $TAG"
+          echo "::notice::Published the Linux and Windows desktop assets to release $TAG"
 
       # The feed must be committed only after the release assets exist: its
-      # platform URLs point straight at the tag uploaded above.
-      - name: Write the update feed
+      # linux-amd64 and windows-amd64 URLs point straight at the tag uploaded
+      # above.
+      - name: Write the desktop update feed
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -319,15 +429,16 @@ jobs:
           [[ -n "$TAG" ]] || { echo "::error::no release tag from the publish step"; exit 1; }
           feed="desktop/baidunetgo/update.json"
           python3 scripts/baidunetgo-feed.py \
-            --dist "$RUNNER_TEMP/dist" \
+            --dist "$RUNNER_TEMP/dist-desktop" \
             --tag "$TAG" \
             --version "$VERSION" \
             --repo "$REPO" \
-            --notes "$RUNNER_TEMP/feed-notes.md" \
-            --out "$feed" | tee "$RUNNER_TEMP/feed.log"
+            --platforms linux/amd64,windows/amd64 \
+            --notes "$RUNNER_TEMP/desktop-notes.md" \
+            --out "$feed" | tee "$RUNNER_TEMP/desktop-feed.log"
           {
             echo ''
-            echo "- update feed: https://raw.githubusercontent.com/${REPO}/main/${feed}"
+            echo "- desktop update feed: https://raw.githubusercontent.com/${REPO}/main/${feed}"
             echo "- release: https://github.com/${REPO}/releases/tag/${TAG}"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -338,43 +449,32 @@ jobs:
             echo "Feed unchanged; nothing to commit"
             exit 0
           fi
-          git commit -m "Publish the BaiduNetGo update feed [skip ci]"
+          git commit -m "Publish the BaiduNetGo desktop update feed [skip ci]"
           for attempt in 1 2 3; do
             if git pull --rebase origin main \
                && git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" HEAD:main; then
-              echo "::notice::Update feed pushed"
+              echo "::notice::Desktop update feed pushed"
               exit 0
             fi
             echo "    push attempt ${attempt}/3 failed; retrying"
             sleep $(( attempt * 5 ))
           done
-          echo "::warning title=Feed commit failed::Could not push ${feed} (often HTTP 403: set Settings -> Actions -> General -> Workflow permissions to 'Read and write permissions')."
+          echo "::warning title=Desktop feed commit failed::Could not push ${feed} (often HTTP 403: set Settings -> Actions -> General -> Workflow permissions to 'Read and write permissions')."
 
   android:
     name: Build Android
-    needs: check
-    # Same window and same queue replay as the desktop job: one 10-day check
-    # covers both halves of the app (they share desktop/baidunetgo/patches).
-    if: needs.check.result == 'success' && needs.check.outputs.build == 'true'
+    needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     outputs:
-      built_sha: ${{ steps.info.outputs.built_sha }}
-      fallback: ${{ steps.info.outputs.fallback }}
       version_code: ${{ steps.info.outputs.version_code }}
       version_name: ${{ steps.info.outputs.version_name }}
+      source_commit: ${{ steps.info.outputs.source_commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
-
-      # Same replay as the desktop job's prepare: mirror upstream, check out
-      # the head, `git am -3` the queue over it (with the one-shot fallback).
-      # The prepared tree in .cache/work/baidunetgo is what both build
-      # scripts consume, so desktop and Android come from one patched commit.
-      - name: Fetch upstream and rebase the queue
-        run: ./scripts/build-baidunetgo.sh --prepare
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -382,19 +482,24 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # The Go core is cross-compiled into libbngcore.so by the tree's own
-      # tools/build-bngcore-android.sh, and Flutter builds the APK around it.
+      # The Kotlin builder cross-compiles the Go core into
+      # android/app/src/main/jniLibs/<abi>/libbngcore.so with the tree's own
+      # tools/build-bngcore-android.sh, then Gradle packages it.
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version-file: desktop/baidunetgo/go.mod
           cache: false
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
         with:
-          channel: stable
-          cache: true
+          path: |
+            .cache/go-build
+            .cache/go-mod
+          key: go-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/go.mod', 'desktop/baidunetgo/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
 
       # Mirror app-build.yml: the hosted ubuntu-24.04 image already ships the
       # Android SDK; verify the preinstalled SDK and put sdkmanager on PATH.
@@ -434,16 +539,23 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           sdkmanager --version
 
-      # The Flutter app compiles against SDK 36 and pins NDK 28.0.13004108
-      # (flutter/android/app/build.gradle.kts), which the c-shared build of the
-      # Go core also uses; install exactly those.
+      # The Kotlin project compiles against platform 37.0 (compileSdk = 37)
+      # and needs build-tools for apksigner/aapt2/zipalign; the Go core build
+      # pins NDK 28.0.13004108.
+      - name: Cache the Android NDK
+        uses: actions/cache@v6
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.0.13004108
+          key: ndk-28.0.13004108-${{ runner.os }}
+
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
           packages=(
             "platform-tools"
-            "build-tools;36.1.0"
-            "platforms;android-36"
+            "build-tools;36.0.0"
+            "build-tools;37.0.0"
+            "platforms;android-37.0"
             "ndk;28.0.13004108"
           )
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
@@ -460,7 +572,8 @@ jobs:
       # Same keystore handling as app-build.yml: the committed patchwork test
       # keystore by default, or the PATCHWORK_KEYSTORE_BASE64 family of
       # secrets when the owner configured them. The dev.jks inside the
-      # upstream android/ tree is a development-only key and is never used.
+      # source tree's android/ directory is a development-only key and is
+      # never used.
       - name: Materialize keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.PATCHWORK_KEYSTORE_BASE64 }}
@@ -482,17 +595,15 @@ jobs:
             echo "PATCHWORK_KEY_PASSWORD=${INPUT_KEY_PASSWORD:-patchwork123}"
           } >> "$GITHUB_ENV"
 
-      # 版本号写成 versionCode = 队列基础号 × 1000 + 构建序号：基础号仍是
-      # upstream × 100 + 补丁数（别的应用和 feed 的约定不变），低三位是构建
-      # 序号，所以同一条队列重跑一次也一定比上次大。然后交叉编译 Go 核心到
-      # jniLibs、`flutter build apk --release`，再用 apksigner 签名并校验
-      # 包名/版本（方案与无损更新见 docs/FLUTTER.md 第 9 节）。
-      # BNG_BUILD_NUMBER 用 github.run_number：同一个 run 里所有 job 共用同一个
-      # 序号，换了 run 一定更大；脚本漏传会在 CI 里直接报错。
-      - name: Build and sign the Flutter APK
+      # 版本号 = ((VERSION_PART * 100 + REVISION) * 10000 + github.run_number)，
+      # versionName = VERSION.REVISION.<run_number>；详见
+      # scripts/build-baidunetgo-kotlin.sh 头部。脚本会拒绝低于已发布版本的
+      # 版本号并在溢出时直接失败。BNG_BUILD_NUMBER 漏传在 CI 里也会直接报错。
+      - name: Build and sign the Kotlin APK
         env:
           BNG_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./scripts/build-baidunetgo-flutter.sh --out "$RUNNER_TEMP/dist-android"
+          BNG_ANDROID_FEED_URL: https://software.sparkzh.top/baidunetgo/update.json
+        run: ./scripts/build-baidunetgo-kotlin.sh --out "$RUNNER_TEMP/dist-android"
 
       - name: Read the build info
         id: info
@@ -500,14 +611,16 @@ jobs:
           set -euo pipefail
           info="$RUNNER_TEMP/dist-android/build-info.txt"
           [[ -f "$info" ]] || { echo "::error::build-info.txt missing"; exit 1; }
-          built_sha="$(sed -n 's/^upstream_commit=//p' "$info" | head -n 1)"
-          fallback="$(sed -n 's/^upstream_fallback=//p' "$info" | head -n 1)"
+          source_commit="$(sed -n 's/^source_commit=//p' "$info" | head -n 1)"
           version_code="$(sed -n 's/^version_code=//p' "$info" | head -n 1)"
           version_name="$(sed -n 's/^version_name=//p' "$info" | head -n 1)"
           apk_name="$(sed -n 's/^apk=//p' "$info" | head -n 1)"
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad source_commit '$source_commit'"; exit 1; }
+          [[ -n "$version_code" && -n "$version_name" && -n "$apk_name" ]] \
+            || { echo "::error::build-info.txt is missing version_code/version_name/apk"; exit 1; }
           {
-            echo "built_sha=$built_sha"
-            echo "fallback=$fallback"
+            echo "source_commit=$source_commit"
+            echo "short_sha=${source_commit:0:7}"
             echo "version_code=$version_code"
             echo "version_name=$version_name"
             echo "apk_name=$apk_name"
@@ -515,19 +628,15 @@ jobs:
           {
             echo '### BaiduNetGo Android build'
             echo ''
-            echo "- upstream head: \`${{ needs.check.outputs.sha }}\`"
-            echo "- built commit: \`$built_sha\` (fallback: ${fallback:-0})"
+            echo "- source commit: \`$source_commit\`"
             echo "- versionCode: $version_code, versionName: $version_name"
             echo "- APK: \`$apk_name\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Test the feed generator
-        run: ./scripts/test-baidunetgo-android-feed.sh
-
       - name: Upload the APK
         uses: actions/upload-artifact@v7
         with:
-          name: baidunetgo-android-${{ needs.check.outputs.short_sha }}
+          name: baidunetgo-android-${{ steps.info.outputs.short_sha }}
           path: ${{ runner.temp }}/dist-android
           if-no-files-found: error
 
@@ -538,23 +647,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           VERSION_NAME: ${{ steps.info.outputs.version_name }}
-          BUILT_SHA: ${{ steps.info.outputs.built_sha }}
-          UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+          SHORT_SHA: ${{ steps.info.outputs.short_sha }}
         run: |
           set -euo pipefail
           [[ -n "$VERSION_NAME" ]] || { echo "::error::no version_name in build-info.txt"; exit 1; }
-          SHORT_SHA="${BUILT_SHA:0:7}"
-          [[ "$SHORT_SHA" =~ ^[0-9a-f]{7}$ ]] || { echo "::error::bad built commit '$BUILT_SHA'"; exit 1; }
           TAG="baidunetgo-android-${VERSION_NAME}-${SHORT_SHA}"
           NOTES="$RUNNER_TEMP/android-release-notes.md"
-          patch_count="$(sed -n 's/^patch_count=//p' "$RUNNER_TEMP/dist-android/build-info.txt" | head -n 1)"
-          fallback="$(sed -n 's/^upstream_fallback=//p' "$RUNNER_TEMP/dist-android/build-info.txt" | head -n 1)"
           {
-            echo "社区修复版（Android），基于上游 ${SHORT_SHA}，含 ${patch_count:-若干} 个补丁。"
-            if [[ "${fallback:-0}" == "1" ]]; then
-              echo ''
-              echo "补丁队列没能应用到上游最新的 ${UPSTREAM_SHA}，这一版基于上次成功构建的提交，下一轮会重试新的上游。"
-            fi
+            echo "社区修复版（Android Kotlin/Compose，完整源码，Go 核心 libbngcore.so），协议层使用 baidupcs，版本 ${VERSION_NAME}，源码提交 ${SHORT_SHA}。"
           } > "$NOTES"
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
@@ -587,18 +687,14 @@ jobs:
 
       - name: Publish to the F-Droid repository
         env:
-          BUILT_SHA: ${{ steps.info.outputs.built_sha }}
-          FALLBACK: ${{ steps.info.outputs.fallback }}
+          SOURCE_COMMIT: ${{ steps.info.outputs.source_commit }}
         run: |
           set -euo pipefail
-          # A fallback build is published but must not mark the head as
-          # successfully built — the same rule app-build.yml's publish job
-          # applies to the other Android apps.
           state='{}'
-          if [[ "${FALLBACK:-0}" != "1" && "$BUILT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            state="$(jq -cn --arg sha "$BUILT_SHA" '{"baidunetgo-android": $sha}')"
+          if [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            state="$(jq -cn --arg sha "$SOURCE_COMMIT" '{"baidunetgo-android": $sha}')"
           else
-            echo "::warning title=Fallback build::The Android APK was built from ${BUILT_SHA:-an older upstream commit}; not recording it in fdroid/.build-state.json"
+            echo "::warning title=Missing source commit::The APK was built without a usable source commit; not recording it in fdroid/.build-state.json"
           fi
           ./scripts/publish-fdroid.sh --apk-dir "$RUNNER_TEMP/dist-android" --state-json "$state"
 
@@ -644,75 +740,3 @@ jobs:
             sleep $(( attempt * 5 ))
           done
           echo "::warning title=Android feed commit failed::Could not push ${feed} (often HTTP 403: set Settings -> Actions -> General -> Workflow permissions to 'Read and write permissions')."
-
-  record:
-    name: Record the watch time
-    needs: [check, build, android]
-    # Advance the window after a successful build (schedule, push or a
-    # dispatch), or after a scheduled check that found nothing to build.
-    # A failed build leaves the timestamp alone, so the next daily run retries
-    # instead of waiting 10 days. A successful push/dispatch build also advances
-    # it, so the next automatic build is at least 10 days later.
-    if: >-
-      always() &&
-      needs.check.result == 'success' &&
-      needs.check.outputs.due == 'true' &&
-      (
-        (github.event_name == 'schedule' && needs.check.outputs.build != 'true') ||
-        (needs.check.outputs.build == 'true' &&
-         needs.build.result == 'success' &&
-         needs.android.result == 'success')
-      )
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-
-      - name: Update the state files
-        env:
-          CHANGED: ${{ needs.check.outputs.changed }}
-          BUILT_SHA: ${{ needs.build.outputs.built_sha }}
-          FALLBACK: ${{ needs.build.outputs.fallback }}
-        run: |
-          set -euo pipefail
-          now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          tmp="$(mktemp)"
-          jq --arg t "$now" '. + {baidunetgo: $t}' .watch-state.json >"$tmp"
-          mv "$tmp" .watch-state.json
-          # A fallback was built from an older commit: keep the recorded head so
-          # the next window retries the real upstream change.
-          if [[ "$CHANGED" == "true" && "$BUILT_SHA" =~ ^[0-9a-f]{40}$ && "${FALLBACK:-0}" != "1" ]]; then
-            tmp="$(mktemp)"
-            jq --arg app baidunetgo --arg sha "$BUILT_SHA" '.[$app] = $sha' desktop/.build-state.json >"$tmp"
-            mv "$tmp" desktop/.build-state.json
-          fi
-          git diff -- .watch-state.json desktop/.build-state.json
-
-      - name: Commit the state
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          git config user.name "DeepSeek Harness"
-          git config user.email "noreply@deepseek.com"
-          git add .watch-state.json desktop/.build-state.json
-          if git diff --cached --quiet; then
-            echo "No state change to commit"
-            exit 0
-          fi
-          git commit -m "Record the BaiduNetGo watch [skip ci]"
-          for attempt in 1 2 3; do
-            if git pull --rebase origin main \
-               && git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" HEAD:main; then
-              echo "::notice::State pushed"
-              exit 0
-            fi
-            echo "    push attempt ${attempt}/3 failed; retrying"
-            sleep $(( attempt * 5 ))
-          done
-          echo "::warning title=State commit failed::Could not push .watch-state.json / desktop/.build-state.json (often HTTP 403: set Settings -> Actions -> General -> Workflow permissions to 'Read and write permissions')."

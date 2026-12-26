@@ -15,9 +15,12 @@ app's updater is built against exactly this document shape:
      "fdroid": "https://software.sparkzh.top/repo?p=com.pengstem.baidunetgo"}
 
 --dist is the build output directory; the build-info.txt inside it (written by
-scripts/build-baidunetgo-android.sh) supplies version_code, version_name and
-the APK file name. The APK URL defaults to that file's asset on the GitHub
-release --tag, the same convention the desktop feed uses for its installers.
+scripts/build-baidunetgo-kotlin.sh from the full desktop/baidunetgo source
+tree) supplies version_code, version_name, the APK file name and the
+source_commit/version_source/revision fields used for the synthesized notes.
+The APK URL defaults to that file's asset on the GitHub release --tag, the
+same convention the desktop feed uses for its installers. Old upstream_commit
+and patch_count fields are no longer written and are ignored if present.
 --out defaults to fdroid/baidunetgo/update.json, which deploy-pages.yml
 publishes alongside the F-Droid repository: the canonical feed URL is
 https://software.sparkzh.top/baidunetgo/update.json.
@@ -85,13 +88,21 @@ def synthesized_notes(fields: dict[str, str]) -> str:
     an older build may not record one of the fields, so missing pieces drop
     out of the sentence instead of failing the feed.
     """
-    parts = ["社区修复版（Android）"]
-    commit = fields.get("upstream_commit", "")
+    parts = ["社区修复版（Android，完整源码）", "协议层使用 baidupcs"]
+    version = (
+        fields.get("version_source")
+        or fields.get("version_name")
+        or fields.get("version")
+        or ""
+    )
+    if version:
+        parts.append(f"版本 {version}")
+    revision = fields.get("revision", "")
+    if revision:
+        parts.append(f"修订 {revision}")
+    commit = fields.get("source_commit", "")
     if commit:
-        parts.append(f"基于上游 {commit[:7]}")
-    patch_count = fields.get("patch_count", "")
-    if patch_count:
-        parts.append(f"含 {patch_count} 个补丁")
+        parts.append(f"源码提交 {commit[:7]}")
     return "，".join(parts) + "。"
 
 

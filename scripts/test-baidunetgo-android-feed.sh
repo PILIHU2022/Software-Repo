@@ -8,7 +8,8 @@
 #   1. a full build-info publishes the exact document shape the Android
 #      updater reads — versionCode as a JSON number, versionName, the release
 #      asset URL for the APK and the F-Droid listing URL;
-#   2. without --notes the notes are synthesized from build-info.txt;
+#   2. without --notes the notes are synthesized from build-info.txt, naming
+#      the full source and baidupcs and omitting fields the build did not record;
 #   3. a dist without a usable build-info.txt (missing file, non-numeric
 #      version_code or no apk= line) fails the run and is named in the error;
 #   4. the feed is 0644, ends with a newline, keeps its keys sorted and leaves
@@ -46,10 +47,10 @@ ok() {
     echo "ok ${cases}: $*"
 }
 
-TAG="baidunetgo-android-0.8.3-patchwork-abc1234"
+TAG="baidunetgo-android-0.16.1.17.42-abc1234"
 REPO="PILIHU2022/Software-Repo"
-VERSION_CODE=80341
-VERSION_NAME="0.8.3-patchwork"
+VERSION_CODE=161170042
+VERSION_NAME="0.16.1.17.42"
 APK_NAME="BaiduNetGo-$VERSION_NAME.apk"
 ASSET_BASE="https://github.com/$REPO/releases/download/$TAG"
 FDROID_URL="https://software.sparkzh.top/repo?p=com.pengstem.baidunetgo"
@@ -79,13 +80,24 @@ mode_of() {
 
 full="$TMP/dist-full"
 new_dist "$full" \
-    "app=baidunetgo-android" \
-    "upstream_commit=0123456789abcdef0123456789abcdef01234567" \
-    "patch_count=41" \
+    "app=baidunetgo-kotlin-android" \
+    "project=BaiduNetGo Kotlin Android" \
+    "package=com.pengstem.baidunetgo" \
+    "source=desktop/baidunetgo" \
+    "source_commit=0123456789abcdef0123456789abcdef01234567" \
+    "version_source=0.16.1" \
+    "revision=17" \
+    "version_base=16117" \
+    "build_seq=42" \
     "version_code=$VERSION_CODE" \
     "version_name=$VERSION_NAME" \
-    "apk=$APK_NAME"
-printf '%s\n' '# 0.8.3' '' '- 修复备份' >"$TMP/notes.md"
+    "version=$VERSION_NAME" \
+    "signer_sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
+    "built_at=2026-12-25T00:00:00Z" \
+    "apk=$APK_NAME" \
+    "apk_size=12345" \
+    "sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+printf '%s\n' '# 0.16.1.17.42' '' '- 修复备份' >"$TMP/notes.md"
 
 stdout="$(feed "$full" "$TMP/full.json" --notes "$TMP/notes.md")"
 [[ "$stdout" == "feed: https://software.sparkzh.top/baidunetgo/update.json (versionCode $VERSION_CODE)" ]] \
@@ -105,7 +117,7 @@ jq -e ".versionCode | type == \"number\"" "$TMP/full.json" >/dev/null \
     || fail "wrong apk URL: $(jq -r '.apk' "$TMP/full.json")"
 [[ "$(jq -r '.fdroid' "$TMP/full.json")" == "$FDROID_URL" ]] \
     || fail "wrong fdroid URL: $(jq -r '.fdroid' "$TMP/full.json")"
-[[ "$(jq -r '.notes' "$TMP/full.json")" == "# 0.8.3
+[[ "$(jq -r '.notes' "$TMP/full.json")" == "# 0.16.1.17.42
 
 - 修复备份" ]] || fail "notes are not the --notes text: $(jq -r '.notes' "$TMP/full.json")"
 ok "a full build-info publishes the exact shape the Android updater reads"
@@ -114,20 +126,34 @@ ok "a full build-info publishes the exact shape the Android updater reads"
 
 meta="$TMP/dist-meta"
 new_dist "$meta" \
-    "app=baidunetgo-android" \
-    "upstream_commit=0123456789abcdef0123456789abcdef01234567" \
-    "patch_count=7" \
+    "app=baidunetgo-kotlin-android" \
+    "project=BaiduNetGo Kotlin Android" \
+    "source=desktop/baidunetgo" \
+    "source_commit=0123456789abcdef0123456789abcdef01234567" \
+    "version_source=0.16.1" \
+    "revision=17" \
     "version_code=$VERSION_CODE" \
     "version_name=$VERSION_NAME" \
+    "version=$VERSION_NAME" \
     "apk=$APK_NAME"
 feed "$meta" "$TMP/meta.json" >/dev/null
 notes="$(jq -r .notes "$TMP/meta.json")"
-[[ "$notes" == *"0123456"* ]] \
-    || fail "synthesized notes lack the short upstream commit: $notes"
-[[ "$notes" == *"7 个补丁"* ]] \
-    || fail "synthesized notes lack the patch count: $notes"
-[[ "$notes" == *"Android"* ]] \
-    || fail "synthesized notes lack the platform hint: $notes"
+expected="社区修复版（Android，完整源码），协议层使用 baidupcs，版本 0.16.1，修订 17，源码提交 0123456。"
+[[ "$notes" == "$expected" ]] \
+    || fail "synthesized notes are '$notes', expected '$expected'"
+
+partial="$TMP/dist-meta-partial"
+new_dist "$partial" \
+    "app=baidunetgo-kotlin-android" \
+    "version_code=$VERSION_CODE" \
+    "version_name=$VERSION_NAME" \
+    "version=$VERSION_NAME" \
+    "apk=$APK_NAME"
+feed "$partial" "$TMP/partial.json" >/dev/null
+notes="$(jq -r .notes "$TMP/partial.json")"
+expected="社区修复版（Android，完整源码），协议层使用 baidupcs，版本 $VERSION_NAME。"
+[[ "$notes" == "$expected" ]] \
+    || fail "synthesized notes with missing fields are '$notes', expected '$expected'"
 ok "without --notes the notes come from build-info.txt"
 
 # --- 3. unusable build-info fails the run ------------------------------------
@@ -142,7 +168,7 @@ grep -qi 'build-info' "$TMP/empty.err" \
 [[ ! -e "$TMP/empty.json" ]] || fail "the failed run still wrote a feed"
 
 bad_code="$TMP/dist-bad-code"
-new_dist "$bad_code" "version_code=803xx" "version_name=$VERSION_NAME" "apk=$APK_NAME"
+new_dist "$bad_code" "version_code=1611700xx" "version_name=$VERSION_NAME" "apk=$APK_NAME"
 if feed "$bad_code" "$TMP/bad-code.json" >"$TMP/bad-code.out" 2>"$TMP/bad-code.err"; then
     fail "a non-numeric version_code should fail"
 fi

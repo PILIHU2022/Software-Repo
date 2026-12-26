@@ -9,16 +9,19 @@
 
 # Software-Repo — Patchwork build overlay
 
-A personal, patch-based build overlay for seven Android apps — **ScreenTime**,
-**RecurringExpenseTracker**, **Fcitx5 for Android**, **BasicSync**,
-**Gadgetbridge**, the **BaiduNetGo Android client** and **Tailscale** — plus the
-**BaiduNetGo desktop** client and the **Bitwarden** browser/desktop clients,
-which are built here but are *not* Android/F-Droid apps.
-No application source is vendored here. The repository keeps ordered patch
-queues, plus the CI that applies them to current upstream code: signed APKs are
-published through a signed F-Droid repository, BaiduNetGo's x86 installers are
-published as GitHub Releases plus an update feed, and Bitwarden's browser
-extensions and three desktop packages are uploaded as workflow artifacts.
+A personal multi-project build workspace: a patch-based overlay for six Android
+apps — **ScreenTime**, **RecurringExpenseTracker**, **Fcitx5 for Android**,
+**BasicSync**, **Gadgetbridge** and **Tailscale** — plus the **Bitwarden** browser/desktop
+clients, which are built here but are *not* Android/F-Droid apps. Two complete
+source projects also live in this tree: **DataArk** (Kotlin/Compose) and
+**BaiduNetGo** (Go headless core; Flutter Linux desktop, MyGo Windows desktop
+and Kotlin/Compose Android).
+Most apps are built by applying ordered patch queues to current upstream code;
+DataArk and BaiduNetGo are built as-is from their committed source. Signed APKs
+are published through a signed F-Droid repository, BaiduNetGo's desktop
+archives and Android APK are published as GitHub Releases plus update feeds, and
+Bitwarden's browser extensions and three desktop packages are uploaded as
+workflow artifacts.
 
 > Personal project, not affiliated with or endorsed by the upstream authors
 > (Dennis Bauer, Atharok, the Fcitx5 for Android contributors, Andrew Gunnerson,
@@ -26,27 +29,32 @@ extensions and three desktop packages are uploaded as workflow artifacts.
 
 ## What this is
 
-A *patchwork overlay* monorepo that stores two things and no app source:
+A *patchwork overlay* monorepo for most apps, plus two complete source projects
+committed in-tree:
 
 1. **Patch queues** — `apps/<app>/patches/*.patch` for the Android apps and
-   `desktop/baidunetgo/patches/*.patch` and
    `desktop/bitwarden/patches/*.patch`: ordered changes that apply on top of
    the upstream branch with `git am -3`. The monitored branches are expenses
    `main`, screentime `main`, fcitx5 `master` (fcitx5-android's real default
-   branch), tailscale `release-branch/1.106`, baidunetgo `main` and
-   bitwarden/clients `main`.
+   branch), tailscale `release-branch/1.106` and bitwarden/clients `main`.
 2. **Build and publish automation** — CI fetches the current upstream head,
    applies the queue, rewrites the version, builds signed APKs and updates the
-   signed F-Droid repository; separately, `baidunetgo.yml` builds the patched
-   desktop app for x86 only, publishes the installers to a tagged GitHub
-   Release and commits the update feed `desktop/baidunetgo/update.json`;
+   signed F-Droid repository; separately, `baidunetgo.yml` builds BaiduNetGo
+   directly from its complete source tree (Go core + Flutter/MyGo/Kotlin) for
+   Linux and Windows desktop and Android, publishes the desktop archives and APK
+   to tagged GitHub Releases and commits the desktop and Android update feeds;
    `bitwarden.yml` builds the browser extensions and the Windows, Linux and
    macOS desktop clients.
+3. **Complete source projects** — `dataark/` (original Kotlin/Compose backup
+   app) and `desktop/baidunetgo/` (Go headless core; Flutter Linux desktop,
+   MyGo Windows desktop and Kotlin/Compose Android). Neither is fetched from an
+   upstream or built from a patch queue; BaiduNetGo's version comes from
+   `desktop/baidunetgo/VERSION` and `REVISION`.
 
-Re-applying the queue to the latest upstream commit on every build lets upstream
-fixes and features flow in without maintaining a diverged fork. A patch that no
-longer applies fails the pipeline and opens an issue instead of publishing stale
-code.
+For the patch-queue apps, re-applying the queue to the latest upstream commit on
+every build lets upstream fixes and features flow in without maintaining a
+diverged fork. A patch that no longer applies fails the pipeline and opens an
+issue instead of publishing stale code.
 
 ## Apps
 
@@ -58,18 +66,18 @@ code.
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync) (`master`) | `73e4b6f` | 4 | `3.31-patchwork` (26012808, arm64-v8a) |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (`master`) | `7ecb66f` | 9 | `2026.12.0-patchwork` (25822, arm64-v8a) |
 | Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android) (`release-branch/1.106`) | `bf0e20f` | 3 | `1.106.8-t0b1472be1-g0b492b0a4` (299708791, arm64-v8a) |
-| BaiduNetGo (desktop) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) | `3a45260` | 80 | `0.10.0.80` — upstream `0.10.0` + 80 patches (Flutter UI + headless Go core; linux/windows x86, Arch package; Release + feed) |
-| BaiduNetGo (Android) | [pengstem/baidunetgo](https://github.com/pengstem/baidunetgo) (`main`) — same queue as the desktop build | `3a45260` | 80 | `0.8.4-patchwork.<n>` (80480<n> — base 804 × 100 + 80 patches × 1000 + build sequence, Flutter UI, arm64-v8a) |
+| BaiduNetGo (desktop) | *in-tree* — source at [`desktop/baidunetgo/`](desktop/baidunetgo/) (no upstream; GPL-3.0; Go core + Flutter Linux / MyGo Windows) | — | — | `0.16.1` / REVISION `17` — desktop version `0.16.1.17`; Linux desktop (Flutter) and Windows desktop (MyGo) |
+| BaiduNetGo (Android) | *in-tree* — same source tree, Kotlin/Compose UI (`com.pengstem.baidunetgo`; Flutter Android retained as parity reference) | — | — | `0.16.1` / REVISION `17` — initial `versionCode` 161170001, `versionName` `0.16.1.17.<seq>`; Kotlin APK (Go core wired; real-account read and main write operations verified on device, full backup runs / share-save / offline downloads / in-app update not live-tested) |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients) (`main`) | *first CI run* | 2 | workflow artifacts — Chrome/Firefox/Edge, Linux/Windows/macOS |
 | DataArk | *in-tree* — source at [`dataark/`](dataark/) (no upstream; GPL-3.0, icon from [Android-DataBackup](https://github.com/XayahSuSuSu/Android-DataBackup)) | — | — | `1.0.0` — full source committed, not a patch queue; CI is dormant (see below) |
 
-**DataArk** — the one app whose full source lives in this tree instead of a
-patch queue. It is an original Kotlin/Compose backup tool (package
-`dev.dataark.backup`, GPL-3.0-or-later) that archives other apps' private
-`/data` via Root, Shizuku (ADB/root modes) or Dhizuku, with tar+SHA-256
-snapshots, atomic restore with SELinux/ownership repair, and honest capability
-gating — Dhizuku is APK-only, and external `Android/data` requires root. See
-[`dataark/README.md`](dataark/README.md) and the test notes in
+**DataArk** — one of the two apps whose full source lives in this tree instead
+of a patch queue (the other is BaiduNetGo). It is an original Kotlin/Compose
+backup tool (package `dev.dataark.backup`, GPL-3.0-or-later) that archives other
+apps' private `/data` via Root, Shizuku (ADB/root modes) or Dhizuku, with
+tar+SHA-256 snapshots, atomic restore with SELinux/ownership repair, and honest
+capability gating — Dhizuku is APK-only, and external `Android/data` requires
+root. See [`dataark/README.md`](dataark/README.md) and the test notes in
 [`dataark/research/`](dataark/research/). Its build workflow
 [`.github/workflows/dataark.yml`](.github/workflows/dataark.yml) is
 **intentionally dormant** (Feb-30 cron, unreachable branch filter, and an
@@ -89,16 +97,15 @@ desktop packaging on Ubuntu, Windows and macOS; the Linux job also boots the
 packaged app under headless Weston. See
 [`desktop/bitwarden/README.md`](desktop/bitwarden/README.md).
 
-The Android apps are published in F-Droid. **BaiduNetGo desktop and
-Bitwarden are not**: BaiduNetGo is a
-Go/MyGo desktop program, built on its own 10-day schedule. Its installers —
-`.deb`, `.tar.gz`, an Arch Linux `.pkg.tar.zst` (`sudo pacman -U`) and the
-Windows setup/portable `.zip` — go to a GitHub Release tagged
-`baidunetgo-desktop-<version>-<short_sha>` and to the `baidunetgo-x86-<sha>`
-workflow artifact; on Linux a downloaded update can be installed in place and
-the app restarted, while a pacman-installed copy defers to `pacman -U`. Each
-build also commits the update feed `desktop/baidunetgo/update.json` — never an
-APK.
+The Android apps are published in F-Droid (including BaiduNetGo's Kotlin/Compose
+Android client). **BaiduNetGo's desktop builds and Bitwarden are not**:
+BaiduNetGo desktop is built from the complete source tree and ships as a Linux
+`.tar.gz` (Flutter) and a Windows portable zip/NSIS installer (MyGo) to a GitHub
+Release tagged `baidunetgo-desktop-<version>-<short_sha>` (never marked
+`latest`) and as the `baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>`
+workflow artifacts. Each build also commits the desktop update feed
+`desktop/baidunetgo/update.json` (listing `linux-amd64` and `windows-amd64`) —
+never an APK.
 
 **ScreenTime** — daily usage history persisted in a local SQLite database, a new
 analysis screen backed by that history (durations count up from zero while the
@@ -258,52 +265,69 @@ the 3.29 release:
   would overflow) and would otherwise build the Go/Syncthing runtime for all
   four ABIs. All three variables are unset in upstream builds.
 
-**BaiduNetGo (desktop, not F-Droid)** — the community-fixed build of pengstem's
-pure-Go Baidu Netdisk client: a duplicate finder, an in-app file clipboard with
-undo, Finder-style marquee selection and drag-to-move, window/font adaptation,
-and a pluggable update-check feed. From this version the interface is
-**Flutter**, with Go as a headless backend (`internal/service` +
-`internal/webapi`: loopback HTTP/JSON + SSE, one shared UI for the desktop and
-Android); the MyGo UI is still in the queue for the x86 installers, and
-`scripts/build-baidunetgo-flutter.sh --linux` builds the Flutter desktop bundle
-with `libbngcore.so` beside the executable. Built from
-`desktop/baidunetgo/patches` for **x86 only** (`linux/amd64`, `windows/amd64`)
-by `scripts/build-baidunetgo.sh`, which reapplies the queue with `git am -3`
-(the exported-commit form of rebasing) to every new upstream head, plus
-`scripts/build-baidunetgo-arch.sh`, which runs makepkg in an
-`archlinux:base-devel` container to add the Arch Linux `.pkg.tar.zst`
-(`sudo pacman -U <file>`). Its installers are published to a tagged GitHub
-Release and the `baidunetgo-x86-<sha>` workflow artifact; on Linux a downloaded
-update can be installed in place and the app restarted, while a copy installed
-by pacman refuses and points at `pacman -U`. Each build also commits
-`desktop/baidunetgo/update.json`, the feed the app reads from Settings → Updates
-at
+**BaiduNetGo (desktop, not F-Droid)** — a complete-source client for Linux
+(Flutter) and Windows (MyGo) over a headless Go core, with the netdisk protocol
+layer based on baidupcs (`internal/baidu`). The source — Go core, Flutter UI,
+MyGo app (`app/`, `main.go`, `mygo.json`, `resources/`), Kotlin/Compose Android
+client, build tools, `VERSION`, `REVISION`, `update.json` — lives in
+`desktop/baidunetgo/`; there is no upstream fetch, patch queue or prepared tree.
+The GPL-3.0 tree is built as-is: Linux by
+`scripts/build-baidunetgo-flutter.sh --linux-only` (cross-compiles the Go core
+into `libbngcore.so`, runs `flutter build linux`, packages
+`BaiduNetGo-<version>-linux-amd64.tar.gz`), Windows by
+`scripts/build-baidunetgo-mygo.sh --installer` (MyGo, producing the portable zip
+and NSIS installer). The Linux archive, Windows packages and `build-info.txt`
+files are uploaded as the `baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>`
+workflow artifacts and attached to a GitHub Release tagged
+`baidunetgo-desktop-<version>-<short_sha>` (never marked `latest`); each build
+also commits the desktop update feed `desktop/baidunetgo/update.json`. The Linux
+Flutter client reads it from Settings → Updates at
 <https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>
-(compiled into the binary). It is never an F-Droid package.
+(the URL is baked in as the default feed at build time and can be overridden in
+Settings), and the Go core API serves it. The Windows MyGo client uses MyGo's
+own signed updater instead; `mygo.json` currently leaves `updates` unset (it
+used to point at upstream, which would offer upstream signed builds), so its
+"Check for Updates…" is unavailable and Windows updates are manual from the
+Release or the feed's `windows-amd64` URL. The desktop version is
+`VERSION.REVISION` (`0.16.1.17`), and the feed lists `linux-amd64` and
+`windows-amd64`. It is never an F-Droid package.
 
-**BaiduNetGo (Android)** — the Android half of the same queue: a **Flutter**
-client (package `com.pengstem.baidunetgo`) whose UI is basically the desktop's.
-The Go core runs inside the app process as `libbngcore.so`
-(`-buildmode=c-shared`); Flutter starts it through dart:ffi and talks to it
-over loopback HTTP/JSON + SSE, so both platforms share one implementation.
-Sign-in supports a QR code, **phone-number login** (the official Baidu login
-page in an in-app WebView, whose Cookie is captured and saved automatically)
-and a pasted Cookie; the files page browses, searches, uploads and downloads,
-renames/moves/copies/deletes and previews pictures, text and video; the backup
-page mirrors chosen folders and photo albums to the netdisk on a schedule —
-each uploaded file can be OpenPGP-encrypted into a `.gpg` that `gpg -d` opens
-on any computer, the same format the desktop backup writes. The desktop and
-Android builds replay the identical `desktop/baidunetgo/patches` queue onto
-the same upstream head (`scripts/build-baidunetgo.sh --prepare` prepares the
-tree; `scripts/build-baidunetgo-flutter.sh` cross-compiles the core and runs
-`flutter build apk`, with the same SDK/JDK steps as the other apps). The signed APK is published three ways: a tagged GitHub Release
-(`baidunetgo-android-<version>-<short_sha>`, never marked `latest`), the
-F-Droid repository, and the in-app update feed `fdroid/baidunetgo/update.json`
-at <https://software.sparkzh.top/baidunetgo/update.json>, which
+**BaiduNetGo (Android)** — the same complete-source tree's Kotlin/Compose client
+(package `com.pengstem.baidunetgo`, GPL-3.0), the final Android target. The Go
+core runs inside the app process as `libbngcore.so` (`-buildmode=c-shared`);
+Kotlin starts it through a thin JNI bridge and talks to it over loopback
+HTTP/JSON + SSE, so Linux, Windows and Android share one implementation. Settings,
+backup, files, transfers, deduplication, sharing and sign-in all run through the
+Go core; the legacy `:core` module, BouncyCastle, `material-icons-extended`
+and `material-icons-core` have been removed. The Android client's interface
+icons are 61 Mage Icons (https://mageicons.com/, Apache-2.0) resource
+drawables in `android/app/src/main/res/drawable/mage_*.xml`, exposed through
+`ui/icons/MageIcons.kt`; their licence and per-icon sources are in
+`android/app/src/main/assets/licenses/mage-icons/`. Flutter
+Android source remains as a feature-parity reference and is not
+built by CI. The Flutter reference and the Kotlin client target the same feature
+set: sign-in with a QR code, **phone-number login** (the official Baidu login
+page in an in-app WebView, whose Cookie is captured and saved automatically) or
+a pasted Cookie; browsing, searching, uploading and downloading, renaming/
+moving/copying/deleting and previewing pictures, text and video; and scheduled
+mirroring of chosen folders and photo albums to the netdisk — each uploaded file
+can be OpenPGP-encrypted into a `.gpg` (RFC 9580; `sq` or a compatible tool
+opens new files, and older files still open with `gpg -d`), the same format the
+desktop backup writes. The Go-core migration code is in place,
+but real-account and on-device regression testing is still pending; see
+[`desktop/baidunetgo/docs/MIGRATION.md`](desktop/baidunetgo/docs/MIGRATION.md).
+`scripts/build-baidunetgo-kotlin.sh`
+builds the Go core into `libbngcore.so`, runs Gradle and signs the APK from the
+tree; the Flutter builder still has an Android parity mode for local checks, but
+CI builds only `--linux-only`. The signed APK is published three ways: a tagged
+GitHub Release (`baidunetgo-android-<version_name>-<short_sha>`, never marked
+`latest`), the F-Droid repository, and the in-app update feed
+`fdroid/baidunetgo/update.json` at
+<https://software.sparkzh.top/baidunetgo/update.json>, which
 `scripts/baidunetgo-android-feed.py` regenerates each build and
 `deploy-pages.yml` deploys with the rest of `fdroid/`. It is signed with the
-same committed patchwork test keystore as the other apps; the `dev.jks`
-inside the upstream tree is a development-only key and is never used.
+same committed patchwork test keystore as the other apps; the `dev.jks` inside
+the `android/` tree is a development-only key and is never used.
 
 Both Android apps with prebuilt native dependencies (RecurringExpenseTracker and
 ScreenTime) are compiled **ARM only**: `KEEP_ABIS="arm64-v8a armeabi-v7a"`
@@ -425,32 +449,28 @@ with `[skip ci]`, then triggers `tailscale-build.yml` only when the window is
 due. `tailscale-build.yml` has the push and manual-dispatch triggers and
 delegates the actual build/publish pipeline to `app-build.yml`.
 
-`baidunetgo.yml` is the desktop counterpart: a push touching
-`desktop/baidunetgo/**` (or the workflow file) builds immediately, a manual
-dispatch always builds, and a daily schedule (`43 4 * * *`) gates on
-`.watch-state.json`'s `baidunetgo` timestamp,
-resolves `pengstem/baidunetgo` `main` with `git ls-remote`, and when the SHA
-differs from `desktop/.build-state.json` replays `desktop/baidunetgo/patches`
-onto it (`git am -3 --keep-cr`, with one retry on the last built commit when the
-queue no longer applies), builds `linux/amd64,windows/amd64` with
-`go tool mygo build`, and uploads the installers as the `baidunetgo-x86-<sha>`
-artifact. It also publishes them to a Release tagged
-`baidunetgo-desktop-<version>-<short_sha>` (assets: `.deb`, `.tar.gz`, the Arch
-`.pkg.tar.zst` that a makepkg step builds in an `archlinux:base-devel`
-container, Windows setup `.exe` and portable `.zip`; never marked `latest`) and
-commits `desktop/baidunetgo/update.json`, the feed the patched binary checks
-from Settings → Updates at
-<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>
-(the URL is baked in at build time). A fallback build keeps the recorded head, so
-the next 10-day window retries the new upstream. A second job in the same
-workflow builds the queue's Android client with the same SDK/JDK/keystore steps
-app-build.yml uses, signs it with the patchwork keystore, publishes it to a
-`baidunetgo-android-<version>-<short_sha>` Release and the F-Droid repository,
-and commits the Android update feed `fdroid/baidunetgo/update.json`
-(<https://software.sparkzh.top/baidunetgo/update.json> — deployed by
-`deploy-pages.yml`). The 10-day window advances after a completed check with
-nothing to build, or when both builds finish; a failed build leaves it alone so
-the next daily run retries.
+`baidunetgo.yml` builds BaiduNetGo directly from the complete source tree in
+`desktop/baidunetgo/`: a push touching `desktop/baidunetgo/**`, the
+Flutter/MyGo/Kotlin build scripts, a feed script or the workflow file builds
+immediately, and a manual `workflow_dispatch` always builds. There is no
+upstream fetch, patch replay, watch window or fallback. The `test` job runs the
+version and feed regression scripts plus `go vet`/`go test`/`go build ./...`,
+`flutter test` and the Kotlin unit tests; the `desktop` job builds the Linux
+bundle with `build-baidunetgo-flutter.sh --linux-only` and the Windows packages
+with `build-baidunetgo-mygo.sh --installer`, uploads them as the
+`baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>` artifacts, publishes them
+to a Release tagged `baidunetgo-desktop-<version>-<short_sha>` (never `latest`)
+and commits `desktop/baidunetgo/update.json` (feed at
+<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>,
+`linux-amd64` and `windows-amd64`); the `android` job builds the Go core and the
+Kotlin APK with `build-baidunetgo-kotlin.sh`, publishes it to a
+`baidunetgo-android-<version_name>-<short_sha>` Release and the F-Droid
+repository, and commits the Android feed `fdroid/baidunetgo/update.json`
+(<https://software.sparkzh.top/baidunetgo/update.json>, deployed by
+`deploy-pages.yml`). Flutter Android is not built in CI. The former
+`baidunetgo-flutter.yml` has been deleted and merged into this workflow; the old
+`build-baidunetgo.sh`, `build-baidunetgo-android.sh` and
+`build-baidunetgo-arch.sh` scripts were removed with the patch queue.
 
 The last full build
 ([run 40076793167](https://github.com/PILIHU2022/Software-Repo/actions/runs/40076793167))
@@ -514,49 +534,52 @@ versionCode = (major << 16 | minor << 11 | count << 3) × 100 + PATCHWORK_REVISI
 versionName = "<major>.<minor>-patchwork"
 ```
 
-A single ABI is built per invocation (`BUILD_ABI=arm64-v8a`), so no ABI
-digit is added and each published APK carries the architecture it was built for.
-The patch also narrows the ABI splits, which keeps the embedded Go/Syncthing
-runtime to one architecture.
-
 **Tailscale** cannot use the ×100 formula: upstream's versionCode is the current
-Unix minute times 10 (about 300,000,000), so multiplying by 100 overflows the
+Unix minute times 10 (around 300,000,000), so multiplying by 100 overflows the
 32-bit field. `VERSION_STYLE=tailscale` runs `make tailscale.version`, keeps the
-native `VERSION_LONG` (for example `1.106.8-t0b1472be1-g<sha>`) and sets
+native `VERSION_LONG` (for example `1.106.8-t0b1472be1-g<sha>`) as
+`versionName`, and uses
 
 ```
 versionCode = (now / 60 * 10) + PATCHWORK_REVISION
 ```
 
-The timestamp makes every rebuild installable and the revision still
-distinguishes commits touching `apps/tailscale`. The Go version stamps stay
-native, so Tailscale's own version reporting keeps working.
+The timestamp keeps rebuilds installable and the revision still distinguishes
+commits touching `apps/tailscale`. The Go version stamps stay native, so
+Tailscale's own version reporting keeps working.
 
-**BaiduNetGo (Android)** follows the same formula, with the queue's patch count
-as the revision (there is no `apps/<app>/` directory to count commits in):
+A single ABI is built per invocation (`BUILD_ABI=arm64-v8a`), so no ABI
+digit is added and each published APK carries the architecture it was built for.
+The patch also narrows the ABI splits, which keeps the embedded Go/Syncthing
+runtime to one architecture.
+
+**BaiduNetGo** keeps its version in the complete source tree:
+`desktop/baidunetgo/VERSION` (`MAJOR.MINOR.PATCH`) and `REVISION`, both bumped
+by hand. Desktop builds (Linux Flutter, Windows MyGo) use the four-segment
+version `VERSION.REVISION` (`0.16.1.17`); the Android build (and the Flutter
+Android parity build) computes:
 
 ```
-base number = 804 × 100 + patch count        (80 patches -> 80480)
-versionCode = base number × 1000 + build sequence   (-> 80480001, 80480002, …)
-versionName = "<upstream versionName>-patchwork.<n>"  (0.8.4 -> "0.8.4-patchwork.2")
+VERSION_PART = MAJOR × 1000 + MINOR × 10 + PATCH
+VERSION_BASE = VERSION_PART × 100 + REVISION
+versionCode  = VERSION_BASE × 10000 + BUILD_SEQ
+versionName  = MAJOR.MINOR.PATCH.REVISION.BUILD_SEQ
 ```
 
-The base number is the queue's identity and keeps the old formula, so the
-already-published APKs still order correctly; the last three digits are a build
-sequence (`BNG_BUILD_NUMBER`, `github.run_number` in CI, a local counter
-otherwise), so even rebuilding the same queue yields a **strictly larger**
-versionCode. That is what makes in-place updates lossless: the same
+With the current `0.16.1` / `17` and `BUILD_SEQ=1`, that is versionCode
+`161170001` and versionName `0.16.1.17.1`. There is no patch count and no 99
+cap; `BUILD_SEQ` comes from `BNG_BUILD_NUMBER` (`github.run_number` in CI, a
+local counter otherwise), so even rebuilding the same tree yields a **strictly
+larger** versionCode. That is what makes in-place updates lossless: the same
 applicationId plus the same signing key means Android installs the new APK over
 the old one and keeps the app's data (session, settings, transfers, backup and
 dedup state). A different key would mean `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
 i.e. an uninstall and all data gone, so `signing/patchwork-test.jks` must stay
-the one key; `build-info.txt` records `signer_sha256` for every build.
-
-`scripts/build-baidunetgo-android.sh` rewrites `android/app/build.gradle.kts`
-in the prepared tree before the Gradle build, the same file-rewrite approach
-`build-app.sh` uses, and rejects patch counts above 99 like every other app
-here. The desktop build's own scheme (`0.10.0` + `.<patch count>` = `0.10.0.80`)
-is unchanged.
+the one key; `build-info.txt` records `signer_sha256` for every Android build.
+The scripts refuse versions at or below the last published Android versionCode
+(`100097055`, 0.10.0-patchwork.55) and desktop version (`0.10.0.97`) and fail
+hard on overflow. The Android applicationId remains `com.pengstem.baidunetgo`;
+Arch is not built.
 
 ## Repository layout
 
@@ -572,16 +595,16 @@ is unchanged.
 │   ├── basicsync/{app.conf,patches/}    # 0001..0004, VERSION_STYLE=pinned
 │   └── tailscale/{app.conf,patches/}    # 0001..0003, VERSION_STYLE=tailscale
 ├── desktop/
-│   ├── baidunetgo/{app.conf,patches/}   # 0001..0041, desktop + Android client
+│   ├── baidunetgo/            # complete source: Go core + Flutter (Linux/Android parity) + MyGo Windows + Kotlin Android, VERSION/REVISION, update.json
 │   └── .build-state.json                # last upstream commit built
 ├── .watch-state.json          # last per-app 10-day window
 ├── scripts/
 │   ├── baidunetgo-feed.py       # write the update feed (update.json)
 │   ├── baidunetgo-android-feed.py # write the Android update feed
 │   ├── build-app.sh             # fetch, patch, version, build, verify
-│   ├── build-baidunetgo.sh      # fetch, rebase queue, x86 desktop build
-│   ├── build-baidunetgo-android.sh # build + sign the queue's Android client
-│   ├── build-baidunetgo-arch.sh # makepkg in a container -> Arch package
+│   ├── build-baidunetgo-flutter.sh # build the Flutter Linux bundle (Android parity mode for local checks)
+│   ├── build-baidunetgo-mygo.sh # build the Windows MyGo desktop package
+│   ├── build-baidunetgo-kotlin.sh # build the Go core + Kotlin Android APK and sign it
 │   ├── check-upstream.sh        # upstream SHA diff -> CI matrix
 │   ├── publish-fdroid.sh        # APKs + signed index
 │   ├── test-baidunetgo-feed.sh  # its regression test
@@ -611,9 +634,20 @@ Tailscale additionally needs Go 1.27.x and an Android NDK (upstream pins
 signs the unsigned arm64 release APK; set `TOOLCHAINDIR` to a Go toolchain if
 `go` is not on `PATH`.
 
-The desktop app needs Go (the version in the upstream `go.mod`), `zip` and, for
-the Windows installers, NSIS (`makensis`). MyGo needs no cgo, so `linux/amd64`
-and `windows/amd64` are both built on any machine:
+BaiduNetGo is built from its complete source tree: Go (the version in
+`desktop/baidunetgo/go.mod`). Linux desktop uses Flutter and needs the
+GTK 3/clang/cmake/ninja/pkg-config build packages (the workflow installs
+`clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev`); Windows desktop
+uses MyGo and needs `zip` plus NSIS (`makensis`) for `--installer`; the Android
+Kotlin APK needs the Android SDK/NDK and JDK 21.
+
+Both desktop builders accept `BNG_DESKTOP_FEED_URL` to embed the default update
+feed; the MyGo builder appends the `-X ...defaultFeed=<url>` flag to
+`MYGO_LDFLAGS`, greps the built Windows/Linux binaries, and CI greps the Windows
+executable independently. The desktop builders reject versions at or below
+`0.10.0.97`. The embedded feed is read by the Linux Flutter client through the
+Go core API; the Windows MyGo UI uses MyGo's own updater instead, which
+`mygo.json` currently leaves unconfigured (see the update notes above).
 
 BasicSync needs the most unusual toolchain of the Gradle-only apps: Android SDK
 packages `build-tools;37.0.0`, `platforms;android-37.0` and
@@ -654,27 +688,31 @@ export GRADLE_USER_HOME=/home/Spark/Projects/GitHub_APPS/.toolchain/gradle-home
 ./scripts/sync-patches.sh --check            # compare queues with the clones
 ./scripts/test-publish-fdroid.sh dist/RecurringExpenseTracker-0.21.4-patchwork.apk
 
-# Desktop app (x86 only): --prepare fetches and rebases the queue, --build then
-# compiles. --out defaults to dist/baidunetgo.
-./scripts/build-baidunetgo.sh --prepare
-./scripts/build-baidunetgo.sh --build
-PATCHWORK_PLATFORMS=linux/amd64 ./scripts/build-baidunetgo.sh   # skip NSIS locally
-
-# The queue's Android client: --prepare once, then the Gradle build + sign
-# (JDK 21 and ANDROID_HOME as above). Defaults to signing with the committed
-# patchwork test keystore.
-./scripts/build-baidunetgo-android.sh --out dist/baidunetgo-android
+# BaiduNetGo: Linux desktop (Flutter), Windows desktop (MyGo), Android (Kotlin,
+# which also builds the Go core). --version-only prints the computed version.
+./scripts/build-baidunetgo-flutter.sh --linux-only
+./scripts/build-baidunetgo-mygo.sh --installer
+./scripts/build-baidunetgo-kotlin.sh --out dist/baidunetgo-kotlin-android
+./scripts/build-baidunetgo-kotlin.sh --version-only
+# Local parity only: the Flutter builder's default mode still builds the
+# Flutter Android APK; CI does not build it.
+./scripts/build-baidunetgo-flutter.sh --out dist/baidunetgo-flutter-android
+./scripts/test-baidunetgo-version.sh
+./scripts/test-baidunetgo-feed.sh
 ./scripts/test-baidunetgo-android-feed.sh
 ```
 
-`dist/build-info.txt` records `upstream_commit`, `patch_count`, `version_code`,
-`version_name`, `variant`, `built_at`, `apk`, `apk_size` and `sha256`, plus
-`abi` for per-ABI builds such as fcitx5 and `abis` for the ARM-only apps. The
-desktop build writes the same kind of file under `dist/baidunetgo/` (or
-`--out`): `upstream_head`, `upstream_commit`, `upstream_fallback`,
-`patch_count`, `version`, `platforms`, `built_at` and one `file=` line per
-installer with its size and SHA-256. Build caches (`.cache/`) and outputs
-(`dist/`) are gitignored.
+`dist/build-info.txt` from `build-app.sh` records `upstream_commit`,
+`version_code`, `version_name`, `variant`, `built_at`, `apk`, `apk_size` and
+`sha256`, plus `abi` for per-ABI builds such as fcitx5 and `abis` for the
+ARM-only apps. BaiduNetGo's builds write `build-info.txt` into their `--out`
+directory with `source_commit`, `update_feed`, `version_source`, `revision`,
+`version_base`, `build_seq`, `version_code`, `version_name`, `version`,
+`built_at`, `sha256` and the artifact fields (`apk`/`apk_size` for Android,
+`linux_archive`/`linux_archive_size` for Linux); the Android file also records
+`signer_sha256`. The Windows MyGo build writes its own `build-info.txt`
+(`kind=go-desktop-mygo` plus `file=...` lines). Build caches (`.cache/`) and
+outputs (`dist/`) are gitignored.
 
 If the GitHub HTTPS clone stalls (a broken local proxy, for example), rewrite
 only that run to SSH instead of changing the scripts:
@@ -693,9 +731,7 @@ Patches are authored in five separate app clones; this repository only consumes
 the exported files. Expenses and ScreenTime keep their queue in
 `.patchwork/patches/` (or on a `patchwork` branch); fcitx5-android keeps it on
 the `feat/rime-sync-manager` branch, exported with
-`git format-patch master..feat/rime-sync-manager`; BaiduNetGo keeps its queue
-folded into `main` (upstream plus the community commits), exported relative to
-`origin/main`.
+`git format-patch master..feat/rime-sync-manager`.
 
 ```bash
 # 1. Develop on a feature branch in the app clone
@@ -715,33 +751,6 @@ git add apps/screentime/patches
 git commit -m "Update ScreenTime patch queue"
 git push origin main
 ```
-
-BaiduNetGo's queue is exported from its authoring clone's `main`, which is the
-upstream branch plus the community commits (no `.patchwork/` directory):
-
-```bash
-cd desktop/baidunetgo-clone
-git fetch origin
-rm -f ../baidunetgo/patches/*.patch
-git format-patch --no-signature --zero-commit --no-numbered \
-  origin/main..main -o ../baidunetgo/patches
-
-cd ..
-git add desktop/baidunetgo/patches
-git commit -m "Update the BaiduNetGo patch queue"
-git push origin main
-```
-
-The queue carries both halves of the app — the desktop client and, since the
-Android client landed, its `android/` Gradle project — and one of the patches
-adds a CRLF `android/gradlew.bat`. Plain `git am` strips every trailing CR
-(mailinfo treats the patch as CRLF-formatted mail), so `build-baidunetgo.sh`
-replays the queue with `git am -3 --keep-cr`: the replayed tree then matches
-the authoring clone's `main` tree byte for byte.
-
-`sync-patches.sh` only knows the three Android clones; the desktop queue is
-exported by hand as above (the workflow rebuilds it within 10 days, or run
-`baidunetgo.yml` manually).
 
 `./scripts/sync-patches.sh --check` reports differences only (exit code 1 when
 out of sync) and is suitable for CI or a local pre-commit check. For expenses
@@ -788,8 +797,9 @@ not as line-by-line truth.
 
 Copyright (C) 2026 PILIHU2022 (Spark).
 
-This repository — build scripts, CI, documentation and the patch queues — is
-licensed under **GPL-3.0-only**. See [`LICENSE`](LICENSE) for the full text.
+This repository — build scripts, CI, documentation, the patch queues and the
+complete-source BaiduNetGo tree — is licensed under **GPL-3.0-only**. See
+[`LICENSE`](LICENSE) for the full text.
 
 **Why GPL-3.0-only.** The patches are derivative works of free-software
 upstreams: ScreenTime is GPL-3.0-or-later, RecurringExpenseTracker is
@@ -804,6 +814,10 @@ at the revisions listed above, plus the patch queue in this repository. The
 per-app F-Droid metadata keeps each upstream project's own license declaration
 (`License: LGPL-2.1-only` for fcitx5, `GPL-3.0-only` /
 `GPL-3.0-or-later` for the other two).
+
+BaiduNetGo in `desktop/baidunetgo/` is distributed under GPL-3.0; its `NOTICE`
+records the upstream Apache-2.0 portions and the GPL-3.0 transitive dependencies
+(baidu-tools and Baidu-Login) linked through baidupcs.
 
 `signing/patchwork-test.jks` and its passwords are a **public test signing
 key**, not a secret, and carry no trust expectation: anyone can sign APKs with
