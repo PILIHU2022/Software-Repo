@@ -1,0 +1,97 @@
+From ed440a40b3d98c8d38dc74217fb5701a1fc02340 Mon Sep 17 00:00:00 2001
+From: Patchwork <patchwork@localhost>
+Date: Thu, 31 Dec 2026 20:10:00 +0800
+Subject: [PATCH] android: make back navigation feel natural
+
+The predictive pop transitions slid the full screen width without scaling or fading, and releasing the finger switched from LinearEasing slide-only specs to different duration and FastOutLinearInEasing pop specs, causing a visible jump in position and velocity and leaving content off-screen over a blank background.
+
+Adopt Material in-app predictive back motion: the outgoing surface travels 35% toward the swipe direction while shrinking to 90%, and the incoming page returns from the opposite 25% offset and scales from 0.94 to 1, cross-fading over the first 100 ms. Route popEnter/popExit and predictivePopEnter/predictivePopExit through the same slideBackIn/slideBackOut specs with LinearEasing so 1:1 gesture seeking and the linear animateTo commit/cancel share one continuous curve.
+
+Signed-off-by: Patchwork <patchwork@localhost>
+---
+ .../java/com/tailscale/ipn/MainActivity.kt    | 48 +++++++++++++++++--
+ 1 file changed, 44 insertions(+), 4 deletions(-)
+
+diff --git a/android/src/main/java/com/tailscale/ipn/MainActivity.kt b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+index e1d46a59..df315f3e 100644
+--- a/android/src/main/java/com/tailscale/ipn/MainActivity.kt
++++ b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+@@ -32,10 +32,13 @@ import androidx.annotation.RequiresApi
+ import androidx.browser.customtabs.CustomTabsIntent
+ import androidx.compose.animation.EnterTransition
+ import androidx.compose.animation.ExitTransition
++import androidx.compose.animation.core.LinearEasing
+ import androidx.compose.animation.core.LinearOutSlowInEasing
+ import androidx.compose.animation.core.tween
+ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
++import androidx.compose.animation.scaleIn
++import androidx.compose.animation.scaleOut
+ import androidx.compose.animation.slideInHorizontally
+ import androidx.compose.animation.slideOutHorizontally
+ import androidx.compose.material3.AlertDialog
+@@ -352,13 +355,13 @@ class MainActivity : ComponentActivity() {
+                     slideAndFadeOut(toRight = false)
+                   }
+                 },
+-                popEnterTransition = { slideAndFadeIn(fromRight = false) },
+-                popExitTransition = { slideAndFadeOut(toRight = true) },
++                popEnterTransition = { slideBackIn(fromRight = false) },
++                popExitTransition = { slideBackOut(toRight = true) },
+                 predictivePopEnterTransition = { swipeEdge ->
+-                  slideAndFadeIn(fromRight = swipeEdge == BackEventCompat.EDGE_RIGHT)
++                  slideBackIn(fromRight = swipeEdge == BackEventCompat.EDGE_RIGHT)
+                 },
+                 predictivePopExitTransition = { swipeEdge ->
+-                  slideAndFadeOut(toRight = swipeEdge == BackEventCompat.EDGE_LEFT)
++                  slideBackOut(toRight = swipeEdge != BackEventCompat.EDGE_RIGHT)
+                 },
+             ) {
+               val mainViewNav =
+@@ -607,6 +610,43 @@ class MainActivity : ComponentActivity() {
+           targetOffsetX = { width -> if (toRight) width else -width },
+       ) + fadeOut(animationSpec = tween(500, easing = LinearOutSlowInEasing))
+ 
++  // Back navigation follows Material's in-app predictive back guidance: the
++  // top surface slides toward the swipe direction and shrinks to 90% while
++  // cross-fading over the first 60 ms (a third of the 180 ms duration), and
++  // the previous
++  // page returns from the opposite side back to full size. Partial travel
++  // (25%/35% of the width instead of a full screen width) keeps content on
++  // screen so back never reveals an empty background.
++  //
++  // predictivePop* and pop* call these exact same specs with
++  // LinearEasing. Navigation Compose seeks the fraction 1:1 with finger
++  // progress during the drag and animates that fraction linearly to 1 (or
++  // back to 0 on cancel) when the gesture ends, so release continues along
++  // the identical curve without a jump in position, scale, or alpha.
++  private fun slideBackIn(fromRight: Boolean): EnterTransition =
++      slideInHorizontally(
++          animationSpec = tween(180, easing = LinearEasing),
++          initialOffsetX = { width ->
++            if (fromRight) (width * 0.25f).toInt() else -(width * 0.25f).toInt()
++          },
++      ) +
++          scaleIn(
++              animationSpec = tween(180, easing = LinearEasing),
++              initialScale = 0.94f,
++          ) + fadeIn(animationSpec = tween(60, easing = LinearEasing), initialAlpha = 0.5f)
++
++  private fun slideBackOut(toRight: Boolean): ExitTransition =
++      slideOutHorizontally(
++          animationSpec = tween(180, easing = LinearEasing),
++          targetOffsetX = { width ->
++            if (toRight) (width * 0.35f).toInt() else -(width * 0.35f).toInt()
++          },
++      ) +
++          scaleOut(
++              animationSpec = tween(180, easing = LinearEasing),
++              targetScale = 0.9f,
++          ) + fadeOut(animationSpec = tween(60, easing = LinearEasing))
++
+   private fun showOtherVPNConflictDialog() {
+     AlertDialog.Builder(this)
+         .setTitle(R.string.vpn_permission_denied)
+-- 
+2.98.0
+
