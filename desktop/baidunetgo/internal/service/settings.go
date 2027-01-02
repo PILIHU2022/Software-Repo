@@ -111,13 +111,20 @@ type TuneRecord struct {
 // BackupSettings is the automatic folder backup's settings. The passphrase
 // is not here: it lives in backup-key.enc.
 type BackupSettings struct {
-	Auto        bool            `json:"auto,omitempty"`
-	Dest        string          `json:"dest,omitempty"`
-	Interval    int             `json:"interval,omitempty"`
-	Encrypt     bool            `json:"encrypt,omitempty"`
-	EncryptMode string          `json:"encrypt_mode,omitempty"`
-	Sign        bool            `json:"sign,omitempty"`
-	Folders     []backup.Folder `json:"folders,omitempty"`
+	Auto        bool   `json:"auto,omitempty"`
+	Dest        string `json:"dest,omitempty"`
+	Interval    int    `json:"interval,omitempty"`
+	Encrypt     bool   `json:"encrypt,omitempty"`
+	EncryptMode string `json:"encrypt_mode,omitempty"`
+	Sign        bool   `json:"sign,omitempty"`
+	// Parallel is how many files a backup run compares and uploads at once,
+	// and Threads is how many connections one file's upload uses. They are
+	// separate settings: 0 follows DefaultParallel / DefaultThreads, and both
+	// are clamped to 1..16. They are the backup's own counts, independent of
+	// the manual transfer settings (Parallel/Upload) above.
+	Parallel int             `json:"parallel,omitempty"`
+	Threads  int             `json:"threads,omitempty"`
+	Folders  []backup.Folder `json:"folders,omitempty"`
 	// AlbumEncrypt is the Flutter frontend's per-album choice for 相册备份,
 	// keyed by MediaStore bucket id as text. A missing id follows Encrypt (the
 	// page's 加密备份 switch), so settings written before this field keep
@@ -173,12 +180,16 @@ type BackupSettings struct {
 // list. URI is the persisted tree URI (or, for a folder carried over from a
 // Flutter profile, the staged local path); Name is what the UI shows and Dest
 // is the netdisk parent directory (empty follows the global dest). Encrypt is
-// a per-tree override, nil following the global switch.
+// a per-tree override, nil following the global switch, and DeleteRemoved
+// asks for the netdisk copies of locally deleted files to be deleted too.
 type SafFolder struct {
 	URI     string `json:"uri"`
 	Name    string `json:"name,omitempty"`
 	Dest    string `json:"dest,omitempty"`
 	Encrypt *bool  `json:"encrypt,omitempty"`
+	// DeleteRemoved mirrors backup.Folder.DeleteRemoved, so the folder list
+	// round-trips; the run itself receives the flag in backup.Folder.
+	DeleteRemoved bool `json:"delete_removed,omitempty"`
 }
 
 // IDList is a list of numeric ids (MediaStore album bucket ids). The Kotlin
@@ -453,6 +464,35 @@ func (s Settings) UploadOrDefault() int {
 		return DefaultUpload
 	}
 	return s.Upload
+}
+
+// BackupParallelOrDefault is how many files a backup run compares and uploads
+// at once: backup.parallel, clamped to 1..backup.MaxParallel, and
+// DefaultParallel when unset or invalid. It is the backup's own setting and
+// does not follow the manual transfer counts.
+func (s Settings) BackupParallelOrDefault() int {
+	return backupCountOrDefault(s.Backup.Parallel, DefaultParallel, backup.MaxParallel)
+}
+
+// BackupThreadsOrDefault is how many connections one file's backup upload
+// uses: backup.threads, clamped to 1..backup.MaxThreads, and DefaultThreads
+// when unset or invalid. It is separate from BackupParallelOrDefault, which
+// decides how many files run at once.
+func (s Settings) BackupThreadsOrDefault() int {
+	return backupCountOrDefault(s.Backup.Threads, DefaultThreads, backup.MaxThreads)
+}
+
+// backupCountOrDefault clamps one of the backup's counts: unset or negative
+// reads as def, anything over max is capped.
+func backupCountOrDefault(v, def, max int) int {
+	switch {
+	case v <= 0:
+		return def
+	case v > max:
+		return max
+	default:
+		return v
+	}
 }
 
 // PreviewMBOrDefault bounds the text and pictures previewed in memory.

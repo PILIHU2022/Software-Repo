@@ -1,28 +1,36 @@
-/// 自适应外壳：宽屏用侧栏，窄屏（手机）用底部导航，五个页面内容一致。
+/// 自适应外壳：宽屏用侧栏，窄屏用底部导航（上方带常用工具快捷条）。
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/audio_playback.dart';
+import '../core/models.dart';
 import '../core/store.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import '../screens/backup.dart';
 import '../screens/dedup.dart';
 import '../screens/files.dart';
-import '../screens/more.dart';
 import '../screens/settings.dart';
+import '../screens/toolbox.dart';
 import '../screens/transfers.dart';
 import '../screens/video_player_page.dart';
+import 'motion.dart';
 
-/// 五个页面。
-const _tabs = [
-  (label: '文件', icon: Icons.folder_rounded),
-  (label: '传输', icon: Icons.swap_vert_rounded),
-  (label: '备份', icon: Icons.cloud_upload_rounded),
-  (label: '查重', icon: Icons.content_copy_rounded),
-  (label: '设置', icon: Icons.settings_rounded),
+/// 主导航：选中下标沿用旧映射（0 文件 / 1 传输 / 4 设置），工具箱是 5。
+const _primaryTabs = [
+  (index: 0, label: '文件', icon: Icons.folder_rounded),
+  (index: 1, label: '传输', icon: Icons.swap_vert_rounded),
+  (index: 5, label: '工具箱', icon: Icons.widgets_rounded),
+  (index: 4, label: '设置', icon: Icons.settings_rounded),
+];
+
+/// 手机底部导航上方的常用快捷条。备份 / 查重仍是高频入口，其余工具从
+/// 工具箱首页进入，避免和首页卡片文案重复。
+const _quickTools = [
+  (subpage: 1, label: '备份', icon: Icons.cloud_upload_rounded),
+  (subpage: 2, label: '查重', icon: Icons.content_copy_rounded),
 ];
 
 /// 主界面外壳。
@@ -36,28 +44,11 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   AppStore get store => widget.store;
-  bool _moreOpen = false;
-
-  Future<void> _openMore(BuildContext context) async {
-    setState(() => _moreOpen = true);
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        backgroundColor: c.background,
-        body: SafeArea(child: MoreScreen(store: store)),
-      ),
-    ));
-    if (mounted) setState(() => _moreOpen = false);
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 820;
-    final pageIndex = store.selectedTab.clamp(0, _tabs.length - 1);
+    final pageIndex = store.selectedTab.clamp(0, 5);
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -69,7 +60,7 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// 返回键的行为：文件页在子目录时回到上一级；有选择/搜索时先清掉；
-  /// 其他页面回到文件页；再按一次才退出应用。
+  /// 工具箱子页回到工具箱首页；其他页面回到文件页；再按一次才退出应用。
   void _handleBack(BuildContext context) {
     if (store.selectedTab == 0) {
       if (store.selection.isNotEmpty) {
@@ -86,6 +77,9 @@ class _AppShellState extends State<AppShell> {
         store.openDir(parent.isEmpty ? '/' : parent);
         return;
       }
+    } else if (store.selectedTab == 5 && store.toolboxSubpage != 0) {
+      store.backToToolbox();
+      return;
     } else {
       store.selectTab(0);
       return;
@@ -100,7 +94,8 @@ class _AppShellState extends State<AppShell> {
       1 => TransfersScreen(store: store),
       2 => BackupScreen(store: store),
       3 => DedupScreen(store: store),
-      _ => SettingsScreen(store: store),
+      4 => SettingsScreen(store: store),
+      _ => ToolboxScreen(store: store),
     };
 
     return Scaffold(
@@ -116,14 +111,19 @@ class _AppShellState extends State<AppShell> {
                   wide
                       ? Row(
                           children: [
-                            _Sidebar(
-                                store: store,
-                                moreOpen: _moreOpen,
-                                onMore: () => _openMore(context)),
-                            Expanded(child: page),
+                            _Sidebar(store: store),
+                            Expanded(
+                              child: _ShellPageEntrance(
+                                key: ValueKey('shell-page-$pageIndex'),
+                                child: page,
+                              ),
+                            ),
                           ],
                         )
-                      : page,
+                      : _ShellPageEntrance(
+                          key: ValueKey('shell-page-$pageIndex'),
+                          child: page,
+                        ),
                   if (!wide)
                     Positioned(
                       left: 0,
@@ -134,7 +134,7 @@ class _AppShellState extends State<AppShell> {
                   if (!wide)
                     Positioned(
                       right: 14,
-                      bottom: 88,
+                      bottom: 122,
                       child: TransferSpeedPill(store: store, compact: true),
                     ),
                   ToastHost(store: store),
@@ -152,14 +152,8 @@ class _AppShellState extends State<AppShell> {
 
 /// 宽屏侧栏。
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({
-    required this.store,
-    required this.moreOpen,
-    required this.onMore,
-  });
+  const _Sidebar({required this.store});
   final AppStore store;
-  final bool moreOpen;
-  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -201,28 +195,25 @@ class _Sidebar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: BngSpace.xl),
-          for (var i = 0; i < _tabs.length - 1; i++)
-            _NavItem(
-              label: _tabs[i].label,
-              icon: _tabs[i].icon,
-              selected: store.selectedTab == i && !moreOpen,
-              badge: _badge(store, i),
-              onTap: () => _select(store, i),
+          const SizedBox(height: BngSpace.lg),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final t in _primaryTabs)
+                    _NavItem(
+                      key: ValueKey('sidebar-tab-${t.index}'),
+                      label: t.label,
+                      icon: t.icon,
+                      selected: _primarySelected(store, t.index),
+                      badge: _badge(store, t.index),
+                      onTap: () => _select(store, t.index),
+                    ),
+                ],
+              ),
             ),
-          _NavItem(
-            label: '更多',
-            icon: Icons.widgets_rounded,
-            selected: moreOpen,
-            onTap: onMore,
           ),
-          _NavItem(
-            label: _tabs.last.label,
-            icon: _tabs.last.icon,
-            selected: store.selectedTab == _tabs.length - 1 && !moreOpen,
-            onTap: () => _select(store, _tabs.length - 1),
-          ),
-          const Spacer(),
           // 矮窗口里侧栏本来就紧：胶囊只在还有地方时出现，免得把账户卡挤出窗口。
           if (MediaQuery.sizeOf(context).height >= 600)
             Padding(
@@ -236,9 +227,45 @@ class _Sidebar extends StatelessWidget {
   }
 
   void _select(AppStore store, int i) {
+    if (i == 5) {
+      _openToolboxHome(store);
+      return;
+    }
     store.selectTab(i);
     _afterSelect(store, i);
   }
+}
+
+void _openToolboxHome(AppStore store) {
+  store.openToolboxTool(0);
+  store.refreshBackup();
+  if (store.isAndroid) store.loadAlbums();
+}
+
+void _openToolboxTool(AppStore store, int subpage) {
+  store.openToolboxTool(subpage);
+  if (subpage == 1) {
+    store.refreshBackup();
+    if (store.isAndroid) store.loadAlbums();
+  } else if (subpage == 2) {
+    store.refreshDedup();
+  }
+}
+
+bool _toolSelected(AppStore store, int subpage) {
+  if (store.selectedTab == 5 && store.toolboxSubpage == subpage) return true;
+  if (store.selectedTab == 2 && subpage == 1) return true;
+  if (store.selectedTab == 3 && subpage == 2) return true;
+  return false;
+}
+
+bool _primarySelected(AppStore store, int index) {
+  if (index == 5) {
+    return store.selectedTab == 5 ||
+        store.selectedTab == 2 ||
+        store.selectedTab == 3;
+  }
+  return store.selectedTab == index;
 }
 
 void _afterSelect(AppStore store, int i) {
@@ -265,8 +292,30 @@ int? _badge(AppStore store, int i) {
   return null;
 }
 
-class _NavItem extends StatelessWidget {
+class _ShellPageEntrance extends StatelessWidget {
+  const _ShellPageEntrance({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (bngAnimationsDisabled(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: BngMotion.panel,
+      curve: BngMotion.curveDecelerate,
+      child: child,
+      builder: (context, value, child) => Transform.translate(
+        offset: Offset(0, 10 * (1 - value)),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatefulWidget {
   const _NavItem({
+    super.key,
     required this.label,
     required this.icon,
     required this.selected,
@@ -281,44 +330,101 @@ class _NavItem extends StatelessWidget {
   final int? badge;
 
   @override
+  State<_NavItem> createState() => _NavItemState();
+}
+
+class _NavItemState extends State<_NavItem> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Material(
-        color: selected ? c.accent : Colors.transparent,
-        borderRadius: BorderRadius.circular(BngSpace.radiusMd),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(BngSpace.radiusMd),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-                horizontal: BngSpace.md, vertical: 11),
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: selected ? c.onAccent : c.muted),
-                const SizedBox(width: BngSpace.md),
-                Text(
-                  label,
-                  style: BngType.body.copyWith(
-                    color: selected ? c.onAccent : c.text,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    final selected = widget.selected;
+    final bg = selected
+        ? c.accent
+        : _hovered
+            ? c.accent.withValues(alpha: 0.08)
+            : Colors.transparent;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: BngPressable(
+        scale: 0.98,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: AnimatedContainer(
+            duration: BngMotion.panel,
+            curve: BngMotion.curveDecelerate,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+                onTap: widget.onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: BngSpace.md,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      AnimatedContainer(
+                        duration: BngMotion.fade,
+                        curve: BngMotion.curve,
+                        width: 3,
+                        height: selected ? 20 : 0,
+                        margin: EdgeInsets.only(right: selected ? 8 : 0),
+                        decoration: BoxDecoration(
+                          color: selected ? c.onAccent : c.accent,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                      Icon(
+                        widget.icon,
+                        size: 20,
+                        color: selected ? c.onAccent : c.muted,
+                      ),
+                      const SizedBox(width: BngSpace.md),
+                      Expanded(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: BngType.body.copyWith(
+                            color: selected ? c.onAccent : c.text,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (widget.badge != null) ...[
+                        const SizedBox(width: BngSpace.xs),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? c.onAccent.withValues(alpha: 0.22)
+                                : c.surfaceHigher,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${widget.badge}',
+                            style: BngType.tiny.copyWith(
+                              color: selected ? c.onAccent : c.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const Spacer(),
-                if (badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? c.onAccent.withValues(alpha: 0.22)
-                          : c.surfaceHigher,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text('$badge',
-                        style: BngType.tiny.copyWith(
-                            color: selected ? c.onAccent : c.muted)),
-                  ),
-              ],
+              ),
             ),
           ),
         ),
@@ -419,42 +525,173 @@ class _BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-      child: Container(
-        decoration: BoxDecoration(
-          color: c.surfaceHigh.withValues(alpha: 0.96),
-          borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: c.surfaceHigh.withValues(alpha: 0.96),
+              borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.2),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-          ],
-        ),
-        child: NavigationBar(
-          height: 66,
-          backgroundColor: Colors.transparent,
-          indicatorColor: c.accent.withValues(alpha: 0.22),
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          selectedIndex: store.selectedTab.clamp(0, _tabs.length - 1),
-          onDestinationSelected: (i) {
-            store.selectTab(i);
-            _afterSelect(store, i);
-          },
-          destinations: [
-            for (final t in _tabs)
-              NavigationDestination(
-                icon: Icon(t.icon, color: c.muted),
-                selectedIcon: Icon(t.icon, color: c.accent),
-                label: t.label,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final t in _quickTools)
+                    _QuickToolButton(
+                      key: ValueKey('quick-tool-${t.subpage}'),
+                      label: t.label,
+                      icon: t.icon,
+                      selected: _toolSelected(store, t.subpage),
+                      onTap: () => _openToolboxTool(store, t.subpage),
+                    ),
+                ],
               ),
-          ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: Container(
+            decoration: BoxDecoration(
+              color: c.surfaceHigh.withValues(alpha: 0.96),
+              borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.25),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: NavigationBar(
+              height: 66,
+              backgroundColor: Colors.transparent,
+              indicatorColor: c.accent.withValues(alpha: 0.22),
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              selectedIndex: _bottomIndex(store),
+              onDestinationSelected: (i) => _bottomSelect(store, i),
+              destinations: [
+                for (final t in _primaryTabs)
+                  NavigationDestination(
+                    icon: Icon(t.icon, color: c.muted),
+                    selectedIcon: Icon(t.icon, color: c.accent),
+                    label: t.label,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+int _bottomIndex(AppStore store) {
+  switch (store.selectedTab) {
+    case 0:
+      return 0;
+    case 1:
+      return 1;
+    case 4:
+      return 3;
+    default:
+      return 2;
+  }
+}
+
+void _bottomSelect(AppStore store, int i) {
+  switch (i) {
+    case 0:
+      store.selectTab(0);
+    case 1:
+      store.selectTab(1);
+      _afterSelect(store, 1);
+    case 2:
+      _openToolboxHome(store);
+    case 3:
+      store.selectTab(4);
+  }
+}
+
+class _QuickToolButton extends StatelessWidget {
+  const _QuickToolButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return BngPressable(
+      scale: 0.95,
+      child: AnimatedContainer(
+        duration: BngMotion.fade,
+        curve: BngMotion.curve,
+        decoration: BoxDecoration(
+          color: selected ? c.accent.withValues(alpha: 0.18) : Colors.transparent,
+          borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: selected ? c.accent : c.muted),
+                  const SizedBox(width: 4),
+                  Text(
+                    label,
+                    style: BngType.tiny.copyWith(
+                      color: selected ? c.accent : c.text,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
+}
+
+/// 备份冲突里的时间（RFC3339）转成本机 `YYYY-MM-DD HH:MM`。
+///
+/// 空串是平台或网盘没有给时间，显示「—」；解析不了的字符串原样显示，免得把
+/// 空时间画成 1970 年。
+String _conflictTimeText(String iso) {
+  final raw = iso.trim();
+  if (raw.isEmpty) return '—';
+  final t = DateTime.tryParse(raw);
+  if (t == null) return raw;
+  final local = t.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
 }
 
 /// 备份冲突的全局询问。
@@ -487,7 +724,7 @@ class _ConflictDialogState extends State<_ConflictDialog> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640, maxHeight: 620),
           child: Builder(builder: (context) {
-            return BngCard(
+            final card = BngCard(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -496,7 +733,7 @@ class _ConflictDialogState extends State<_ConflictDialog> {
                   const SizedBox(height: 6),
                   Text(
                     '云端已有 ${req.conflicts.length} 个同名文件：覆盖=上传本机版本，跳过=保留云端版本。'
-                    '${anySameMd5 ? '标着「MD5 相同」的与云端内容完全一致。' : ''}',
+                    '${anySameMd5 ? '标着「MD5 相同」的与云端内容完全一致（内容 MD5 相同：云端副本非本应用记录或元数据不同，可直接跳过）。' : ''}',
                     style: BngType.small.copyWith(color: c.muted),
                   ),
                   const SizedBox(height: BngSpace.md),
@@ -505,78 +742,20 @@ class _ConflictDialogState extends State<_ConflictDialog> {
                       shrinkWrap: true,
                       itemCount: req.conflicts.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 6),
-                      itemBuilder: (context, i) {
-                        final f = req.conflicts[i];
-                        final md5 = f.localMd5.length > 8
-                            ? f.localMd5.substring(0, 8)
-                            : f.localMd5;
-                        return Container(
-                          padding: const EdgeInsets.all(BngSpace.md),
-                          decoration: BoxDecoration(
-                            color: c.surfaceHigh,
-                            borderRadius:
-                                BorderRadius.circular(BngSpace.radiusMd),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(f.rel.isEmpty ? f.local : f.rel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: BngType.small
-                                            .copyWith(color: c.text)),
-                                    Text(
-                                      '本机 ${store.formatSize(f.localSize)} · 云端 ${store.formatSize(f.remoteSize)}',
-                                      style: BngType.tiny.copyWith(color: c.muted),
-                                    ),
-                                    if (f.sameMd5)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 2),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.check_rounded,
-                                                size: 12, color: c.success),
-                                            const SizedBox(width: 3),
-                                            Flexible(
-                                              child: Text(
-                                                'MD5 相同（$md5…）',
-                                                maxLines: 1,
-                                                overflow:
-                                                    TextOverflow.ellipsis,
-                                                style: BngType.tiny.copyWith(
-                                                    color: c.success),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              BngSegmented(
-                                labels: const ['覆盖', '跳过'],
-                                index: choices[i],
-                                compact: true,
-                                onChanged: (v) => setState(() => choices[i] = v),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                      itemBuilder: (context, i) =>
+                          _conflictRow(store, req.conflicts[i], i, choices),
                     ),
                   ),
                   const SizedBox(height: BngSpace.lg),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  // 页面 / 窗口变窄时两个按钮自动换行，不会把「保存并继续上传」挤出屏幕。
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: BngSpace.sm,
+                    runSpacing: BngSpace.sm,
                     children: [
                       BngButton('取消（停止备份）',
                           filled: false,
                           onPressed: () => store.cancelConflicts()),
-                      const SizedBox(width: BngSpace.sm),
                       BngButton('保存并继续上传',
                           onPressed: () =>
                               store.answerConflicts(req.runId, choices)),
@@ -585,10 +764,164 @@ class _ConflictDialogState extends State<_ConflictDialog> {
                 ],
               ),
             );
+            if (!bngAnimationsDisabled(context)) {
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0, end: 1),
+                duration: BngMotion.panel,
+                curve: BngMotion.curveDecelerate,
+                child: card,
+                builder: (context, value, child) => Transform.scale(
+                  scale: 0.94 + 0.06 * value,
+                  child: Transform.translate(
+                    offset: Offset(0, 10 * (1 - value)),
+                    child: child,
+                  ),
+                ),
+              );
+            }
+            return card;
           }),
         ),
       ),
     );
+  }
+
+  /// 一条冲突：文件名、两边的大小 / 时间、完整 MD5 与处理选择。
+  ///
+  /// 窄屏上不能把「覆盖 / 跳过」挤在文件信息右边（会溢出），所以信息占满整行、
+  /// 选择控件放下面，并用 Wrap 保证按钮 / 分段控件能换行。
+  Widget _conflictRow(
+    AppStore store,
+    BackupConflict f,
+    int i,
+    List<int> choices,
+  ) {
+    final localMd5 = f.localMd5.trim();
+    final remoteMd5 = f.remoteMd5.trim();
+    final localLine = [
+      '本机 ${store.formatSize(f.localSize)}',
+      '修改 ${_conflictTimeText(f.localMod)}',
+      if (f.localCreated.trim().isNotEmpty)
+        '创建 ${_conflictTimeText(f.localCreated)}',
+    ].join(' · ');
+    final remoteLine = [
+      '云端 ${store.formatSize(f.remoteSize)}',
+      '修改 ${_conflictTimeText(f.remoteMod)}',
+      if (f.remoteCreated.trim().isNotEmpty)
+        '创建 ${_conflictTimeText(f.remoteCreated)}',
+    ].join(' · ');
+    final md5Note = _md5Note(f);
+    return Container(
+      padding: const EdgeInsets.all(BngSpace.md),
+      decoration: BoxDecoration(
+        color: c.surfaceHigh,
+        borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            f.rel.isEmpty ? f.local : f.rel,
+            maxLines: 3,
+            softWrap: true,
+            overflow: TextOverflow.ellipsis,
+            style: BngType.small.copyWith(color: c.text),
+          ),
+          const SizedBox(height: 4),
+          // 本机 / 云端的大小与时间分行；时间从 RFC3339 转成本机时间。
+          Text(
+            localLine,
+            softWrap: true,
+            style: BngType.tiny.copyWith(color: c.muted),
+          ),
+          Text(
+            remoteLine,
+            softWrap: true,
+            style: BngType.tiny.copyWith(color: c.muted),
+          ),
+          const SizedBox(height: 4),
+          // 完整 MD5 分行展示，等宽字体方便逐位对照；窄屏允许折行。
+          Text(
+            '本机 MD5：${localMd5.isEmpty ? '—' : localMd5}',
+            softWrap: true,
+            style: BngType.mono.copyWith(fontSize: 11, color: c.muted),
+          ),
+          Text(
+            '云端 MD5：${remoteMd5.isEmpty ? '—' : remoteMd5}',
+            softWrap: true,
+            style: BngType.mono.copyWith(fontSize: 11, color: c.muted),
+          ),
+          if (f.sameMd5) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: BngSpace.sm,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                BngChip(
+                  label: 'MD5 相同',
+                  icon: Icons.check_rounded,
+                  color: c.success,
+                ),
+              ],
+            ),
+          ],
+          if (md5Note != null) ...[
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.info_outline_rounded,
+                    size: 12,
+                    color: c.muted,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    md5Note,
+                    softWrap: true,
+                    style: BngType.tiny.copyWith(color: c.muted),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: BngSpace.sm),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: BngSpace.sm,
+            runSpacing: BngSpace.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              BngSegmented(
+                labels: const ['覆盖', '跳过'],
+                index: choices[i],
+                compact: true,
+                onChanged: (v) => setState(() => choices[i] = v),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 两边 MD5 为什么看起来一样 / 不一样，或为什么不能比较。
+  String? _md5Note(BackupConflict f) {
+    if (f.encrypted) {
+      return '加密备份：云端是 OpenPGP（.gpg）密文，大小与云端 MD5 都是密文值，不能和本机明文比较。';
+    }
+    if (f.remoteMd5.trim().isEmpty) {
+      return '云端没有提供 MD5，无法判断两份内容是否一致。';
+    }
+    if (f.localMd5.trim().isEmpty) {
+      return '本机没有提供 MD5，无法判断两份内容是否一致。';
+    }
+    return null;
   }
 }
 

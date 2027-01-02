@@ -3,12 +3,14 @@
 /// 看不到它在推进、也不知道卡在比对阶段是为什么。
 ///
 /// 现在：
-/// - 卡片在「已处理 X / Y 个文件」下面多一行「现在在做什么 · 已 N 秒」（暂停时不显示）；
+/// - 卡片在「已处理 X / Y 个文件」下面多一行「现在在做什么 · 已 N 秒 / 分钟 / 小时」（暂停时不显示）；
 /// - 列表按 `state` 显示：上传中（字节 / 速度 / 进度条）、比对中、已跳过、失败，
 ///   后三种不画进度条，原因写在名字下面；
-/// - 标题按有没有在比对 / 上传区分「备份正在上传 N 个文件」和「备份最近处理 N 个文件」。
+/// - 标题按有没有在比对 / 上传区分「备份当前 N 个文件（上传中 … · 比对中 … · 已暂停 …）」
+///   和「备份最近处理 N 个文件」。
 import 'package:baidunetgo/core/models.dart';
 import 'package:baidunetgo/core/store.dart';
+import 'package:baidunetgo/design/backup_status_card.dart';
 import 'package:baidunetgo/design/tokens.dart';
 import 'package:baidunetgo/design/widgets.dart';
 import 'package:baidunetgo/screens/transfers.dart';
@@ -130,8 +132,11 @@ void main() {
     // 卡片：现在在做什么 + 已经卡了多久（这正是用户问的「比对阶段卡住」）。
     expect(find.text('正在算本机 MD5 · 已 12 秒'), findsOneWidget);
 
-    // 还有文件在上传，标题保持「正在上传」；N 是全部文件数。
-    expect(inTransferList('备份正在上传 4 个文件'), findsOneWidget);
+    // 还有文件在处理时按各状态分开写数量，不把跳过 / 失败也算成正在上传。
+    expect(
+      inTransferList('备份当前 4 个文件（上传中 1 · 比对中 1 · 已暂停 0）'),
+      findsOneWidget,
+    );
 
     // 三种状态各出现一次：比对中（蓝）、已跳过（灰）、失败（红）。
     expect(inTransferList('比对中'), findsOneWidget);
@@ -170,6 +175,7 @@ void main() {
 
     expect(inTransferList('备份最近处理 3 个文件'), findsOneWidget);
     expect(find.textContaining('备份正在上传'), findsNothing);
+    expect(find.textContaining('备份当前'), findsNothing);
     // 上传阶段的说明照样在（阶段行不依赖文件列表）。
     expect(find.text('正在上传 · 已 4 秒'), findsOneWidget);
     // 空任务区的副标题也不该说正在上传。
@@ -191,6 +197,66 @@ void main() {
 
     expect(find.text('读取云端目录'), findsOneWidget);
     expect(find.textContaining('已 1 秒'), findsNothing);
+    expect(tester.takeException(), isNull);
+    store.dispose();
+  });
+
+  testWidgets('阶段计时满 1 分钟改用分钟、满 1 小时改用小时', (tester) async {
+    Future<void> pumpWith(int seconds) => pumpTransfers(
+      tester,
+      makeStore(
+        const [],
+        phase: 'upload',
+        note: '正在上传',
+        phaseSeconds: seconds,
+      ),
+    );
+
+    await pumpWith(59);
+    expect(find.text('正在上传 · 已 59 秒'), findsOneWidget);
+    await pumpWith(60);
+    expect(find.text('正在上传 · 已 1 分钟'), findsOneWidget);
+    expect(find.textContaining('已 60 秒'), findsNothing);
+    await pumpWith(3599);
+    expect(find.text('正在上传 · 已 59 分钟'), findsOneWidget);
+    await pumpWith(3600);
+    expect(find.text('正在上传 · 已 1 小时'), findsOneWidget);
+    expect(find.textContaining('已 3600 秒'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('formatPhaseElapsed 整数取整边界', () {
+    expect(formatPhaseElapsed('上传中', 1), '上传中');
+    expect(formatPhaseElapsed('上传中', 59), '上传中 · 已 59 秒');
+    expect(formatPhaseElapsed('上传中', 60), '上传中 · 已 1 分钟');
+    expect(formatPhaseElapsed('上传中', 119), '上传中 · 已 1 分钟');
+    expect(formatPhaseElapsed('上传中', 3599), '上传中 · 已 59 分钟');
+    expect(formatPhaseElapsed('上传中', 3600), '上传中 · 已 1 小时');
+    expect(formatPhaseElapsed('上传中', 7199), '上传中 · 已 1 小时');
+    expect(formatPhaseElapsed('上传中', 7200), '上传中 · 已 2 小时');
+  });
+
+  testWidgets('混合状态标题按实际上传中 / 比对中 / 已暂停数量写，360dp 不溢出', (tester) async {
+    final store = makeStore(
+      [
+        fileAt('照片/a.heic', state: 'uploading'),
+        fileAt('照片/b.heic', state: 'uploading'),
+        fileAt('照片/c.heic', state: 'hashing'),
+        fileAt('照片/d.heic', state: 'paused'),
+        fileAt('照片/e.heic', state: 'skipped'),
+        fileAt('照片/f.heic', state: 'failed'),
+      ],
+      phase: 'upload',
+      note: '正在上传',
+      phaseSeconds: 75,
+    );
+    await pumpTransfers(tester, store, size: const Size(360, 900));
+
+    expect(
+      inTransferList('备份当前 6 个文件（上传中 2 · 比对中 1 · 已暂停 1）'),
+      findsOneWidget,
+    );
+    expect(find.text('正在上传 · 已 1 分钟'), findsOneWidget);
     expect(tester.takeException(), isNull);
     store.dispose();
   });

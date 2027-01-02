@@ -2,12 +2,16 @@
 /// 过 60% 的黑色遮罩仍然看得见。
 ///
 /// 交互：
-/// - 双指 / 滚轮缩放（InteractiveViewer 1×–5×），双击在 1× / 2.5× 之间切换；
+/// - 双指 / 滚轮缩放（InteractiveViewer 1×–5×），双击在 1× / 2.5× 之间切换，
+///   缩放走对数尺度平滑动画并以触点/视口中心为不动点；
+/// - 顶部胶囊提供缩小、实时缩放百分比（点击复位）和放大；
+/// - 单击图片在显示/隐藏顶部与底部工具栏之间切换（淡入淡出 + 轻微位移）；
 /// - 底部居中的悬浮工具栏：移动、删除、查看详细信息；
 /// - 键盘：Esc 关闭，+/- 缩放，0 复位（工具栏按钮也能用 Tab 聚焦、回车触发）。
 library;
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +19,7 @@ import 'package:flutter/services.dart';
 import '../core/core_host.dart';
 import '../core/models.dart';
 import '../core/store.dart';
+import '../design/motion.dart';
 import '../design/pickers.dart';
 import '../design/tokens.dart';
 import '../design/widgets.dart';
@@ -46,7 +51,7 @@ class ImageViewerPage extends StatefulWidget {
     'avif',
   };
 
-  static const Duration zoomDuration = Duration(milliseconds: 200);
+  static const Duration zoomDuration = Duration(milliseconds: 240);
 
   final AppStore store;
   final BngFile file;
@@ -66,9 +71,21 @@ class ImageViewerPage extends StatefulWidget {
       pageBuilder: (context, animation, secondaryAnimation) =>
           ImageViewerPage(store: store, file: file, info: info),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: BngMotion.curveDecelerate,
+          reverseCurve: BngMotion.curveAccelerate,
+        );
+        final reducedMotion =
+            MediaQuery.maybeOf(context)?.disableAnimations ?? false;
         return FadeTransition(
-          opacity: CurvedAnimation(parent: animation, curve: BngMotion.curve),
-          child: child,
+          opacity: curved,
+          child: ScaleTransition(
+            scale: reducedMotion
+                ? const AlwaysStoppedAnimation<double>(1)
+                : Tween<double>(begin: 0.94, end: 1).animate(curved),
+            child: child,
+          ),
         );
       },
     );
@@ -87,6 +104,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   Key _imageKey = UniqueKey();
   Offset? _doubleTapAt;
   bool _openingExternally = false;
+  bool _chromeVisible = true;
 
   /// 图片分块下载的最新进度；非 null 时顶部显示横幅，首帧到达后清空。
   PreviewFetch? _fetch;
@@ -123,22 +141,36 @@ class _ImageViewerPageState extends State<ImageViewerPage>
 
   void _onZoomTick() {
     if (!mounted) return;
-    final t = Curves.easeOutCubic.transform(_zoomController.value);
-    _transform.value = _blend(_zoomBegin, _zoomEnd, t);
-  }
-
-  /// 两个仿射矩阵之间逐项插值：这里只有等比缩放和平移，够用且不会因为
-  /// 分解四元数在接近 1× 时抖动。
-  static Matrix4 _blend(Matrix4 a, Matrix4 b, double t) {
+    final t = BngMotion.curve.transform(_zoomController.value);
+    final s0 = _zoomBegin.getMaxScaleOnAxis().clamp(0.01, 100.0).toDouble();
+    final s1 = _zoomEnd.getMaxScaleOnAxis().clamp(0.01, 100.0).toDouble();
+    // 对数尺度插值：从 1× 到 5× 与从 5× 到 1× 的视觉缩放速度对称，
+    // 也不会像线性倍数插值那样前段猛冲后段拖沓。
+    final scale = s0 * math.pow(s1 / s0, t).toDouble();
+    final tx = _zoomBegin.storage[12] +
+        (_zoomEnd.storage[12] - _zoomBegin.storage[12]) * t;
+    final ty = _zoomBegin.storage[13] +
+        (_zoomEnd.storage[13] - _zoomBegin.storage[13]) * t;
     final out = Matrix4.identity();
-    for (var i = 0; i < 16; i++) {
-      out.storage[i] = a.storage[i] + (b.storage[i] - a.storage[i]) * t;
-    }
-    return out;
+    out.storage[0] = scale;
+    out.storage[5] = scale;
+    out.storage[12] = tx;
+    out.storage[13] = ty;
+    _transform.value = out;
   }
 
   void _animateTo(Matrix4 target) {
-    _zoomBegin = Matrix4.copy(_transform.value);
+    final current = _transform.value;
+    final scaleDelta = (_scale - target.getMaxScaleOnAxis()).abs();
+    final dx = (current.storage[12] - target.storage[12]).abs();
+    final dy = (current.storage[13] - target.storage[13]).abs();
+    if (scaleDelta < 0.001 && dx < 0.5 && dy < 0.5) return;
+    if (!mounted || bngAnimationsDisabled(context)) {
+      _zoomController.stop();
+      _transform.value = target;
+      return;
+    }
+    _zoomBegin = Matrix4.copy(current);
     _zoomEnd = target;
     _zoomController.forward(from: 0);
   }
@@ -156,10 +188,11 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   }
 
   void _zoomTo(double scale, Offset focal) {
-    if (scale <= 1.001) {
+    final clamped = scale.clamp(1.0, 5.0);
+    if (clamped <= 1.001) {
       _animateTo(Matrix4.identity());
     } else {
-      _animateTo(_matrixFor(focal, scale));
+      _animateTo(_matrixFor(focal, clamped));
     }
   }
 
@@ -340,8 +373,26 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                   ),
                 ),
                 Positioned.fill(child: _zoomable(size)),
-                Positioned(left: 0, right: 0, top: 0, child: _topArea()),
-                Positioned(left: 0, right: 0, bottom: 0, child: _toolbar()),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _animatedChrome(
+                    key: const ValueKey('image-viewer-top-chrome'),
+                    child: _topArea(),
+                    hiddenDy: -0.08,
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _animatedChrome(
+                    key: const ValueKey('image-viewer-bottom-chrome'),
+                    child: _toolbar(),
+                    hiddenDy: 0.08,
+                  ),
+                ),
               ],
             ),
           ),
@@ -353,6 +404,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   Widget _zoomable(Size size) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _chromeVisible = !_chromeVisible),
       onDoubleTapDown: (details) => _doubleTapAt = details.localPosition,
       onDoubleTap: _toggleZoom,
       child: InteractiveViewer(
@@ -372,41 +424,49 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   }
 
   Widget _image() {
-    return BngTrackedNetworkImage(
-      key: _imageKey,
-      image: NetworkImage(widget.info.url),
-      fit: BoxFit.contain,
-      loadingBuilder: (context, progress) => const BngLoading(label: '正在载入图片…'),
-      errorBuilder: (context, error, stackTrace) => _errorState(),
-      onProgress: (fetch) {
-        if (!mounted || _imageLoaded) return;
-        // 分块事件很密（每个网络块一次），父级每块都 setState 会白白重建
-        // 整个浮层；只在整数百分位变化或满 150ms 时刷新横幅（子组件内部
-        // 仍在每块更新自己的计数）。
-        final percent = fetch.fraction == null
-            ? null
-            : (fetch.fraction! * 100).floor();
-        final now = DateTime.now();
-        final due =
-            _fetch == null ||
-            percent != _lastProgressPercent ||
-            _lastProgressPaint == null ||
-            now.difference(_lastProgressPaint!) >=
-                const Duration(milliseconds: 150);
-        if (!due) return;
-        _lastProgressPaint = now;
-        _lastProgressPercent = percent;
-        setState(() => _fetch = fetch);
-      },
-      onLoaded: () {
-        _imageLoaded = true;
-        if (!mounted || _fetch == null) return;
-        setState(() => _fetch = null);
-      },
-      onError: (_, __) {
-        if (!mounted || _fetch == null) return;
-        setState(() => _fetch = null);
-      },
+    final disabled = bngAnimationsDisabled(context);
+    return AnimatedScale(
+      scale: _imageLoaded ? 1.0 : 0.985,
+      duration: disabled ? Duration.zero : BngMotion.enter,
+      curve: BngMotion.curveDecelerate,
+      child: BngTrackedNetworkImage(
+        key: _imageKey,
+        image: NetworkImage(widget.info.url),
+        fit: BoxFit.contain,
+        loadingBuilder: (context, progress) => const BngLoading(label: '正在载入图片…'),
+        errorBuilder: (context, error, stackTrace) => _errorState(),
+        onProgress: (fetch) {
+          if (!mounted || _imageLoaded) return;
+          // 分块事件很密（每个网络块一次），父级每块都 setState 会白白重建
+          // 整个浮层；只在整数百分位变化或满 150ms 时刷新横幅（子组件内部
+          // 仍在每块更新自己的计数）。
+          final percent = fetch.fraction == null
+              ? null
+              : (fetch.fraction! * 100).floor();
+          final now = DateTime.now();
+          final due =
+              _fetch == null ||
+              percent != _lastProgressPercent ||
+              _lastProgressPaint == null ||
+              now.difference(_lastProgressPaint!) >=
+                  const Duration(milliseconds: 150);
+          if (!due) return;
+          _lastProgressPaint = now;
+          _lastProgressPercent = percent;
+          setState(() => _fetch = fetch);
+        },
+        onLoaded: () {
+          if (!mounted) return;
+          setState(() {
+            _imageLoaded = true;
+            _fetch = null;
+          });
+        },
+        onError: (_, __) {
+          if (!mounted || _fetch == null) return;
+          setState(() => _fetch = null);
+        },
+      ),
     );
   }
 
@@ -482,6 +542,100 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     );
   }
 
+  Widget _animatedChrome({
+    Key? key,
+    required Widget child,
+    required double hiddenDy,
+  }) {
+    final disabled = bngAnimationsDisabled(context);
+    final duration = disabled ? Duration.zero : BngMotion.panel;
+    final curve = _chromeVisible
+        ? BngMotion.curveDecelerate
+        : BngMotion.curveAccelerate;
+    return IgnorePointer(
+      key: key,
+      ignoring: !_chromeVisible,
+      child: ExcludeSemantics(
+        excluding: !_chromeVisible,
+        child: AnimatedOpacity(
+          opacity: _chromeVisible ? 1.0 : 0.0,
+          duration: duration,
+          curve: curve,
+          child: AnimatedSlide(
+            offset: _chromeVisible ? Offset.zero : Offset(0, hiddenDy),
+            duration: duration,
+            curve: curve,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _zoomControls() {
+    return ValueListenableBuilder<Matrix4>(
+      valueListenable: _transform,
+      builder: (context, value, _) {
+        final scale = value.getMaxScaleOnAxis();
+        final canZoomOut = scale > 1.001;
+        final canZoomIn = scale < 4.999;
+        return Container(
+          decoration: BoxDecoration(
+            color: c.surfaceHigher.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+            border: Border.all(color: c.outline.withValues(alpha: 0.7)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: '缩小',
+                onPressed: canZoomOut ? () => _zoomStep(0.8) : null,
+                icon: const Icon(Icons.remove_rounded),
+                iconSize: 18,
+                color: c.text,
+                disabledColor: c.muted.withValues(alpha: 0.45),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+              ),
+              Tooltip(
+                message: '重置缩放',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+                  onTap: _resetZoom,
+                  child: Container(
+                    key: const ValueKey('image-viewer-zoom-percent'),
+                    constraints: const BoxConstraints(
+                      minWidth: 52,
+                      minHeight: 36,
+                    ),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      '${(scale * 100).round()}%',
+                      style: BngType.bodyStrong.copyWith(color: c.text),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '放大',
+                onPressed: canZoomIn ? () => _zoomStep(1.25) : null,
+                icon: const Icon(Icons.add_rounded),
+                iconSize: 18,
+                color: c.text,
+                disabledColor: c.muted.withValues(alpha: 0.45),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _topBar() {
     return Row(
       children: [
@@ -506,6 +660,8 @@ class _ImageViewerPageState extends State<ImageViewerPage>
             ),
           ),
         ),
+        const SizedBox(width: BngSpace.sm),
+        _zoomControls(),
         const SizedBox(width: BngSpace.sm),
         BngIconButton(Icons.close_rounded, tooltip: '关闭', onPressed: _close),
       ],

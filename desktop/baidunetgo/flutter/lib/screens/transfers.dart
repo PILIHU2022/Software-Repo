@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../design/backup_status_card.dart';
+import '../design/motion.dart';
 import '../design/tokens.dart';
 import '../design/widgets.dart';
 
@@ -71,11 +72,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
                 children: [
                   Text('传输', style: BngType.display.copyWith(color: c.text)),
                   const Spacer(),
-                  if (wide)
-                    for (var i = 0; i < speedChips.length; i++) ...[
-                      if (i > 0) const SizedBox(width: BngSpace.sm),
-                      speedChips[i],
-                    ],
                   const SizedBox(width: BngSpace.sm),
                   BngIconButton(Icons.pause_circle_outline_rounded,
                       tooltip: '全部暂停', onPressed: store.pauseAll),
@@ -123,6 +119,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
                           style: BngType.small.copyWith(color: c.muted)),
                   ],
                 ),
+              if (wide) ...[
+                const SizedBox(height: BngSpace.md),
+                _DesktopTransferOverview(store: store),
+              ],
             ],
           ),
         ),
@@ -190,8 +190,154 @@ class _TransfersScreenState extends State<TransfersScreen> {
   }
 }
 
+class _TransferMetric {
+  final IconData icon;
+  final String label;
+  final String value;
+  final String detail;
+  final Color color;
+
+  const _TransferMetric({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.color,
+  });
+}
+
+/// 桌面宽屏传输页顶部的紧凑概览：速度、队列与生效并发策略分块展示，
+/// 不再把网速胶囊挤在标题行里。手机宽度仍走原来的紧凑标题行。
+class _DesktopTransferOverview extends StatelessWidget {
+  const _DesktopTransferOverview({required this.store});
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = store.transfers;
+    final failed = t.tasks.where((task) => task.isFailed).length;
+    String speedText(double speed, int count) => speed > 0
+        ? formatSpeedText(speed)
+        : (count > 0 ? '连接中…' : '0 B/s');
+    final connections = <String>[
+      if (t.threads > 0) '${t.threads} 下载连接',
+      if (t.uploadConns > 0) '${t.uploadConns} 上传连接',
+    ];
+    final metrics = <_TransferMetric>[
+      _TransferMetric(
+        icon: Icons.south_rounded,
+        label: '下行速率',
+        value: speedText(t.downSpeed, t.down),
+        detail: t.down > 0 ? '${t.down} 个下载任务' : '当前没有下载',
+        color: c.success,
+      ),
+      _TransferMetric(
+        icon: Icons.north_rounded,
+        label: '上行速率',
+        value: speedText(t.upSpeed, t.up),
+        detail: t.up > 0 ? '${t.up} 个上传任务' : '当前没有上传',
+        color: c.accent,
+      ),
+      _TransferMetric(
+        icon: Icons.queue_play_next_rounded,
+        label: '队列概览',
+        value: '${t.active} 个进行中',
+        detail: '${t.queued} 个排队 · $failed 个失败',
+        color: c.warning,
+      ),
+      _TransferMetric(
+        icon: Icons.hub_rounded,
+        label: '并发策略',
+        value: '下载 ${t.parallelDown} · 上传 ${t.parallelUp}',
+        detail: connections.isEmpty ? '使用默认连接数' : connections.join(' · '),
+        color: c.folder,
+      ),
+    ];
+    return BngCard(
+      padding: const EdgeInsets.all(BngSpace.md),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const gap = BngSpace.sm;
+          final columns = constraints.maxWidth >= 820
+              ? 4
+              : (constraints.maxWidth >= 520 ? 2 : 1);
+          final tileWidth =
+              (constraints.maxWidth - gap * (columns - 1)) / columns;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final metric in metrics)
+                SizedBox(
+                  width: tileWidth,
+                  child: _TransferMetricTile(metric: metric),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _TransferMetricTile extends StatelessWidget {
+  const _TransferMetricTile({required this.metric});
+  final _TransferMetric metric;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(BngSpace.md),
+      decoration: BoxDecoration(
+        color: metric.color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+        border: Border.all(color: metric.color.withValues(alpha: 0.16)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(metric.icon, size: 15, color: metric.color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  metric.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: BngType.tiny.copyWith(
+                    color: c.muted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            metric.value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: BngType.heading.copyWith(color: c.text, fontSize: 15),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            metric.detail,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: BngType.tiny.copyWith(color: c.muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 这一批备份文件里还有正在比对 / 上传 / 被单独暂停的（旧后端没有 `state`，
 /// 按上传中算）。单独暂停的文件仍在这轮备份里，所以标题照样说「正在上传」。
+int _backupStateCount(List<BackupFileProgress> files, String state) =>
+    files.where((f) => f.state == state).length;
+
 bool _backupActivelyProcessing(List<BackupFileProgress> files) => files.any(
   (f) =>
       f.state == 'hashing' ||
@@ -232,6 +378,11 @@ class _BackupUploadFiles extends StatelessWidget {
     // 还有在比对 / 上传的才叫「正在上传」；都处理完了（比如一批全是跳过）叫
     // 「最近处理」，免得标题说正在上传、列表里却全是「已跳过」。
     final busy = _backupActivelyProcessing(files);
+    final uploading = files
+        .where((f) => f.state.isEmpty || f.state == 'uploading')
+        .length;
+    final hashing = _backupStateCount(files, 'hashing');
+    final paused = _backupStateCount(files, 'paused');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -241,9 +392,12 @@ class _BackupUploadFiles extends StatelessWidget {
             const SizedBox(width: BngSpace.xs + 2),
             Expanded(
               child: Text(
-                // N 用真实数量：显示条数被 maxRows 截断时标题仍是全部文件数。
+                // 标题写清各状态的实际数量：列表里还有跳过 / 失败 / 取消的
+                // 行，不能把整个列表的文件数都说成「正在上传」。显示条数被
+                // maxRows 截断时数量仍是未截断前的真实数量。
                 busy
-                    ? '备份正在上传 ${files.length} 个文件'
+                    ? '备份当前 ${files.length} 个文件'
+                      '（上传中 $uploading · 比对中 $hashing · 已暂停 $paused）'
                     : '备份最近处理 ${files.length} 个文件',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -275,19 +429,23 @@ class _BackupUploadFiles extends StatelessWidget {
   /// 一条：文件名（+ 加密标记）和右侧的状态 / 逐文件按钮。
   ///
   /// 上传中（含旧数据没有 `state`）：名字下面一行字节数 / 速度，再下面是细
-  /// 进度条；右侧是「暂停这个文件」+「取消上传这个文件」。
+  /// 进度条与百分比；右侧是「暂停这个文件」+「取消上传这个文件」。
   /// 比对中：右侧状态名，下面一行 note；同样可以单独暂停 / 取消。
-  /// 单独暂停：右侧「已暂停」，按钮换成「继续上传」+「取消上传这个文件」。
+  /// 单独暂停：右侧「已暂停」，下面保留字节数、进度条与百分比（不显示残留
+  /// 速度），按钮换成「继续上传」+「取消上传这个文件」。
   /// 已跳过 / 失败 / 已取消：只有状态名和原因，不给按钮；它们不画进度条。
   Widget _row(BackupFileProgress f) {
     // 手机这一行很窄：字节与速度里不留空格，否则「19.7 MB / 722 MB ·
     // 48.8 KB/s」会被省略号咬掉单位。
     String tight(String text) => text.replaceAll(' ', '');
-    final speed = f.speed > 0 ? tight(formatSpeedText(f.speed)) : '';
     final hashing = f.state == 'hashing';
     final paused = f.state == 'paused';
     // 旧后端没有 `state`：按「正在上传」处理，和以前一样。
     final uploading = f.state.isEmpty || f.state == 'uploading';
+    // 暂停时只留已传 / 总量，不显示停住之前的残留速度。
+    final speed = uploading && f.speed > 0
+        ? tight(formatSpeedText(f.speed))
+        : '';
     final (icon, iconColor, label, labelColor) = switch (f.state) {
       'hashing' => (
         Icons.fingerprint_rounded,
@@ -317,6 +475,10 @@ class _BackupUploadFiles extends StatelessWidget {
       '${tight(formatBytesText(f.done))}/${tight(formatBytesText(f.total))}',
       if (speed.isNotEmpty) speed,
     ].join(' · ');
+    final percent = f.total > 0
+        ? (f.done * 100 / f.total).round().clamp(0, 100)
+        : 0;
+    final showProgress = uploading || (paused && f.total > 0);
     // 这个文件此刻还能单独操作：整个备份在跑，而且它还在处理队列里。
     final controllable =
         active && f.remote.isNotEmpty && (uploading || hashing || paused);
@@ -339,7 +501,8 @@ class _BackupUploadFiles extends StatelessWidget {
                         Flexible(
                           child: Text(
                             f.name,
-                            maxLines: 1,
+                            maxLines: 2,
+                            softWrap: true,
                             overflow: TextOverflow.ellipsis,
                             style: BngType.small.copyWith(color: c.text),
                           ),
@@ -401,7 +564,7 @@ class _BackupUploadFiles extends StatelessWidget {
               ],
             ],
           ),
-          // 原因单独一行（和名字左边对齐），过长省略；没有 note 就不占位置。
+          // 原因单独一行（和名字左边对齐），过长换行；没有 note 就不占位置。
           if (!uploading && note.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(
@@ -410,14 +573,33 @@ class _BackupUploadFiles extends StatelessWidget {
               ),
               child: Text(
                 note,
-                maxLines: 1,
+                maxLines: f.state == 'failed' ? 8 : 4,
+                softWrap: true,
                 overflow: TextOverflow.ellipsis,
                 style: BngType.tiny.copyWith(color: c.muted),
               ),
             ),
-          if (uploading) ...[
+          if (showProgress) ...[
             const SizedBox(height: 6),
-            BngProgress(value: f.progress, height: 4, color: c.accent),
+            Row(
+              children: [
+                Expanded(
+                  child: BngProgress(
+                    value: f.progress.clamp(0.0, 1.0),
+                    height: 4,
+                    color: c.accent,
+                  ),
+                ),
+                const SizedBox(width: BngSpace.sm),
+                Text(
+                  '$percent%',
+                  maxLines: 1,
+                  style: BngType.tiny.copyWith(
+                    color: paused ? c.muted : c.accent,
+                  ),
+                ),
+              ],
+            ),
           ],
         ],
       ),
@@ -464,6 +646,13 @@ class _TransferCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final downloading = task.kind == 'download';
     final color = downloading ? c.success : c.accent;
+    final previewable = isPreviewableName(
+      task.name.isNotEmpty ? task.name : task.remote,
+    );
+    final canOpen = downloading &&
+        task.isDone &&
+        task.state == 'done' &&
+        task.local.isNotEmpty;
     final stateLabel = switch (task.state) {
       'running' => downloading ? '下载中' : '上传中',
       'paused' => '已暂停',
@@ -471,10 +660,22 @@ class _TransferCard extends StatelessWidget {
       'failed' => '失败',
       _ => '排队中',
     };
-    return Padding(
-      padding: const EdgeInsets.only(bottom: BngSpace.sm),
-      child: BngCard(
-        padding: const EdgeInsets.all(BngSpace.md),
+    return BngPressable(
+      enabled: canOpen,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: BngSpace.sm),
+        child: BngCard(
+          padding: const EdgeInsets.all(BngSpace.md),
+        onTap: canOpen
+            ? () {
+                store.openLocalFile(
+                  task.local,
+                  name: task.name.isNotEmpty
+                      ? task.name
+                      : task.local.split(RegExp(r'[/\\]')).last,
+                );
+              }
+            : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -555,7 +756,25 @@ class _TransferCard extends StatelessWidget {
                 color: task.isFailed ? c.danger : color,
               ),
             ],
+            if (downloading && !previewable) ...[
+              const SizedBox(height: BngSpace.sm),
+              Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 13, color: c.muted),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      '下载后使用其他应用打开',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: BngType.tiny.copyWith(color: c.muted),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
+        ),
         ),
       ),
     );

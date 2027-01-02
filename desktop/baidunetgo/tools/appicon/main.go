@@ -1,13 +1,21 @@
-// Command appicon composes the app icon, resources/icon.png: the Baidu
-// Netdisk cloud logo (tools/appicon/assets/netdisk_logo.png) centered on a
-// white rounded square laid out on macOS's icon grid (an 824 px body in a
-// 1024 px canvas, with its shadow). Run it from the repository root after
-// changing the drawing.
+// Command appicon draws the app icon, resources/icon.png: a white cloud with
+// a downward arrow on a blue squircle in the accent's colours, laid out on
+// macOS's icon grid (an 824 px body in a 1024 px canvas, with its shadow).
+//
+// Everything is drawn from signed distance fields in code, so the mark is
+// razor sharp at every size and no bitmap is upscaled: the cloud is a smooth
+// union of three circles and a rounded base, the arrow is a rounded shaft and
+// a triangle carved out in the mid-tone blue of the tile. Run it from the
+// repository root after changing the drawing:
+//
+//	go run ./tools/appicon
+//
+// The old tools/appicon/assets/netdisk_logo.png is kept as the source art for
+// the Android classic launcher icon (see android/tools/gen-launcher-icons.sh);
+// this tool no longer embeds it.
 package main
 
 import (
-	"bytes"
-	_ "embed"
 	"image"
 	"image/png"
 	"log"
@@ -15,31 +23,37 @@ import (
 	"os"
 )
 
-//go:embed assets/netdisk_logo.png
-var logoPNG []byte
-
 const (
 	size = 1024
-	body = 412 // half the white square's side
+	body = 412 // half the blue squircle's side
 	ss   = 4   // samples per pixel along each axis
-
-	// The logo's place on the square: its width, about 58 % of the
-	// canvas, centered a little above the middle so that its shadow
-	// leaves room below it.
-	logoW      = 594
-	logoCx     = 512
-	logoCy     = 504
-	shadowDy   = 16   // the logo's shadow falls this far below it
-	shadowBlur = 10   // the shadow's gaussian sigma, in pixels
-	shadowA    = 0.16 // the shadow's strongest alpha
 )
 
-// Colors of the white square from top to bottom, faintly blue at the foot
-// so that the cloud reads against it.
-var top, bottom = rgb(255, 255, 255), rgb(0xf1, 0xf5, 0xfa)
+// Colours of the blue tile from top to bottom (the accent of the app), and the
+// mid-tone the arrow is cut in so it reads as a hole through the cloud.
+var (
+	top, bottom = rgb(0x3d, 0x9b, 0xff), rgb(0x00, 0x62, 0xe0)
+	arrowBlue   = rgb(0x1e, 0x84, 0xf2)
+)
 
-// shadowTint is the color of the logo's drop shadow, a deep blue-gray.
-var shadowTint = rgb(0x25, 0x3d, 0x5c)
+// The cloud and arrow, in the icon's 1024 px space, centred in the body.
+// They are the same proportions the Android 原版云朵 foreground uses (a big
+// white cloud with a downward arrow), drawn large so the mark still reads at
+// 16 px in a taskbar or title bar.
+const (
+	cloudLeftX, cloudLeftY, cloudLeftR    = 382.4, 524.0, 131.76
+	cloudRightX, cloudRightY, cloudRightR = 654.56, 531.56, 127.44
+	cloudTopX, cloudTopY, cloudTopR       = 512.0, 437.6, 162.0
+	cloudBaseX0, cloudBaseY0              = 283.04, 524.0
+	cloudBaseX1, cloudBaseY1, cloudBaseR  = 740.96, 675.2, 77.76
+)
+
+const (
+	arrowShaftX0, arrowShaftY0              = 481.76, 439.76
+	arrowShaftX1, arrowShaftY1, arrowShaftR = 542.24, 540.2, 15.0
+	arrowHeadX0, arrowHeadX1, arrowHeadY    = 429.92, 594.08, 529.4
+	arrowTipX, arrowTipY                    = 512.0, 642.8
+)
 
 type vec struct{ r, g, b float64 }
 
@@ -49,7 +63,7 @@ func mix(a, b vec, t float64) vec {
 	return vec{a.r + (b.r-a.r)*t, a.g + (b.g-a.g)*t, a.b + (b.b-a.b)*t}
 }
 
-// squircle is the signed distance, roughly, to the icon's body.
+// squircle is the signed distance, roughly, to the tile's body.
 func squircle(x, y float64) float64 {
 	const n = 5.0
 	x, y = math.Abs(x-512), math.Abs(y-512)
@@ -61,7 +75,68 @@ func smoothstep(a, b, x float64) float64 {
 	return t * t * (3 - 2*t)
 }
 
-// paint composites color c with alpha a over the premultiplied pixel p.
+func clamp(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
+
+// smin is the polynomial smooth minimum: it joins two distance fields with a
+// fillet of radius k instead of a hard crease, so the cloud's lobes meet in
+// soft curves.
+func smin(a, b, k float64) float64 {
+	h := clamp(0.5+0.5*(b-a)/k, 0, 1)
+	return b*(1-h) + a*h - k*h*(1-h)
+}
+
+func sdCircle(x, y, cx, cy, r float64) float64 { return math.Hypot(x-cx, y-cy) - r }
+
+// sdRoundBox is the signed distance to an axis-aligned rounded rectangle.
+func sdRoundBox(x, y, x0, y0, x1, y1, r float64) float64 {
+	cx, cy := (x0+x1)/2, (y0+y1)/2
+	hx, hy := (x1-x0)/2-r, (y1-y0)/2-r
+	dx := math.Max(math.Abs(x-cx)-hx, 0)
+	dy := math.Max(math.Abs(y-cy)-hy, 0)
+	return math.Hypot(dx, dy) - r
+}
+
+func sdSegment(x, y, ax, ay, bx, by float64) float64 {
+	pax, pay := x-ax, y-ay
+	bax, bay := bx-ax, by-ay
+	h := clamp((pax*bax+pay*bay)/(bax*bax+bay*bay), 0, 1)
+	return math.Hypot(pax-bax*h, pay-bay*h)
+}
+
+// sdTriangle is the exact distance to a triangle, negative inside.
+func sdTriangle(x, y, ax, ay, bx, by, cx, cy float64) float64 {
+	d := math.Min(
+		sdSegment(x, y, ax, ay, bx, by),
+		math.Min(sdSegment(x, y, bx, by, cx, cy), sdSegment(x, y, cx, cy, ax, ay)),
+	)
+	c1 := (bx-ax)*(y-ay) - (by-ay)*(x-ax)
+	c2 := (cx-bx)*(y-by) - (cy-by)*(x-bx)
+	c3 := (ax-cx)*(y-cy) - (ay-cy)*(x-cx)
+	if (c1 >= 0 && c2 >= 0 && c3 >= 0) || (c1 <= 0 && c2 <= 0 && c3 <= 0) {
+		return -d
+	}
+	return d
+}
+
+// sdCloud is the positive-outside distance to the cloud: three circles and a
+// rounded base merged with smooth unions.
+func sdCloud(x, y float64) float64 {
+	d := sdCircle(x, y, cloudLeftX, cloudLeftY, cloudLeftR)
+	d = smin(d, sdCircle(x, y, cloudRightX, cloudRightY, cloudRightR), 26)
+	d = smin(d, sdCircle(x, y, cloudTopX, cloudTopY, cloudTopR), 26)
+	d = smin(d, sdRoundBox(x, y, cloudBaseX0, cloudBaseY0, cloudBaseX1, cloudBaseY1, cloudBaseR), 20)
+	return d
+}
+
+// sdArrow is the positive-outside distance to the downward arrow: a rounded
+// shaft smoothly joined to the head triangle.
+func sdArrow(x, y float64) float64 {
+	shaft := sdRoundBox(x, y, arrowShaftX0, arrowShaftY0, arrowShaftX1, arrowShaftY1, arrowShaftR)
+	head := sdTriangle(x, y, arrowHeadX0, arrowHeadY, arrowHeadX1, arrowHeadY, arrowTipX, arrowTipY)
+	return smin(shaft, head, 7)
+}
+
+// paint composites colour c with alpha a over the premultiplied pixel p.
 func paint(p *[4]float64, c vec, a float64) {
 	p[0] = c.r*a + p[0]*(1-a)
 	p[1] = c.g*a + p[1]*(1-a)
@@ -69,7 +144,7 @@ func paint(p *[4]float64, c vec, a float64) {
 	p[3] = a + p[3]*(1-a)
 }
 
-// sample is the premultiplied color of the white square at a point.
+// sample is the premultiplied colour of the icon at a point.
 func sample(x, y float64) [4]float64 {
 	var p [4]float64
 	// The body's shadow, soft and a little below it.
@@ -79,13 +154,19 @@ func sample(x, y float64) [4]float64 {
 	if squircle(x, y) > 0 {
 		return p
 	}
+	// The blue tile, its accent gradient running top to bottom.
 	paint(&p, mix(top, bottom, smoothstep(100, 924, y)), 1)
+	// The white cloud, with the arrow cut in the tile's mid-tone.
+	if cloud := 1 - smoothstep(-0.75, 0.75, sdCloud(x, y)); cloud > 0 {
+		arrow := 1 - smoothstep(-0.6, 0.6, sdArrow(x, y))
+		paint(&p, mix(vec{1, 1, 1}, arrowBlue, arrow), cloud)
+	}
 	return p
 }
 
-// renderBody renders the white square, supersampled ss times per axis, as
-// premultiplied RGBA.
-func renderBody() *image.RGBA {
+// render draws the icon, supersampled ss times per axis, as premultiplied
+// RGBA.
+func render() *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	for py := range size {
 		for px := range size {
@@ -107,176 +188,11 @@ func renderBody() *image.RGBA {
 	return img
 }
 
-// catmullRom is the cubic Catmull-Rom kernel, for the logo's resampling.
-func catmullRom(t float64) float64 {
-	t = math.Abs(t)
-	if t < 1 {
-		return 1.5*t*t*t - 2.5*t*t + 1
-	}
-	if t < 2 {
-		return -0.5*t*t*t + 2.5*t*t - 4*t + 2
-	}
-	return 0
-}
-
-// premultiply turns src's straight RGBA premultiplied, so that resampling
-// a translucent edge cannot bleed its unused color into its neighbours.
-func premultiply(src *image.NRGBA) *image.NRGBA {
-	out := image.NewNRGBA(src.Rect)
-	for y := src.Rect.Min.Y; y < src.Rect.Max.Y; y++ {
-		for x := src.Rect.Min.X; x < src.Rect.Max.X; x++ {
-			o := y*src.Stride + x*4
-			a := float64(src.Pix[o+3]) / 255
-			for c := range 3 {
-				out.Pix[o+c] = uint8(math.Round(float64(src.Pix[o+c]) * a))
-			}
-			out.Pix[o+3] = src.Pix[o+3]
-		}
-	}
-	return out
-}
-
-// resample scales src to dw × dh with the Catmull-Rom filter in
-// premultiplied space, so that translucent edges keep no halo. It returns
-// premultiplied RGBA.
-func resample(src *image.NRGBA, dw, dh int) *image.RGBA {
-	sw, sh := src.Rect.Dx(), src.Rect.Dy()
-	// A row of premultiplied samples.
-	line := func(src *image.NRGBA, y int) []float64 {
-		px := src.Pix[y*src.Stride : y*src.Stride+sw*4]
-		out := make([]float64, dw*4)
-		for dx := range dw {
-			// The source coordinate this destination pixel samples
-			// around, and the four taps the kernel weighs.
-			sx := (float64(dx)+0.5)*float64(sw)/float64(dw) - 0.5
-			base := int(math.Floor(sx))
-			var acc [4]float64
-			for i := base - 1; i <= base+2; i++ {
-				ci := min(max(i, 0), sw-1)
-				w := catmullRom(sx - float64(i))
-				acc[0] += float64(px[ci*4+0]) * w
-				acc[1] += float64(px[ci*4+1]) * w
-				acc[2] += float64(px[ci*4+2]) * w
-				acc[3] += float64(px[ci*4+3]) * w
-			}
-			for c := range acc {
-				out[dx*4+c] = acc[c]
-			}
-		}
-		return out
-	}
-	tmp := make([][]float64, dh)
-	for dy := range dh {
-		sy := (float64(dy)+0.5)*float64(sh)/float64(dh) - 0.5
-		base := int(math.Floor(sy))
-		rows := [4][]float64{
-			line(src, min(max(base-1, 0), sh-1)),
-			line(src, min(max(base, 0), sh-1)),
-			line(src, min(max(base+1, 0), sh-1)),
-			line(src, min(max(base+2, 0), sh-1)),
-		}
-		tmp[dy] = make([]float64, dw*4)
-		for dx := range dw {
-			var acc [4]float64
-			for r := range 4 {
-				w := catmullRom(sy - float64(base-1+r))
-				for c := range 4 {
-					acc[c] += rows[r][dx*4+c] * w
-				}
-			}
-			copy(tmp[dy][dx*4:dx*4+4], acc[:])
-		}
-	}
-	out := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	for dy := range dh {
-		for dx := range dw {
-			o := dy*out.Stride + dx*4
-			for c := range 4 {
-				out.Pix[o+c] = clamp8(tmp[dy][dx*4+c])
-			}
-		}
-	}
-	return out
-}
-
-// clamp8 rounds a premultiplied channel to a byte, catching the filter's
-// overshoot on the hard edges of the source logo.
+// clamp8 rounds a channel to a byte.
 func clamp8(v float64) uint8 { return uint8(math.Round(math.Min(255, math.Max(0, v)))) }
 
-// blur returns the alpha channel of src blurred with a gaussian of sigma
-// sigma, as floats.
-func blur(src *image.RGBA, sigma float64) []float64 {
-	w, h := src.Rect.Dx(), src.Rect.Dy()
-	a := make([]float64, w*h)
-	for y := range h {
-		for x := range w {
-			a[y*w+x] = float64(src.Pix[y*src.Stride+x*4+3])
-		}
-	}
-	r := int(math.Ceil(sigma * 3))
-	var k []float64
-	for i := -r; i <= r; i++ {
-		k = append(k, math.Exp(-float64(i*i)/(2*sigma*sigma)))
-	}
-	var sum float64
-	for _, v := range k {
-		sum += v
-	}
-	tmp := make([]float64, w*h)
-	for y := range h {
-		for x := range w {
-			var acc float64
-			for i := -r; i <= r; i++ {
-				ci := min(max(x+i, 0), w-1)
-				acc += a[y*w+ci] * k[i+r]
-			}
-			tmp[y*w+x] = acc / sum
-		}
-	}
-	out := make([]float64, w*h)
-	for y := range h {
-		for x := range w {
-			var acc float64
-			for i := -r; i <= r; i++ {
-				ri := min(max(y+i, 0), h-1)
-				acc += tmp[ri*w+x] * k[i+r]
-			}
-			out[y*w+x] = acc / sum
-		}
-	}
-	return out
-}
-
 func main() {
-	logo, err := png.Decode(bytes.NewReader(logoPNG))
-	if err != nil {
-		log.Fatal(err)
-	}
-	src := logo.(*image.NRGBA)
-	h := int(math.Round(float64(logoW) * float64(src.Rect.Dy()) / float64(src.Rect.Dx())))
-	cloud := resample(premultiply(src), logoW, h)
-
-	// The logo's drop shadow: its alpha, blurred and pushed down a
-	// little, tinted, then the logo itself over the white square.
-	img := renderBody()
-	sa := blur(cloud, shadowBlur)
-	drop := image.NewRGBA(image.Rect(0, 0, logoW, h))
-	for y := range h {
-		for x := range logoW {
-			// Keep the shadow outside the logo: subtract its own
-			// alpha from the blurred mask, so that it never bleeds
-			// through a translucent edge pixel.
-			a := max(sa[y*logoW+x]/255-float64(cloud.Pix[y*cloud.Stride+x*4+3])/255, 0) * shadowA
-			if a > 0 {
-				drop.Pix[y*drop.Stride+x*4+0] = uint8(math.Round(shadowTint.r * a * 255))
-				drop.Pix[y*drop.Stride+x*4+1] = uint8(math.Round(shadowTint.g * a * 255))
-				drop.Pix[y*drop.Stride+x*4+2] = uint8(math.Round(shadowTint.b * a * 255))
-				drop.Pix[y*drop.Stride+x*4+3] = uint8(math.Round(a * 255))
-			}
-		}
-	}
-	over(img, drop, logoCx-logoW/2, logoCy-h/2+shadowDy)
-	over(img, cloud, logoCx-logoW/2, logoCy-h/2)
+	img := render()
 
 	// PNG stores straight alpha, so undo the premultiplication.
 	out := image.NewNRGBA(image.Rect(0, 0, size, size))
@@ -305,31 +221,5 @@ func main() {
 	defer f.Close()
 	if err := png.Encode(f, out); err != nil {
 		log.Fatal(err)
-	}
-}
-
-// over composites premultiplied src onto dst, its top left corner at dx, dy.
-func over(dst, src *image.RGBA, dx, dy int) {
-	for y := range src.Rect.Dy() {
-		py := dy + y
-		if py < 0 || py >= size {
-			continue
-		}
-		for x := range src.Rect.Dx() {
-			px := dx + x
-			if px < 0 || px >= size {
-				continue
-			}
-			s := src.Pix[y*src.Stride+x*4:]
-			sa := float64(s[3]) / 255
-			if sa == 0 {
-				continue
-			}
-			o := py*dst.Stride + px*4
-			for c := range 3 {
-				dst.Pix[o+c] = clamp8(float64(s[c]) + float64(dst.Pix[o+c])*(1-sa))
-			}
-			dst.Pix[o+3] = clamp8(sa*255 + float64(dst.Pix[o+3])*(1-sa))
-		}
 	}
 }

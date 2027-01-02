@@ -25,6 +25,7 @@ import kotlinx.serialization.json.put
  *  - reads the Kotlin/Android keys this client adds (`launcher_icon`,
  *    `notification_asked`, `ignored_version_code`, `auto_check_updates`,
  *    `backup.auto_album`, `backup.selected_albums`,
+ *    `backup.parallel`, `backup.threads`,
  *    `backup.album_dest_default`, `backup.album_encrypt_default`,
  *    `backup.saf_folders`, `backup.encrypted_folders`,
  *    `backup.encrypted_albums`), and
@@ -38,11 +39,15 @@ import kotlinx.serialization.json.put
  * |------------------------|---------------------------------------|
  * | dest                   | backup.dest                           |
  * | albumDest              | backup.album_dest_default             |
+ * | albumDestOverrides     | backup.album_dest (bucket id → path)  |
  * | autoFolder             | backup.auto (the Flutter switch too)  |
  * | autoAlbum              | backup.auto_album (default true)      |
  * | intervalMinutes        | backup.interval                       |
+ * | backupParallel         | backup.parallel (1..16, default 2; 0/negative follows the default) |
+ * | backupThreads          | backup.threads (1..16, default 4; 0/negative follows the default) |
  * | folderEncrypt          | backup.encrypt                        |
  * | albumEncrypt           | backup.album_encrypt_default, falling back to backup.encrypt (the Flutter meaning) |
+ * | albumEncryptOverrides  | backup.album_encrypt (bucket id → bool) |
  * | folders                | backup.saf_folders (preferred), else backup.folders (Flutter local paths) |
  * | wifiOnly               | wifi_only (default true)              |
  * | concurrency            | parallel_upload, else parallel (1..4) |
@@ -91,15 +96,23 @@ object SettingsMapper {
         return AppSettings(
             dest = backup.string("dest")?.trim()?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_DEST,
             albumDest = backup.string("album_dest_default")?.trim()?.takeIf { it.isNotBlank() },
+            albumDestOverrides = backup.longStringMap("album_dest"),
             autoFolder = backup.bool("auto") ?: false,
             autoAlbum = backup.bool("auto_album") ?: true,
             intervalMinutes = backup.int("interval") ?: 0,
+            // 备份并发数 / 备份线程数: Go's *OrDefault fallback treats 0 and
+            // negative values as "use the default" and caps at MaxParallel (16),
+            // so the mapper does the same instead of pinning 1/2/4/... on a
+            // profile written by another client.
+            backupParallel = normalizeBackupParallel(backup.int("parallel") ?: 0),
+            backupThreads = normalizeBackupThreads(backup.int("threads") ?: 0),
             folderEncrypt = folderEncryption.folderEncrypt,
             // Flutter has no separate album switch: it encrypts an album
             // whenever 加密备份 (backup.encrypt) is on unless that album has a
             // per-album override. Falling back to the global switch keeps a
             // Flutter profile encrypting the same albums after the move.
             albumEncrypt = backup.bool("album_encrypt_default") ?: globalEncrypt,
+            albumEncryptOverrides = backup.longBoolMap("album_encrypt"),
             folders = folders.entries,
             wifiOnly = raw.bool("wifi_only") ?: true,
             concurrency = (
@@ -198,12 +211,36 @@ object SettingsMapper {
         backup["auto"] = JsonPrimitive(settings.autoFolder)
         backup["auto_album"] = JsonPrimitive(settings.autoAlbum)
         backup["interval"] = JsonPrimitive(settings.intervalMinutes)
+        // Always written as concrete 1..16 numbers: Go's PATCH merges backup
+        // key by key, and switching back to the default (2 / 4) must overwrite
+        // the previous value instead of leaving it to an absent key.
+        backup["parallel"] = JsonPrimitive(normalizeBackupParallel(settings.backupParallel))
+        backup["threads"] = JsonPrimitive(normalizeBackupThreads(settings.backupThreads))
         backup["encrypt"] = JsonPrimitive(settings.folderEncrypt)
         backup["album_encrypt_default"] = JsonPrimitive(settings.albumEncrypt)
         backup["encrypt_mode"] = JsonPrimitive(settings.encryptMode.name.lowercase())
         backup["sign"] = JsonPrimitive(settings.sign)
         backup["album_dest_default"] = settings.albumDest?.takeIf { it.isNotBlank() }
             ?.let { JsonPrimitive(it) } ?: JsonNull
+        backup["album_dest"] = settings.albumDestOverrides
+            .filterValues { it.isNotBlank() }
+            .takeIf { it.isNotEmpty() }
+            ?.let { overrides ->
+                buildJsonObject {
+                    overrides.toSortedMap().forEach { (bucketId, dest) ->
+                        put(bucketId.toString(), JsonPrimitive(dest.trim()))
+                    }
+                }
+            } ?: JsonNull
+        backup["album_encrypt"] = settings.albumEncryptOverrides
+            .takeIf { it.isNotEmpty() }
+            ?.let { overrides ->
+                buildJsonObject {
+                    overrides.toSortedMap().forEach { (bucketId, encrypt) ->
+                        put(bucketId.toString(), JsonPrimitive(encrypt))
+                    }
+                }
+            } ?: JsonNull
         backup["selected_albums"] = if (settings.selectedAlbums.isEmpty()) {
             JsonNull
         } else {
@@ -226,6 +263,9 @@ object SettingsMapper {
                     put("uri", folder.uri)
                     put("name", folder.name)
                     folder.dir?.takeIf { it.isNotBlank() }?.let { put("dest", it) }
+                    // 同步删除云端文件: only written when on, matching Go's
+                    // `delete_removed,omitempty` so old documents stay byte-clean.
+                    if (folder.deleteRemoved) put("delete_removed", true)
                     settings.encryptedFolders?.let { scope ->
                         put("encrypt", settings.folderEncrypt && folder.uri in scope)
                     }
@@ -257,7 +297,12 @@ object SettingsMapper {
             val uri = item.string("uri")?.takeIf { it.isNotBlank() } ?: return@forEach
             val name = item.string("name")?.takeIf { it.isNotBlank() } ?: folderName(uri)
             val dir = item.string("dest")?.takeIf { it.isNotBlank() }
-            entries += FolderEntry(uri = uri, name = name, dir = dir)
+            entries += FolderEntry(
+                uri = uri,
+                name = name,
+                dir = dir,
+                deleteRemoved = item.bool("delete_removed") == true,
+            )
             item.bool("encrypt")?.let { overrides[uri] = it }
         }
         return DecodedFolders(entries, overrides)
@@ -327,11 +372,23 @@ object SettingsMapper {
         return EncryptMode.entries.firstOrNull { it.name.lowercase() == key } ?: EncryptMode.Passphrase
     }
 
-    private fun launcherIconFrom(value: String?): LauncherIcon {
-        val key = value?.trim()?.lowercase()?.replace("_", "") ?: return LauncherIcon.Classic
-        return LauncherIcon.entries.firstOrNull {
-            it.name.lowercase().replace("_", "") == key
-        } ?: LauncherIcon.Classic
+    private fun launcherIconFrom(value: String?): LauncherIcon =
+        launcherIconOrNull(value) ?: LauncherIcon.Classic
+
+    /**
+     * Parses a stored `launcher_icon` value, or returns null when the value is
+     * missing or unrecognised (so callers can tell an explicit Classic apart
+     * from garbage). Case-insensitive, ignores underscores, and accepts the
+     * common alias spellings such as `intl` and `new_year`.
+     */
+    fun launcherIconOrNull(value: String?): LauncherIcon? {
+        val key = value?.trim()?.lowercase()?.replace("_", "") ?: return null
+        return when (key) {
+            "intl" -> LauncherIcon.International
+            else -> LauncherIcon.entries.firstOrNull {
+                it.name.lowercase().replace("_", "") == key
+            }
+        }
     }
 
     /** A positive number as JSON, else null so the Go *OrDefault fallback applies. */
@@ -371,5 +428,41 @@ object SettingsMapper {
             if (primitive is JsonNull) return@mapNotNull null
             primitive.content
         }.toSet()
+    }
+
+    private fun JsonObject.longStringMap(key: String): Map<Long, String> {
+        val obj = this[key] as? JsonObject ?: return emptyMap()
+        val out = mutableMapOf<Long, String>()
+        obj.forEach { (rawKey, element) ->
+            val bucketId = rawKey.trim().toLongOrNull() ?: return@forEach
+            val value = (element as? JsonPrimitive)
+                ?.takeUnless { it is JsonNull }
+                ?.content
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: return@forEach
+            out[bucketId] = value
+        }
+        return out
+    }
+
+    private fun JsonObject.longBoolMap(key: String): Map<Long, Boolean> {
+        val obj = this[key] as? JsonObject ?: return emptyMap()
+        val out = mutableMapOf<Long, Boolean>()
+        obj.forEach { (rawKey, element) ->
+            val bucketId = rawKey.trim().toLongOrNull() ?: return@forEach
+            val value = (element as? JsonPrimitive)
+                ?.takeUnless { it is JsonNull }
+                ?.content
+                ?.trim()
+                ?.lowercase()
+            val parsed = when (value) {
+                "true", "1" -> true
+                "false", "0" -> false
+                else -> return@forEach
+            }
+            out[bucketId] = parsed
+        }
+        return out
     }
 }

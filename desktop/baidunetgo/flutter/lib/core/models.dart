@@ -107,6 +107,13 @@ class BngFile {
     '.bmp',
     '.avif',
     '.heic',
+    '.heif',
+    '.jpe',
+    '.jfif',
+    '.pjp',
+    '.tif',
+    '.tiff',
+    '.svg',
   }.contains(ext);
 
   /// 是否是视频。
@@ -120,6 +127,17 @@ class BngFile {
     '.m4v',
     '.webm',
     '.wmv',
+  }.contains(ext);
+
+  /// 是否是音频。
+  bool get isAudio => const {
+    '.mp3',
+    '.wav',
+    '.flac',
+    '.ogg',
+    '.m4a',
+    '.aac',
+    '.opus',
   }.contains(ext);
 
   /// 是否是文本（可预览）。
@@ -154,15 +172,18 @@ class BngFile {
     '.svg',
   }.contains(ext);
 
+  /// 是否能在应用内预览（镜像 Go `/api/preview` 的分类：image → pdf →
+  /// video → audio → text；大小限制是另一回事，tooLarge 仍算可预览格式）。
+  bool get isPreviewable =>
+      !isDir && (isImage || isVideo || isAudio || isText || ext == '.pdf');
+
   /// 图标种类。
   String get kind {
     if (isDir) return 'folder';
     if (isImage) return 'image';
-    if (isVideo) return 'video';
     if (ext == '.pdf') return 'pdf';
-    if (const {'.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac'}.contains(ext)) {
-      return 'audio';
-    }
+    if (isVideo) return 'video';
+    if (isAudio) return 'audio';
     if (const {'.zip', '.rar', '.7z', '.tar', '.gz', '.xz'}.contains(ext)) {
       return 'archive';
     }
@@ -185,6 +206,13 @@ class BngFile {
     'category': category,
     'fsId': fsId,
   };
+}
+
+/// 按文件名判断是否可在应用内预览；与 [BngFile.isPreviewable] 同一张扩展名表。
+bool isPreviewableName(String name) {
+  final i = name.lastIndexOf('.');
+  if (i < 0) return false;
+  return BngFile(name: name, path: name, isDir: false, size: 0).isPreviewable;
 }
 
 /// 登录的账户。
@@ -382,6 +410,15 @@ class TransferState {
   ].join('|');
 }
 
+/// 备份并发数：同时比对 / 上传的文件数（对应 `backup.parallel`）。
+const int backupParallelDefault = 2;
+
+/// 备份线程数：单个文件上传的分片连接数（对应 `backup.threads`）。
+const int backupThreadsDefault = 4;
+
+/// 备份并发数 / 线程数的上限，与 Go 核心的 `MaxParallel` 一致。
+const int backupMaxParallel = 16;
+
 /// 设置：保存为后端读写的原始 JSON，界面按需读写其中的键。
 class AppSettings {
   final Map<String, dynamic> raw;
@@ -463,6 +500,18 @@ class AppSettings {
   bool get backupSign => asBool(backup['sign']);
   String get backupDest => asString(backup['dest']);
   List<Map<String, dynamic>> get backupFolders => asMapList(backup['folders']);
+
+  /// 备份并发数：同时比对 / 上传的文件数；缺键 / 0 回退默认 2，范围 1..16。
+  int get backupParallel => _backupTuning('parallel', backupParallelDefault);
+
+  /// 备份线程数：单个文件上传的分片连接数；缺键 / 0 回退默认 4，范围 1..16。
+  int get backupThreads => _backupTuning('threads', backupThreadsDefault);
+
+  int _backupTuning(String key, int fallback) {
+    final v = asInt(backup[key]);
+    if (v <= 0) return fallback;
+    return v.clamp(1, backupMaxParallel).toInt();
+  }
 }
 
 /// 备份进度。
@@ -630,6 +679,8 @@ class BackupStatus {
   /// 还要处理多少个文件：暂停中的文件也算，被取消 / 跳过 / 失败的不算。
   /// 旧后端不给就是 0，此时界面不显示「剩余 N 项」。
   final int remaining;
+  /// 当前所有正在上传的备份文件的聚合上传速度（字节/秒）；旧后端不给就是 0。
+  final double speed;
   final String lastRun;
   final int uploaded;
   final int skipped;
@@ -637,6 +688,12 @@ class BackupStatus {
   final String lastError;
   final List<String> errors;
   final int conflicts;
+  /// 当前挂起、等用户选择的冲突（含本地冲突缓存恢复的）；旧后端不给就是空。
+  final List<BackupConflict> pendingConflicts;
+
+  /// 当前等待冲突回答的 run ID（回答 `/api/backup/conflicts` 时带上）；旧后端
+  /// 不给就是 0。
+  final int conflictRunId;
   final String nextRun;
   /// 自动备份此刻为什么被跳过：`mobile`（移动流量 + 流量下不自动备份）或
   /// `power-save`（省电模式 + 省电下不自动备份）；空串表示没被跳过（或没有
@@ -657,6 +714,8 @@ class BackupStatus {
     this.files = const [],
     this.plan = 0,
     this.remaining = 0,
+    double? speed,
+    double? uploadSpeed,
     this.lastRun = '',
     this.uploaded = 0,
     this.skipped = 0,
@@ -664,13 +723,15 @@ class BackupStatus {
     this.lastError = '',
     this.errors = const [],
     this.conflicts = 0,
+    this.pendingConflicts = const [],
+    this.conflictRunId = 0,
     this.nextRun = '',
     this.autoBlocked = '',
     this.entries = 0,
     this.passSet = false,
     this.recipients = const [],
     this.signer,
-  });
+  }) : speed = (speed != null && speed != 0) ? speed : (uploadSpeed ?? speed ?? 0);
 
   factory BackupStatus.fromJson(Map<String, dynamic> j) => BackupStatus(
     running: asBool(j['running']),
@@ -687,6 +748,7 @@ class BackupStatus {
     files: asMapList(j['files']).map(BackupFileProgress.fromJson).toList(),
     plan: asInt(j['plan']),
     remaining: asInt(j['remaining']),
+    speed: asDouble(j['speed']) != 0 ? asDouble(j['speed']) : asDouble(j['uploadSpeed']),
     lastRun: asString(j['lastRun']),
     uploaded: asInt(j['uploaded']),
     skipped: asInt(j['skipped']),
@@ -695,6 +757,10 @@ class BackupStatus {
     errors:
         (j['errors'] as List?)?.map((e) => e.toString()).toList() ?? const [],
     conflicts: asInt(j['conflicts']),
+    pendingConflicts: asMapList(
+      j['pendingConflicts'],
+    ).map(BackupConflict.fromJson).toList(),
+    conflictRunId: asInt(j['conflictRunId']),
     nextRun: asString(j['nextRun']),
     autoBlocked: asString(j['autoBlocked']),
     entries: asInt(j['entries']),
@@ -704,6 +770,20 @@ class BackupStatus {
         ? BackupKey.fromJson((j['signer'] as Map).cast<String, dynamic>())
         : null,
   );
+
+  /// 备份此刻的聚合上传速度（字节/秒）。
+  ///
+  /// 优先用后端顶层 `speed`；老后端 / 某些阶段它没给（0）时，回退到把
+  /// `files` 里正在上传的文件速度加起来（旧后端没有 `state`，也按上传中算）。
+  double get uploadSpeed {
+    if (speed.isFinite && speed > 0) return speed;
+    var sum = 0.0;
+    for (final f in files) {
+      if (!f.speed.isFinite || f.speed <= 0) continue;
+      if (f.state == 'uploading' || f.state.isEmpty) sum += f.speed;
+    }
+    return sum;
+  }
 }
 
 /// 备份冲突。
@@ -714,6 +794,14 @@ class BackupConflict {
   final String remote;
   final int localSize;
   final int remoteSize;
+
+  /// 两边文件的修改时间（RFC3339；平台或网盘不说就是空串）。
+  final String localMod;
+  final String remoteMod;
+
+  /// 两边文件的创建时间（RFC3339；平台或网盘不说就是空串）。
+  final String localCreated;
+  final String remoteCreated;
   final String localMd5;
   final String remoteMd5;
   final bool encrypted;
@@ -724,6 +812,10 @@ class BackupConflict {
     this.remote = '',
     this.localSize = 0,
     this.remoteSize = 0,
+    this.localMod = '',
+    this.remoteMod = '',
+    this.localCreated = '',
+    this.remoteCreated = '',
     this.localMd5 = '',
     this.remoteMd5 = '',
     this.encrypted = false,
@@ -736,18 +828,22 @@ class BackupConflict {
     remote: asString(j['remote']),
     localSize: asInt(j['localSize']),
     remoteSize: asInt(j['remoteSize']),
+    localMod: asString(j['localMod']),
+    remoteMod: asString(j['remoteMod']),
+    localCreated: asString(j['localCreated']),
+    remoteCreated: asString(j['remoteCreated']),
     localMd5: asString(j['localMd5']),
     remoteMd5: asString(j['remoteMd5']),
     encrypted: asBool(j['encrypted']),
   );
 
   /// 两边 MD5 一致（内容完全一样）。加密备份时云端存的是密文，和本机明文的
-  /// MD5 本来就不可能相等，所以加密时不提示。
+  /// MD5 本来就不可能相等，所以加密时不提示。比较忽略大小写与首尾空白。
   bool get sameMd5 =>
       !encrypted &&
-      localMd5.isNotEmpty &&
-      remoteMd5.isNotEmpty &&
-      localMd5.toLowerCase() == remoteMd5.toLowerCase();
+      localMd5.trim().isNotEmpty &&
+      remoteMd5.trim().isNotEmpty &&
+      localMd5.trim().toLowerCase() == remoteMd5.trim().toLowerCase();
 }
 
 /// 查重的一组重复文件。
@@ -782,6 +878,9 @@ class DedupStatus {
   final int failed;
   final bool truncated;
   final bool stale;
+
+  /// 当前结果来自本地缓存（本次启动后没有重新扫描）；右上角提示当前使用缓存。
+  final bool cached;
   final String root;
   final String scannedAt;
   final int reclaim;
@@ -795,6 +894,7 @@ class DedupStatus {
     this.failed = 0,
     this.truncated = false,
     this.stale = false,
+    this.cached = false,
     this.root = '/',
     this.scannedAt = '',
     this.reclaim = 0,
@@ -809,6 +909,7 @@ class DedupStatus {
     failed: asInt(j['failed']),
     truncated: asBool(j['truncated']),
     stale: asBool(j['stale']),
+    cached: asBool(j['cached']),
     root: asString(j['root'], '/'),
     scannedAt: asString(j['scannedAt']),
     reclaim: asInt(j['reclaim']),

@@ -2,6 +2,9 @@
 
 package com.pengstem.baidunetgo.ui.screens
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,11 +64,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import com.pengstem.baidunetgo.R
 import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.data.VideoQuality
+import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.AppViewModel
+import com.pengstem.baidunetgo.ui.MediaSpeedTracker
+import com.pengstem.baidunetgo.ui.MediaSpeeds
 import com.pengstem.baidunetgo.ui.defaultVideoQuality
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.isHlsStreamUrl
@@ -73,6 +82,8 @@ import com.pengstem.baidunetgo.ui.lowestVideoQuality
 import com.pengstem.baidunetgo.ui.redactNetdiskAddresses
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -120,6 +131,9 @@ internal fun nextFallbackQuality(
  * netdisk cookies. Neither the signed stream address nor its token is ever
  * shown or logged.
  */
+/** How often the player samples its buffer position and speed while open. */
+private const val SPEED_TICK_MS = 250L
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerDialog(
@@ -134,10 +148,28 @@ fun VideoPlayerDialog(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
+    // Real bandwidth samples feed the download speed. DefaultBandwidthMeter's
+    // initial network-type seed has elapsedMs <= 0 and is ignored.
+    val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }
+    var bandwidthBits by remember { mutableLongStateOf(0L) }
+    var bandwidthSampledAt by remember { mutableLongStateOf(0L) }
+    DisposableEffect(bandwidthMeter) {
+        val listener = object : BandwidthMeter.EventListener {
+            override fun onBandwidthSample(elapsedMs: Int, bytes: Long, bitrate: Long) {
+                if (elapsedMs <= 0) return
+                bandwidthBits = bitrate.coerceAtLeast(0L)
+                bandwidthSampledAt = SystemClock.elapsedRealtime()
+            }
+        }
+        bandwidthMeter.addEventListener(Handler(Looper.getMainLooper()), listener)
+        onDispose { bandwidthMeter.removeEventListener(listener) }
+    }
+
     val exoPlayer = remember {
         val dataSource = OkHttpDataSource.Factory(vm.mediaHttpClient())
             .setDefaultRequestProperties(vm.mediaRequestHeaders())
         ExoPlayer.Builder(context)
+            .setBandwidthMeter(bandwidthMeter)
             // The Go session returns both HLS transcodes and the original
             // progressive stream; the default factory picks the source from
             // the MIME type / address instead of assuming HLS only.
@@ -163,6 +195,54 @@ fun VideoPlayerDialog(
 
     val busy = preparing || switching
     val spinner = busy || buffering
+
+    // Buffer / speed snapshot for the top bar and the buffering overlay. The
+    // tracker reports cache speed (buffer growth) and download speed (real
+    // bandwidth sample) separately, and drops both when stale.
+    val speedTracker = remember { MediaSpeedTracker() }
+    var speeds by remember { mutableStateOf(MediaSpeeds()) }
+    LaunchedEffect(exoPlayer, path, selected?.type, attempt) {
+        speedTracker.reset()
+        speeds = MediaSpeeds()
+        bandwidthBits = 0L
+        bandwidthSampledAt = 0L
+        while (isActive) {
+            val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+            speeds = speedTracker.update(
+                bandwidthBitsPerSecond = bandwidthBits,
+                bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L),
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                durationMs = duration,
+                fileSizeBytes = entry.size,
+                nowMs = SystemClock.elapsedRealtime(),
+                sampleAtMs = bandwidthSampledAt,
+            )
+            delay(SPEED_TICK_MS)
+        }
+    }
+
+    val cacheSpeedText = if (speeds.cacheBytesPerSecond > 0L) {
+        stringResource(R.string.preview_cache_speed, AppFormat.speed(speeds.cacheBytesPerSecond))
+    } else {
+        null
+    }
+    val downloadSpeedText = if (speeds.downloadBytesPerSecond > 0L) {
+        stringResource(R.string.preview_download_speed, AppFormat.speed(speeds.downloadBytesPerSecond))
+    } else {
+        null
+    }
+    val speedParts = listOfNotNull(cacheSpeedText, downloadSpeedText)
+    val speedSummary = speedParts.joinToString(" · ")
+    val bufferLabel = if (selected == null) {
+        stringResource(R.string.files_player_preparing)
+    } else {
+        val head = if (speeds.bufferedPercent > 0) {
+            stringResource(R.string.preview_buffering_percent, speeds.bufferedPercent)
+        } else {
+            stringResource(R.string.preview_buffering)
+        }
+        listOf(head, speedSummary).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
 
     /** Resolves [quality] and reloads the player there, keeping the position and play state. */
     suspend fun switchTo(quality: VideoQuality, startPlayback: Boolean) {
@@ -358,14 +438,24 @@ fun VideoPlayerDialog(
                         .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = entry.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (speedSummary.isNotEmpty()) {
+                            Text(
+                                text = speedSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     Box {
                         TextButton(
                             onClick = { qualityMenu = true },
@@ -425,13 +515,12 @@ fun VideoPlayerDialog(
                             modifier = Modifier.size(48.dp),
                             color = Color.White,
                         )
-                        if (selected == null) {
-                            Text(
-                                text = stringResource(R.string.files_player_preparing),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.85f),
-                            )
-                        }
+                        Text(
+                            text = bufferLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
 

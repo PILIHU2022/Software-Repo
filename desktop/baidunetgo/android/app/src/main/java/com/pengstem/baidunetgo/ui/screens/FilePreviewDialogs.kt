@@ -3,8 +3,12 @@
 package com.pengstem.baidunetgo.ui.screens
 
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -33,10 +38,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -53,10 +61,12 @@ import com.pengstem.baidunetgo.goapi.BngApi
 import com.pengstem.baidunetgo.goapi.PreviewInfo
 import com.pengstem.baidunetgo.goapi.PreviewProgress
 import com.pengstem.baidunetgo.ui.AppFormat
+import com.pengstem.baidunetgo.ui.components.ConfirmDialog
 import com.pengstem.baidunetgo.ui.components.ExpressiveDialog
 import com.pengstem.baidunetgo.ui.components.RowDivider
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.redactNetdiskAddresses
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -100,6 +110,8 @@ internal fun FilePreviewHost(
     onDownload: () -> Unit,
     /** Opens the current picture in a system viewer (the old row-tap behavior). */
     onOpenExternally: (() -> Unit)? = null,
+    /** Saves edited text; returns true when the upload finished and the listing refreshed. */
+    onSaveText: (suspend (content: String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val api = remember(context) {
@@ -124,6 +136,7 @@ internal fun FilePreviewHost(
         onShowDetails = onShowDetails,
         onDownload = onDownload,
         onOpenExternally = onOpenExternally,
+        onSaveText = onSaveText,
     )
 }
 
@@ -153,6 +166,7 @@ private fun PreviewHostContent(
     onShowDetails: (RemoteFile) -> Unit,
     onDownload: () -> Unit,
     onOpenExternally: (() -> Unit)?,
+    onSaveText: (suspend (String) -> Boolean)?,
 ) {
     var info by remember(target.path) { mutableStateOf<PreviewInfo?>(null) }
     var failure by remember(target.path) { mutableStateOf<String?>(null) }
@@ -214,6 +228,7 @@ private fun PreviewHostContent(
             onDismiss = onDismiss,
             onDownload = onDownload,
             onOpenExternally = onOpenExternally,
+            onSaveText = onSaveText,
         )
 
         currentFailure != null -> PreviewMessageDialog(
@@ -248,6 +263,7 @@ private fun PreviewContent(
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
     onOpenExternally: (() -> Unit)?,
+    onSaveText: (suspend (String) -> Boolean)?,
 ) {
     when {
         info.tooLarge -> PreviewMessageDialog(
@@ -289,6 +305,8 @@ private fun PreviewContent(
             text = info.text,
             onDismiss = onDismiss,
             onDownload = onDownload,
+            editable = info.kind == "text" && !info.tooLarge,
+            onSaveText = onSaveText,
         )
 
         // An image/audio without a stream address (or a kind the core adds
@@ -423,18 +441,61 @@ internal fun PreviewMessageDialog(
     )
 }
 
-/** Full-screen selectable text viewer: monospace, scrollable, download + close. */
+/** Full-screen selectable/editable monospace text viewer. */
 @Composable
 private fun TextPreviewDialog(
     entry: RemoteFile,
     text: String,
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
+    editable: Boolean,
+    onSaveText: (suspend (String) -> Boolean)?,
 ) {
     val emptyLabel = stringResource(R.string.preview_text_empty)
-    val body = text.ifEmpty { emptyLabel }
+    val scope = rememberCoroutineScope()
+    var currentText by rememberSaveable(entry.path, text) { mutableStateOf(text) }
+    var draft by rememberSaveable(entry.path, text) { mutableStateOf(text) }
+    var editing by rememberSaveable(entry.path) { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable(entry.path) { mutableStateOf(false) }
+    val dirty = editing && draft != currentText
+    val body = currentText.ifEmpty { emptyLabel }
+
+    fun requestClose() {
+        if (saving) return
+        if (dirty) {
+            confirmDiscard = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    fun save() {
+        if (saving || !dirty || onSaveText == null) return
+        saving = true
+        scope.launch {
+            try {
+                val ok = onSaveText(draft)
+                if (ok) {
+                    currentText = draft
+                    editing = false
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the draft; the view model already reported the failure.
+            } finally {
+                saving = false
+            }
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!saving) {
+                if (editing) requestClose() else onDismiss()
+            }
+        },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -467,13 +528,42 @@ private fun TextPreviewDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = onDownload) {
-                        Icon(
-                            painter = painterResource(MageIcons.Save),
-                            contentDescription = stringResource(R.string.preview_download),
-                        )
+                    if (editing) {
+                        TextButton(onClick = { save() }, enabled = dirty && !saving) {
+                            Text(
+                                stringResource(
+                                    if (saving) R.string.preview_text_saving else R.string.preview_text_save,
+                                ),
+                            )
+                        }
+                        TextButton(onClick = { requestClose() }, enabled = !saving) {
+                            Text(stringResource(R.string.preview_text_cancel))
+                        }
+                    } else {
+                        if (editable && onSaveText != null) {
+                            IconButton(
+                                onClick = {
+                                    draft = currentText
+                                    editing = true
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(MageIcons.Edit),
+                                    contentDescription = stringResource(R.string.preview_text_edit),
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDownload) {
+                            Icon(
+                                painter = painterResource(MageIcons.Save),
+                                contentDescription = stringResource(R.string.preview_download),
+                            )
+                        }
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = { if (editing) requestClose() else onDismiss() },
+                        enabled = !saving,
+                    ) {
                         Icon(
                             painter = painterResource(MageIcons.Multiply),
                             contentDescription = stringResource(R.string.action_close),
@@ -481,21 +571,69 @@ private fun TextPreviewDialog(
                     }
                 }
                 RowDivider()
-                SelectionContainer(modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodyMedium.copy(
+                if (editing) {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        enabled = !saving,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface,
                         ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 12.dp),
+                        decorationBox = { inner ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        text = emptyLabel,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
                     )
+                } else {
+                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                        Text(
+                            text = body,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                 }
             }
         }
+    }
+
+    // Composed after the full-screen viewer so the discard prompt is the top
+    // dialog window instead of being covered by it.
+    if (confirmDiscard) {
+        ConfirmDialog(
+            title = stringResource(R.string.preview_text_discard_title),
+            message = stringResource(R.string.preview_text_discard_message),
+            confirmLabel = stringResource(R.string.preview_text_discard_confirm),
+            onConfirm = {
+                confirmDiscard = false
+                onDismiss()
+            },
+            onDismiss = { confirmDiscard = false },
+            destructive = true,
+            dismissLabel = stringResource(R.string.preview_text_keep_editing),
+        )
     }
 }
 
@@ -503,28 +641,60 @@ private fun TextPreviewDialog(
  * Reads a loopback stream address (which already carries its token) into bytes.
  * The call is enqueued rather than executed on a coroutine dispatcher so that
  * closing the preview mid-download cancels the HTTP call instead of leaving it
- * running until the whole picture arrives.
+ * running until the whole picture arrives. When [onProgress] is given, each
+ * chunk reports the cumulative bytes and the total size (when known) on the
+ * main thread so the picture dialog can show cache progress and download speed.
  */
-internal suspend fun fetchPreviewBytes(url: String): ByteArray = suspendCancellableCoroutine { continuation ->
+internal suspend fun fetchPreviewBytes(
+    url: String,
+    onProgress: ((done: Long, total: Long) -> Unit)? = null,
+): ByteArray = suspendCancellableCoroutine { continuation ->
     val request = Request.Builder().url(url).get().build()
     val call = previewMediaClient.newCall(request)
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-            continuation.resumeWithException(e)
+            if (continuation.isActive) continuation.resumeWithException(e)
         }
 
         override fun onResponse(call: Call, response: Response) {
             try {
                 response.use { result ->
                     if (!result.isSuccessful) {
-                        continuation.resumeWithException(IOException("HTTP ${result.code}"))
-                    } else {
-                        continuation.resume(result.body.bytes())
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(IOException("HTTP ${result.code}"))
+                        }
+                        return
                     }
+                    val body = result.body
+                    val total = body.contentLength().takeIf { it > 0L } ?: 0L
+                    val initial = if (total in 1..Int.MAX_VALUE.toLong()) total.toInt() else 16 * 1024
+                    val out = ByteArrayOutputStream(initial)
+                    val main = Handler(Looper.getMainLooper())
+                    if (onProgress != null) {
+                        main.post { if (continuation.isActive) onProgress(0L, total) }
+                    }
+                    result.body.byteStream().use { input ->
+                        val buffer = ByteArray(16 * 1024)
+                        var done = 0L
+                        var lastReport = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            out.write(buffer, 0, n)
+                            done += n
+                            val now = SystemClock.elapsedRealtime()
+                            if (onProgress != null && (now - lastReport >= 100L || done == total)) {
+                                lastReport = now
+                                val d = done
+                                main.post { if (continuation.isActive) onProgress(d, total) }
+                            }
+                        }
+                    }
+                    if (continuation.isActive) continuation.resume(out.toByteArray())
                 }
             } catch (e: Throwable) {
-                continuation.resumeWithException(e)
+                if (continuation.isActive) continuation.resumeWithException(e)
             }
         }
     })

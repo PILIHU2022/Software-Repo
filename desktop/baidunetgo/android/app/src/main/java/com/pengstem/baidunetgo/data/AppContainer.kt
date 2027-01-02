@@ -3,6 +3,7 @@ package com.pengstem.baidunetgo.data
 import android.content.Context
 import com.pengstem.baidunetgo.goapi.BngApi
 import com.pengstem.baidunetgo.goapi.GoCoreEndpoint
+import java.io.File
 
 /**
  * Small manual dependency container owned by
@@ -46,9 +47,18 @@ class AppContainer(
      * Where a foreground backup run asks the UI about files the cloud already
      * holds with different content. One instance per process; the service
      * publishes, the Compose dialog answers. Background workers never use it
-     * (they skip conflicts silently and remember nothing).
+     * (they skip conflicts silently and remember nothing). The directory keeps
+     * the pending batch (`pending_batch.json`) across the Activity/process
+     * going away, so the question can be shown again and an answer still finds
+     * its run; the bridge deletes it once the batch is answered or the run ends.
      */
-    val conflicts = ConflictBridge()
+    val conflicts = ConflictBridge(
+        cacheDir = File(appContext.filesDir, CONFLICT_CACHE_DIR),
+    )
 
     val runner = BackupRunner(appContext, this)
+
+    private companion object {
+        const val CONFLICT_CACHE_DIR = "backup-conflicts"
+    }
 }

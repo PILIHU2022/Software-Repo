@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -74,12 +75,15 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,9 +119,12 @@ import com.pengstem.baidunetgo.ui.components.normaliseNetdiskPath
 import com.pengstem.baidunetgo.ui.components.RowDivider
 import com.pengstem.baidunetgo.ui.extensionOf
 import com.pengstem.baidunetgo.ui.isImageName
+import com.pengstem.baidunetgo.ui.isPreviewableName
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 /**
  * 文件: the netdisk browser, in the app's Material 3 Expressive language. A
@@ -134,7 +141,7 @@ import kotlinx.coroutines.flow.collectLatest
  * actions (下载 / 分享文件 / 重命名 / 移动到… / 复制到… / 删除), each backed
  * by the Go core through [AppViewModel].
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen(
     state: AppUiState,
@@ -256,7 +263,11 @@ fun FilesScreen(
                 video = entry
                 videoPath = full
             }
-            else -> previewTarget = PreviewTarget(entry, full)
+            isPreviewableName(entry.name) -> previewTarget = PreviewTarget(entry, full)
+            // Formats the Go core cannot preview (archives, installers, …)
+            // open their details instead of hitting /api/preview, which would
+            // only report an unsupported kind.
+            else -> detail = entry.copy(path = full)
         }
     }
 
@@ -301,7 +312,7 @@ fun FilesScreen(
                 detail = null
                 if (entry.isDir) openFolder(entry) else openEntry(entry)
             }
-            FileEntryAction.Details -> detail = entry
+            FileEntryAction.Details -> detail = entry.copy(path = full)
             FileEntryAction.Download -> {
                 detail = null
                 vm.downloadEntries(listOf(full))
@@ -337,6 +348,80 @@ fun FilesScreen(
     val searchMode = files.query.isNotBlank() || searchFocused
     LaunchedEffect(searchMode) {
         if (!searchMode) searchTypeIndex = 0
+    }
+
+    // ---- 目录滚动位置记忆 ------------------------------------------------
+    // listState 提到这里持有，不随 FilesListing 里的内容/搜索切换重建：进入
+    // 子目录或返回上级时，才能把离开目录的位置记下来、回来时再恢复，而不是
+    // 回到顶部。scrollMemory 按目录路径记录位置，Tab 切走再切回也还在。
+    val listState = rememberLazyListState()
+    val scrollMemory = rememberSaveable(saver = FilesScrollMemory.saver) { FilesScrollMemory() }
+    // 每次 files.path 变化算一次新的「目录访问」，拿到一个新令牌；只有把这次
+    // 访问的位置恢复完成（boundVisit 指向它）后，才允许把 listState 的位置写回
+    // scrollMemory。只比较路径不够：从仍在加载/空/加载失败的子目录返回时，
+    // 加载占位行把 listState 夹到了顶部，而父目录那次访问从未在子目录里重新
+    // 绑定，返回父目录时 path 又等于旧的 boundPath，那一下 (0,0) 就会被误记
+    // 成父目录的位置，于是「返回上一级」跳回顶部。令牌让旧访问永远对不上新
+    // 访问，父目录的记录只能由这次返回真正恢复后再写。
+    val pathVisit = remember(files.path) { FilesPathVisit(files.path) }
+    val latestPathVisit = rememberUpdatedState(pathVisit)
+    var boundVisit by remember { mutableStateOf<FilesPathVisit?>(null) }
+    // 效果协程里要读最新的 files / searchMode，不能用启动时捕获的旧值。
+    val latestFiles = rememberUpdatedState(files)
+    val latestSearchMode = rememberUpdatedState(searchMode)
+
+    // 进入某目录时恢复它上次的位置；没有记录的新目录从顶部开始。要等该目录
+    // 的普通列表真正展示出条目（非搜索态、加载完成、无错误、非空）再滚动：
+    // 加载中的占位行会把列表夹回顶部，提前滚动既恢复不了、也会记错位置。
+    LaunchedEffect(pathVisit) {
+        val visit = pathVisit
+        val path = visit.path
+        val saved = scrollMemory.anchorOf(path) ?: ScrollAnchor(0, 0)
+        val entries = snapshotFlow {
+            val f = latestFiles.value
+            if (f.path == path && !latestSearchMode.value &&
+                !f.loading && f.loaded && f.error == null && f.entries.isNotEmpty()
+            ) {
+                f.entries
+            } else {
+                null
+            }
+        }.filterNotNull().first()
+        // 条目可能比记录时少（刷新、删除后），下标夹回当前列表的有效范围。
+        val dirs = entries.count { it.isDir }
+        val target = clampScrollAnchor(saved, filesListingItemCount(dirs, entries.size - dirs))
+        // 非挂起地请求目标位置（不抢 scroll mutex，合并进下一次测量），等布局
+        // 帧应用后再绑定，避免与 item 动画争抢导致动画中断、残影冻结。
+        listState.requestScrollToItem(target.index, target.offset)
+        withFrameNanos { }
+        boundVisit = visit
+    }
+
+    // 滚动时持续记下当前位置：只写已绑定的目录，且只在它确实展示着真实条目
+    // 时写。路径刚切走或已经回来但本次访问还没恢复完时，boundVisit 与
+    // latestPathVisit 不是同一个令牌，不会把旧/占位列表的位置记到新目录头上；
+    // 加载中/失败的占位行把列表夹回顶部的值也不写。
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val f = latestFiles.value
+            val visit = boundVisit
+            val dirs = f.entries.count { it.isDir }
+            val expectedCount = filesListingItemCount(dirs, f.entries.size - dirs)
+            if (visit != null && visit === latestPathVisit.value && f.path == visit.path &&
+                !latestSearchMode.value && !f.loading && f.loaded && f.error == null &&
+                f.entries.isNotEmpty() && listState.layoutInfo.totalItemsCount == expectedCount
+            ) {
+                Triple(
+                    visit.path,
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset,
+                )
+            } else {
+                null
+            }
+        }.filterNotNull().collect { (path, index, offset) ->
+            scrollMemory.record(path, index, offset)
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -423,6 +508,7 @@ fun FilesScreen(
                 ) {
                     FilesListing(
                         files = files,
+                        listState = listState,
                         selected = selection,
                         onRowTap = { entry ->
                             // In selection mode a tap toggles the row; otherwise
@@ -526,7 +612,7 @@ fun FilesScreen(
             // Unknown kinds keep the existing details dialog (which also has 下载).
             onShowDetails = { entry ->
                 previewTarget = null
-                detail = entry
+                detail = entry.copy(path = target.path)
             },
             // A download from any preview starts the existing transfer queue and
             // closes the preview, like the menu's 下载 does for a selection.
@@ -539,16 +625,20 @@ fun FilesScreen(
             onOpenExternally = {
                 vm.openImageExternally(target.entry, target.path)
             },
+            onSaveText = { content ->
+                vm.saveTextFile(target.path, target.entry.name, content)
+            },
         )
     }
 
     detail?.let { entry ->
+        val detailPath = entry.path.ifBlank { entryFullPath(files.path, entry) }
         FileDetailsDialog(
-            path = entryFullPath(files.path, entry),
+            path = detailPath,
             entry = entry,
             onDismiss = { detail = null },
             onAction = { action ->
-                handleEntryAction(action, entry, entryFullPath(files.path, entry))
+                handleEntryAction(action, entry, detailPath)
             },
         )
     }
@@ -564,7 +654,7 @@ fun FilesScreen(
                 onSelectionSheetChange(false)
             },
             onDetails = {
-                single?.let { detail = it }
+                single?.let { detail = it.copy(path = entryFullPath(files.path, it)) }
                 onSelectionSheetChange(false)
             },
             onOpen = {
@@ -664,11 +754,13 @@ fun FilesScreen(
             ),
             initialPath = files.path,
             listFolders = vm::listFolders,
+            listEntries = vm::listFolderEntries,
             onConfirm = { target ->
                 transferRequest = null
                 when (request.kind) {
                     FileTransferKind.Move -> vm.moveEntries(request.paths, target)
                     FileTransferKind.Copy -> vm.copyEntries(request.paths, target)
+                    FileTransferKind.Upload -> Unit
                 }
                 exitSelection()
             },
@@ -843,11 +935,10 @@ private fun SearchResults(
     onAction: (FileEntryAction, RemoteFile, String) -> Unit,
     onRetrySearch: () -> Unit,
 ) {
-    val allResults = if (files.scopeAll) {
-        files.results
-    } else {
-        files.entries.filter { it.name.contains(files.query, ignoreCase = true) }
-    }
+    // Both scopes ask Go's /api/search: the current folder searches its
+    // subtree (dir = files.path), 全盘 searches "/". Go returns files only,
+    // matching Flutter's store.search().
+    val allResults = files.results
     val results = remember(allResults, searchType) {
         if (searchType == SearchFileType.All) {
             allResults
@@ -866,13 +957,13 @@ private fun SearchResults(
                 )
             }
 
-            files.scopeAll && files.searching -> {
+            files.searching -> {
                 Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                     LoadingIndicator()
                 }
             }
 
-            files.scopeAll && files.searchError != null -> {
+            files.searchError != null -> {
                 EmptyState(
                     icon = MageIcons.ExclamationCircle,
                     title = stringResource(R.string.files_search_failed),
@@ -933,23 +1024,25 @@ private fun SearchResults(
                                 .animateItem(
                                     fadeInSpec = ExpressiveMotion.defaultEffects(),
                                     placementSpec = ExpressiveMotion.defaultSpatial(),
-                                    fadeOutSpec = ExpressiveMotion.fastEffects(),
+                                    fadeOutSpec = null,
                                 )
                                 .padding(start = 4.dp, bottom = 2.dp),
                         )
                     }
                     items(items = results, key = { "r:${it.fsId}:${it.name}" }) { entry ->
-                        val entryPath = entryFullPath(files.path, entry)
+                        val searchBase = if (files.scopeAll) "/" else files.path
+                        val entryPath = entryFullPath(searchBase, entry)
+                        val resolved = if (entry.path.isBlank()) entry.copy(path = entryPath) else entry
                         SearchResultRow(
-                            entry = entry,
+                            entry = resolved,
                             modifier = listItemModifier(),
                             path = entryPath,
-                            menuVisible = menuEntry == entry,
+                            menuVisible = menuEntry == resolved,
                             menuOffset = menuOffset,
-                            onTap = { if (entry.isDir) onOpenFolder(entry) else onOpen(entry) },
-                            onLongPress = { onMenu(entry, it) },
+                            onTap = { if (resolved.isDir) onOpenFolder(resolved) else onOpen(resolved) },
+                            onLongPress = { onMenu(resolved, it) },
                             onDismissMenu = onDismissMenu,
-                            onMenuAction = { action -> onAction(action, entry, entryPath) },
+                            onMenuAction = { action -> onAction(action, resolved, entryPath) },
                         )
                     }
                 }
@@ -986,24 +1079,31 @@ private fun SearchResultRow(
 
 // ----------------------------------------------------------------- listing
 
-/** Expressive spring enter/placement/exit animation for a listing row. */
+/**
+ * Expressive spring enter/placement animation for a listing row.
+ *
+ * `fadeOutSpec` stays null: a removed row drops out at once instead of being
+ * kept as a disappearing layer under the list, so switching folders or jumping
+ * the scroll position on restore cannot leave a frozen half-faded row behind.
+ */
 private fun LazyItemScope.listItemModifier(): Modifier = Modifier.animateItem(
     fadeInSpec = ExpressiveMotion.defaultEffects(),
     placementSpec = ExpressiveMotion.defaultSpatial(),
-    fadeOutSpec = ExpressiveMotion.fastEffects(),
+    fadeOutSpec = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilesListing(
     files: com.pengstem.baidunetgo.ui.FilesUi,
+    /** 列表滚动状态；由 FilesScreen 持有，以便按目录记住/恢复位置。 */
+    listState: LazyListState,
     /** fsIds of the selected rows; empty means normal (tap to open) mode. */
     selected: Set<Long>,
     onRowTap: (RemoteFile) -> Unit,
     onAddSelection: (List<RemoteFile>) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
     val folders = remember(files.entries) { files.entries.filter { it.isDir } }
     val plainFiles = remember(files.entries) { files.entries.filterNot { it.isDir } }
     // Each selectable row's item key -> its entry, so a pointer y picked from
@@ -1083,168 +1183,172 @@ private fun FilesListing(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            // A single gesture detector owns the whole list: a plain tap opens
-            // the row; a long press starts a selection and, with the finger still
-            // down, dragging up/down adds every row it passes (no item-level
-            // clickable competes for the long press, which is what previously
-            // stopped the drag from extending the choice). A move before the
-            // long-press threshold cancels the detector and reaches the list's
-            // own scroll, so plain scrolling still works.
-            // One gesture detector owns the whole list, so nothing competes for
-            // the press: a plain tap opens the row, a plain drag scrolls, and a
-            // long press starts a selection that the same held finger then drags
-            // across further rows. Rows themselves take no pointer input
-            // (`interactive = false`), and the selection row lives in the top app
-            // bar, so the listing never shifts while the drag runs.
-            .pointerInput(listState, keyToEntry) {
-                fun entryUnder(y: Float): RemoteFile? =
-                    listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                        y >= info.offset && y < info.offset + info.size
-                    }?.key?.let { key -> (key as? String)?.let { keyToEntry[it] } }
+    key(files.path) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                // A single gesture detector owns the whole list: a plain tap opens
+                // the row; a long press starts a selection and, with the finger still
+                // down, dragging up/down adds every row it passes (no item-level
+                // clickable competes for the long press, which is what previously
+                // stopped the drag from extending the choice). A move before the
+                // long-press threshold cancels the detector and reaches the list's
+                // own scroll, so plain scrolling still works.
+                // One gesture detector owns the whole list, so nothing competes for
+                // the press: a plain tap opens the row, a plain drag scrolls, and a
+                // long press starts a selection that the same held finger then drags
+                // across further rows. Rows themselves take no pointer input
+                // (`interactive = false`), and the selection row lives in the top app
+                // bar, so the listing never shifts while the drag runs.
+                .pointerInput(listState, keyToEntry) {
+                    fun entryUnder(y: Float): RemoteFile? =
+                        listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                            y >= info.offset && y < info.offset + info.size
+                        }?.key?.let { key -> (key as? String)?.let { keyToEntry[it] } }
 
-                // Every row between two pointer positions: intersecting the
-                // segment with the visible rows, so a fast drag that skips rows
-                // still takes each one it passed over.
-                fun rowsBetween(fromY: Float, toY: Float): List<RemoteFile> {
-                    val lo = minOf(fromY, toY)
-                    val hi = maxOf(fromY, toY)
-                    return listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-                        if (info.offset < hi && info.offset + info.size > lo) {
-                            (info.key as? String)?.let { keyToEntry[it] }
-                        } else {
-                            null
+                    // Every row between two pointer positions: intersecting the
+                    // segment with the visible rows, so a fast drag that skips rows
+                    // still takes each one it passed over.
+                    fun rowsBetween(fromY: Float, toY: Float): List<RemoteFile> {
+                        val lo = minOf(fromY, toY)
+                        val hi = maxOf(fromY, toY)
+                        return listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                            if (info.offset < hi && info.offset + info.size > lo) {
+                                (info.key as? String)?.let { keyToEntry[it] }
+                            } else {
+                                null
+                            }
                         }
                     }
-                }
 
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val startEntry = entryUnder(down.position.y)
-                    val longPress = awaitLongPressOrCancellation(down.id)
-                    if (longPress == null) {
-                        // No long press: a tap that lifted in place opens the row.
-                        // Anything else (a drag) is left to the list's own scroll,
-                        // which still works with rows selected.
-                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
-                        if (up != null && !up.pressed && startEntry != null) {
-                            onRowTap(startEntry)
-                            up.consume()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startEntry = entryUnder(down.position.y)
+                        val longPress = awaitLongPressOrCancellation(down.id)
+                        if (longPress == null) {
+                            // No long press: a tap that lifted in place opens the row.
+                            // Anything else (a drag) is left to the list's own scroll,
+                            // which still works with rows selected.
+                            val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                            if (up != null && !up.pressed && startEntry != null) {
+                                onRowTap(startEntry)
+                                up.consume()
+                            }
+                            return@awaitEachGesture
                         }
-                        return@awaitEachGesture
-                    }
-                    if (startEntry == null) return@awaitEachGesture
-                    // The press became a selection: take this row, then stay with
-                    // the finger for as long as it is down.
-                    onAddSelection(listOf(startEntry))
-                    dragAnchor.value = itemEntries.indexOfFirst { it?.fsId == startEntry.fsId }
-                    var lastY = longPress.position.y
-                    // Publish the finger at once: held still past the edge it
-                    // must start scrolling on the next tick.
-                    dragY.value = lastY
-                    var pressed = true
-                    while (pressed) {
-                        // Wake every tick so a finger held still past the edge
-                        // keeps the list scrolling instead of waiting for motion.
-                        val event = withTimeoutOrNull(AutoScrollTick) { awaitPointerEvent() }
-                        if (event != null) {
-                            val change = event.changes.firstOrNull() ?: break
-                            // The lift can carry the last stretch of the drag.
-                            onAddSelection(rowsBetween(lastY, change.position.y))
-                            lastY = change.position.y
-                            pressed = change.pressed
-                            change.consume()
-                        }
-                        if (!pressed) break
-                        // The ticker below owns the scrolling (a pointer-input
-                        // scope is a restricted coroutine and may not scroll);
-                        // it only needs to know where the finger is.
+                        if (startEntry == null) return@awaitEachGesture
+                        // The press became a selection: take this row, then stay with
+                        // the finger for as long as it is down.
+                        onAddSelection(listOf(startEntry))
+                        dragAnchor.value = itemEntries.indexOfFirst { it?.fsId == startEntry.fsId }
+                        var lastY = longPress.position.y
+                        // Publish the finger at once: held still past the edge it
+                        // must start scrolling on the next tick.
                         dragY.value = lastY
+                        var pressed = true
+                        while (pressed) {
+                            // Wake every tick so a finger held still past the edge
+                            // keeps the list scrolling instead of waiting for motion.
+                            val event = withTimeoutOrNull(AutoScrollTick) { awaitPointerEvent() }
+                            if (event != null) {
+                                val change = event.changes.firstOrNull() ?: break
+                                // The lift can carry the last stretch of the drag.
+                                onAddSelection(rowsBetween(lastY, change.position.y))
+                                lastY = change.position.y
+                                pressed = change.pressed
+                                change.consume()
+                            }
+                            if (!pressed) break
+                            // The ticker below owns the scrolling (a pointer-input
+                            // scope is a restricted coroutine and may not scroll);
+                            // it only needs to know where the finger is.
+                            dragY.value = lastY
+                        }
+                        dragY.value = null
+                        dragAnchor.value = null
                     }
-                    dragY.value = null
-                    dragAnchor.value = null
+                },
+            // Bottom room for the floating "+" button, so it never covers the last row.
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            when {
+                files.loading || (!files.loaded && files.error == null) -> item(key = "files-loading") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { LoadingIndicator() }
                 }
-            },
-        // Bottom room for the floating "+" button, so it never covers the last row.
-        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        when {
-            files.loading || (!files.loaded && files.error == null) -> item(key = "files-loading") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) { LoadingIndicator() }
-            }
 
-            files.error != null -> item(key = "files-error") {
-                EmptyState(
-                    icon = MageIcons.ExclamationCircle,
-                    title = stringResource(R.string.files_load_failed),
-                    hint = files.error,
-                    actionLabel = stringResource(R.string.files_retry),
-                    onAction = onRetry,
-                )
-            }
-
-            files.entries.isEmpty() -> item(key = "files-empty") {
-                EmptyState(
-                    icon = MageIcons.FolderOpen,
-                    title = stringResource(R.string.files_empty_title),
-                    hint = stringResource(R.string.files_empty_hint),
-                )
-            }
-
-            else -> {
-                if (folders.isNotEmpty()) {
-                    item(key = "files-section-folders") {
-                        SectionLabel(
-                            stringResource(R.string.files_section_folders),
-                            modifier = if (selectionMode) {
-                                Modifier
-                            } else {
-                                Modifier.animateItem(
-                                    fadeInSpec = ExpressiveMotion.defaultEffects(),
-                                    placementSpec = ExpressiveMotion.defaultSpatial(),
-                                    fadeOutSpec = ExpressiveMotion.fastEffects(),
-                                )
-                            },
-                        )
-                    }
-                    items(items = folders, key = { entry -> "dir:${entry.fsId}:${entry.name}" }) { entry ->
-                        EntryRow(
-                            entry = entry,
-                            modifier = if (selectionMode) Modifier else listItemModifier(),
-                            selected = entry.fsId in selected,
-                            interactive = false,
-                        )
-                    }
+                files.error != null -> item(key = "files-error") {
+                    EmptyState(
+                        icon = MageIcons.ExclamationCircle,
+                        title = stringResource(R.string.files_load_failed),
+                        hint = files.error,
+                        actionLabel = stringResource(R.string.files_retry),
+                        onAction = onRetry,
+                    )
                 }
-                if (plainFiles.isNotEmpty()) {
-                    item(key = "files-section-files") {
-                        SectionLabel(
-                            stringResource(R.string.files_section_files),
-                            modifier = if (selectionMode) {
-                                Modifier
-                            } else {
-                                Modifier.animateItem(
-                                    fadeInSpec = ExpressiveMotion.defaultEffects(),
-                                    placementSpec = ExpressiveMotion.defaultSpatial(),
-                                    fadeOutSpec = ExpressiveMotion.fastEffects(),
-                                )
-                            },
-                        )
+
+                files.entries.isEmpty() -> item(key = "files-empty") {
+                    EmptyState(
+                        icon = MageIcons.FolderOpen,
+                        title = stringResource(R.string.files_empty_title),
+                        hint = stringResource(R.string.files_empty_hint),
+                    )
+                }
+
+                else -> {
+                    if (folders.isNotEmpty()) {
+                        // Carry the directory in the section label key so a folder switch
+                        // never reuses the previous folder's label position.
+                        item(key = "files-section-folders:${files.path}") {
+                            SectionLabel(
+                                stringResource(R.string.files_section_folders),
+                                modifier = if (selectionMode) {
+                                    Modifier
+                                } else {
+                                    Modifier.animateItem(
+                                        fadeInSpec = ExpressiveMotion.defaultEffects(),
+                                        placementSpec = ExpressiveMotion.defaultSpatial(),
+                                        fadeOutSpec = null,
+                                    )
+                                },
+                            )
+                        }
+                        items(items = folders, key = { entry -> "dir:${entry.fsId}:${entry.name}" }) { entry ->
+                            EntryRow(
+                                entry = entry,
+                                modifier = if (selectionMode) Modifier else listItemModifier(),
+                                selected = entry.fsId in selected,
+                                interactive = false,
+                            )
+                        }
                     }
-                    items(items = plainFiles, key = { entry -> "file:${entry.fsId}:${entry.name}" }) { entry ->
-                        EntryRow(
-                            entry = entry,
-                            modifier = if (selectionMode) Modifier else listItemModifier(),
-                            selected = entry.fsId in selected,
-                            interactive = false,
-                        )
+                    if (plainFiles.isNotEmpty()) {
+                        item(key = "files-section-files:${files.path}") {
+                            SectionLabel(
+                                stringResource(R.string.files_section_files),
+                                modifier = if (selectionMode) {
+                                    Modifier
+                                } else {
+                                    Modifier.animateItem(
+                                        fadeInSpec = ExpressiveMotion.defaultEffects(),
+                                        placementSpec = ExpressiveMotion.defaultSpatial(),
+                                        fadeOutSpec = null,
+                                    )
+                                },
+                            )
+                        }
+                        items(items = plainFiles, key = { entry -> "file:${entry.fsId}:${entry.name}" }) { entry ->
+                            EntryRow(
+                                entry = entry,
+                                modifier = if (selectionMode) Modifier else listItemModifier(),
+                                selected = entry.fsId in selected,
+                                interactive = false,
+                            )
+                        }
                     }
                 }
             }
@@ -1611,16 +1715,18 @@ private fun EntryRow(
             offset = menuOffset,
         ) {
             if (onMenuAction != null) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(
-                                if (entry.isDir) R.string.files_menu_open else R.string.files_action_preview,
-                            ),
-                        )
-                    },
-                    onClick = { onMenuAction(FileEntryAction.Open) },
-                )
+                if (entry.isDir || isPreviewableName(entry.name)) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (entry.isDir) R.string.files_menu_open else R.string.files_action_preview,
+                                ),
+                            )
+                        },
+                        onClick = { onMenuAction(FileEntryAction.Open) },
+                    )
+                }
                 if (!entry.isDir) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.files_download_action)) },
@@ -1834,11 +1940,13 @@ internal fun FilesSelectionSheet(
                     onClick = onCopyPath,
                 )
                 if (single != null && !single.isDir) {
-                    SelectionAction(
-                        label = stringResource(R.string.files_action_preview),
-                        icon = MageIcons.Eye,
-                        onClick = onOpen,
-                    )
+                    if (isPreviewableName(single.name)) {
+                        SelectionAction(
+                            label = stringResource(R.string.files_action_preview),
+                            icon = MageIcons.Eye,
+                            onClick = onOpen,
+                        )
+                    }
                     SelectionAction(
                         label = stringResource(R.string.files_menu_details),
                         icon = MageIcons.InformationCircle,
@@ -1989,6 +2097,13 @@ internal fun FileDetailsDialog(
                         null
                     },
                 )
+                if (!entry.isDir && !isPreviewableName(entry.name)) {
+                    Text(
+                        text = stringResource(R.string.files_open_after_download),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 RowDivider()
             }
         },
@@ -2025,11 +2140,13 @@ private fun DetailsActionRow(
                 onClick = { onAction(FileEntryAction.Open) },
             )
         } else {
-            DetailsActionIcon(
-                label = stringResource(R.string.files_action_preview),
-                icon = MageIcons.Eye,
-                onClick = { onAction(FileEntryAction.Open) },
-            )
+            if (isPreviewableName(entry.name)) {
+                DetailsActionIcon(
+                    label = stringResource(R.string.files_action_preview),
+                    icon = MageIcons.Eye,
+                    onClick = { onAction(FileEntryAction.Open) },
+                )
+            }
             DetailsActionIcon(
                 label = stringResource(R.string.files_download_action),
                 icon = MageIcons.Save,
@@ -2141,6 +2258,12 @@ private fun DetailsBlock(
     }
 }
 
+/**
+ * 一次目录访问的令牌：同一个 path 每次重新进入（`files.path` 变化）都会
+ * 得到新对象，用来区分「旧访问留下的绑定」与「本次访问已恢复完成」。
+ */
+private class FilesPathVisit(val path: String)
+
 // ------------------------------------------------------------------ helpers
 
 /** A full netdisk path for [entry], preferring the one the API already gave. */
@@ -2148,8 +2271,10 @@ internal fun entryFullPath(dir: String, entry: RemoteFile): String =
     entry.path.ifBlank { fullPath(dir, entry.name) }
 
 /** The netdisk path of an entry of [dir]. */
-internal fun fullPath(dir: String, name: String): String =
-    if (dir.isBlank() || dir == "/") "/$name" else "$dir/$name"
+internal fun fullPath(dir: String, name: String): String {
+    val clean = dir.trim().trimEnd('/')
+    return if (clean.isBlank()) "/$name" else "$clean/$name"
+}
 
 /** The label of the sort field: 0 = 名称, 1 = 大小, 2 = 修改时间. */
 internal fun sortFieldLabelRes(sortBy: Int): Int = when (sortBy) {

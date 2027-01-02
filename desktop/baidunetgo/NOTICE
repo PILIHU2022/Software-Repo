@@ -38,8 +38,6 @@ distribution.
 
 Other third-party components
 ----------------------------
-- MyGo (https://github.com/egoist/mygo), MIT License.
-- Lucide icons (https://lucide.dev), ISC License, in app/icons.
 - Mage Icons (https://mageicons.com/; repository
   https://github.com/Mage-Icons/mage-icons, pinned commit
   eef3df3c9690256e0c4a2170c335c83f004e236c), Apache License 2.0. The Kotlin

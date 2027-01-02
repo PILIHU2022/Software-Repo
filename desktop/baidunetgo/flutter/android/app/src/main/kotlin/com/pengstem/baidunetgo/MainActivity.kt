@@ -668,14 +668,38 @@ class MainActivity : FlutterActivity() {
 
     private fun openFile(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path") ?: return result.success(null)
-        val mime = call.argument<String>("mime") ?: "*/*"
+        val rawMime = call.argument<String>("mime")?.trim().orEmpty()
+        val displayName = call.argument<String>("name")?.takeIf { it.isNotBlank() }
+            ?: File(path).name
         try {
-            val uri = FileProvider.getUriForFile(this, "$packageName.files", File(path))
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, if (mime.isEmpty()) "*/*" else mime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val file = File(path)
+            if (!file.isFile) {
+                result.error("open", "文件已不存在，可能已被移动或删除", null)
+                return
             }
-            startActivity(Intent.createChooser(intent, "打开方式"))
+            val mime = if (rawMime.isNotEmpty() && rawMime != "*/*") {
+                rawMime
+            } else {
+                val ext = displayName.substringAfterLast('.', "").lowercase()
+                if (ext.isEmpty()) {
+                    "*/*"
+                } else {
+                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+                }
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            }
+            if (packageManager.queryIntentActivities(intent, 0).isEmpty()) {
+                result.error("open", "无法用其他应用打开此文件", null)
+                return
+            }
+            startActivity(Intent.createChooser(intent, "用其他应用打开"))
         } catch (e: Exception) {
             result.error("open", e.message ?: "无法打开", null)
             return

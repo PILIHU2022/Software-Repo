@@ -850,6 +850,8 @@ data class DedupStatus(
     val failed: Int = 0,
     val truncated: Boolean = false,
     val stale: Boolean = false,
+    /** 当前结果来自本地缓存（本次启动后没有重新扫描）。 */
+    val cached: Boolean = false,
     val groups: List<DedupGroup> = emptyList(),
     val reclaim: Long = 0,
 ) {
@@ -865,6 +867,7 @@ data class DedupStatus(
             failed = json.jsonInt("failed"),
             truncated = json.jsonBool("truncated"),
             stale = json.jsonBool("stale"),
+            cached = json.jsonBool("cached"),
             groups = json.jsonObjectList("groups").map(DedupGroup::fromJson),
             reclaim = json.jsonLong("reclaim"),
         )
@@ -1018,18 +1021,23 @@ data class BackupKey(
  *
  * [remote] 为空表示用 [local] 的目录名；[dest] 为空表示跟随设置里的全局目标；
  * [encrypt] 为 null 表示跟随全局加密开关（false 才是明确不加密）。
+ * [deleteRemoved] 为 true 时，Go 核心会先比对本地备份状态数据库与云端列表，
+ * 再删除本地已不存在的云端文件。
  */
 data class BackupFolder(
     val local: String = "",
     val remote: String = "",
     val dest: String = "",
     val encrypt: Boolean? = null,
+    val deleteRemoved: Boolean = false,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("local", local)
         if (remote.isNotEmpty()) put("remote", remote)
         if (dest.isNotEmpty()) put("dest", dest)
         encrypt?.let { put("encrypt", it) }
+        // 只在开启时写，和 Go 的 `delete_removed,omitempty` 一致。
+        if (deleteRemoved) put("delete_removed", true)
     }
 
     companion object {
@@ -1042,6 +1050,7 @@ data class BackupFolder(
             } else {
                 json.jsonBool("encrypt")
             },
+            deleteRemoved = json.jsonBool("delete_removed"),
         )
     }
 }
@@ -1072,6 +1081,10 @@ data class BackupConflict(
     val remoteSize: Long = 0,
     val localMod: String = "",
     val remoteMod: String = "",
+    /** 本机文件创建时间（RFC 3339），平台不提供时为空串。 */
+    val localCreated: String = "",
+    /** 云端副本创建时间（RFC 3339），网盘不提供时为空串。 */
+    val remoteCreated: String = "",
     val localMd5: String = "",
     val remoteMd5: String = "",
     val encrypted: Boolean = false,
@@ -1093,6 +1106,8 @@ data class BackupConflict(
             remoteSize = json.jsonLong("remoteSize"),
             localMod = json.jsonString("localMod"),
             remoteMod = json.jsonString("remoteMod"),
+            localCreated = json.jsonString("localCreated"),
+            remoteCreated = json.jsonString("remoteCreated"),
             localMd5 = json.jsonString("localMd5"),
             remoteMd5 = json.jsonString("remoteMd5"),
             encrypted = json.jsonBool("encrypted"),
@@ -1107,19 +1122,36 @@ data class BackupStatus(
     val phase: String = "",
     val note: String = "",
     val phaseSeconds: Int = 0,
+    /** Bytes per second summed over the files currently uploading; 0 when idle. */
+    val uploadSpeed: Double = 0.0,
     val progress: BackupProgress = BackupProgress(),
     val files: List<BackupFileProgress> = emptyList(),
     val plan: Int = 0,
     val remaining: Int = 0,
+    /**
+     * 当前所有正在上传的备份文件聚合上传速度（字节/秒），由 Go 核心按滑动
+     * 窗口统计；0 表示还没有可用的速度（扫描/比对阶段或旧核心）。
+     */
+    val speed: Double = 0.0,
     val lastRun: String = "",
     val uploaded: Int = 0,
     val skipped: Int = 0,
     val failed: Int = 0,
+    /** 上一轮从云端删除的文件数（仅开启了 delete_removed 的文件夹）。 */
+    val deleted: Int = 0,
     /** Local bytes uploaded by the last run (the plaintext size). */
     val bytes: Long = 0,
     val lastError: String = "",
     val errors: List<String> = emptyList(),
     val conflicts: Int = 0,
+    /**
+     * 正在挂起等待用户选择的冲突（Go `pendingConflicts`）；未在等待冲突时为空。
+     * 界面重新打开 / 从后台回来时用它恢复冲突弹窗，而不必依赖只收到一次的
+     * `backup-conflicts` SSE 事件。
+     */
+    val pendingConflicts: List<BackupConflict> = emptyList(),
+    /** 上述挂起冲突所属的运行 ID（Go `conflictRunId`）；没有挂起冲突时为 0。 */
+    val conflictRunId: Long = 0L,
     val nextRun: String = "",
     val autoBlocked: String = "",
     val entries: Int = 0,
@@ -1135,18 +1167,23 @@ data class BackupStatus(
             phase = json.jsonString("phase"),
             note = json.jsonString("note"),
             phaseSeconds = json.jsonInt("phaseSeconds"),
+            uploadSpeed = json.jsonDouble("uploadSpeed"),
             progress = json.jsonObject("progress")?.let(BackupProgress::fromJson) ?: BackupProgress(),
             files = json.jsonObjectList("files").map(BackupFileProgress::fromJson),
             plan = json.jsonInt("plan"),
             remaining = json.jsonInt("remaining"),
+            speed = json.jsonDouble("speed"),
             lastRun = json.jsonString("lastRun"),
             uploaded = json.jsonInt("uploaded"),
             skipped = json.jsonInt("skipped"),
             failed = json.jsonInt("failed"),
+            deleted = json.jsonInt("deleted"),
             bytes = json.jsonLong("bytes"),
             lastError = json.jsonString("lastError"),
             errors = json.jsonStringList("errors"),
             conflicts = json.jsonInt("conflicts"),
+            pendingConflicts = json.jsonObjectList("pendingConflicts").map(BackupConflict::fromJson),
+            conflictRunId = json.jsonLong("conflictRunId"),
             nextRun = json.jsonString("nextRun"),
             autoBlocked = json.jsonString("autoBlocked"),
             entries = json.jsonInt("entries"),

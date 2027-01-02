@@ -204,6 +204,7 @@ class AppStore extends ChangeNotifier {
       transfers = await api.transfers();
       _seedHandledDownloads();
       backup = await api.backupStatus();
+      _syncConflictRequestFromBackup();
       dedup = await api.dedupStatus();
       if (status.phase == CorePhase.ready) {
         await _loadListing(listing.dir.isEmpty ? '/' : listing.dir);
@@ -475,6 +476,7 @@ class AppStore extends ChangeNotifier {
       case 'backup':
         backup = BackupStatus.fromJson(e.data);
         _onBackupChanged();
+        _syncConflictRequestFromBackup();
       case 'backup-conflicts':
         final runId = asInt(e.data['runId']);
         final list = asMapList(e.data['conflicts'])
@@ -563,6 +565,7 @@ class AppStore extends ChangeNotifier {
     try {
       status = await api.signInCookie(cookie);
       settings = await api.settings();
+      _clearFileClipboard();
       await _loadListing('/');
       await _loadShareAndOffline();
       _toast('已登录', 'done');
@@ -615,6 +618,7 @@ class AppStore extends ChangeNotifier {
       status = await api.signInFake();
       debugPrint('fake login: phase=${status.phase}');
       settings = await api.settings();
+      _clearFileClipboard();
       await _loadListing('/');
       await _loadShareAndOffline();
       _toast('已登录假网盘演示', 'done');
@@ -636,6 +640,7 @@ class AppStore extends ChangeNotifier {
       await api.signOut();
       status = await api.status();
       selection.clear();
+      _clearFileClipboard();
       listing = const ListingState();
       _toast('已退出登录');
     } on ApiException catch (e) {
@@ -855,7 +860,8 @@ class AppStore extends ChangeNotifier {
   Future<bool> movePaths(List<String> paths, String dir) async {
     if (paths.isEmpty) return false;
     final names = paths.map((p) => p.split('/').last).toList();
-    if (!await _resolveConflicts(dir, names)) return false;
+    final resolved = await _resolveConflicts(dir, names);
+    if (!resolved.proceed) return false;
     return run(() async {
       await api.move(paths, dir, conflict: conflictPolicy);
       selection.removeAll(paths);
@@ -873,7 +879,8 @@ class AppStore extends ChangeNotifier {
     final paths = selectedPaths;
     if (paths.isEmpty) return;
     final names = paths.map((p) => p.split('/').last).toList();
-    if (!await _resolveConflicts(dir, names)) return;
+    final resolved = await _resolveConflicts(dir, names);
+    if (!resolved.proceed) return;
     await run(() async {
       await api.copy(paths, dir, conflict: conflictPolicy);
       selection.clear();
@@ -881,20 +888,27 @@ class AppStore extends ChangeNotifier {
     }, success: '已复制');
   }
 
-  /// 目标目录里已有同名项时问用户怎么处理；返回 false 表示取消本次操作。
-  Future<bool> _resolveConflicts(String dir, List<String> names) async {
-    if (names.isEmpty) return true;
+  /// 目标目录里已有同名项时问用户怎么处理；返回是否继续以及冲突名称。
+  Future<({bool proceed, List<String> conflicts})> _resolveConflicts(
+    String dir,
+    List<String> names,
+  ) async {
+    if (names.isEmpty) return (proceed: true, conflicts: const <String>[]);
     List<String> conflicts;
     try {
       conflicts = await api.conflicts(dir, names);
     } catch (_) {
-      return true; // 查询失败就按默认策略继续
+      conflictPolicy = 'rename';
+      // 查询失败就按默认策略继续。
+      return (proceed: true, conflicts: const <String>[]);
     }
-    if (conflicts.isEmpty) return true;
+    if (conflicts.isEmpty) {
+      return (proceed: true, conflicts: const <String>[]);
+    }
     final pick = await conflictFn?.call(conflicts);
-    if (pick == null) return false;
+    if (pick == null) return (proceed: false, conflicts: conflicts);
     conflictPolicy = pick;
-    return true;
+    return (proceed: true, conflicts: conflicts);
   }
 
   Future<void> uploadPaths(List<String> locals) async {
@@ -903,7 +917,8 @@ class AppStore extends ChangeNotifier {
         .map((p) => p.split(RegExp(r'[/\\]')).last)
         .where((n) => n.isNotEmpty)
         .toList();
-    if (!await _resolveConflicts(listing.dir, names)) return;
+    final resolved = await _resolveConflicts(listing.dir, names);
+    if (!resolved.proceed) return;
     await run(() async {
       transfers = await api.upload(
         locals,
@@ -926,6 +941,175 @@ class AppStore extends ChangeNotifier {
     await run(() async {
       transfers = await api.download(paths, settings.downloadDir);
     }, success: '已加入下载队列');
+  }
+
+  /// 把编辑后的文本覆盖回网盘原文件。临时文件保持与远端完全相同的文件名，
+  /// 这样 Go 的 `conflict=replace` 才能找到同名旧文件并先移入回收站。
+  /// 成功返回 true 并刷新当前目录；失败/超时返回 false（调用方保留草稿）。
+  Future<bool> saveTextFile(
+    String path,
+    String name,
+    String content,
+  ) async {
+    // 保留远端文件名的原始字符（不 trim / 不替换），Go 的 replace
+    // 依赖完全同名的旧文件才能先移入回收站。
+    if (name.isEmpty ||
+        name.trim().isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.contains('/') ||
+        name.contains('\\')) {
+      _toast('文件名无效', 'error');
+      return false;
+    }
+    final api = _api;
+    if (api == null) {
+      _toast('保存失败：后端还没启动', 'error');
+      return false;
+    }
+    final slash = path.lastIndexOf('/');
+    final rawParent = slash <= 0 ? '/' : path.substring(0, slash);
+    final parent = rawParent.isEmpty ? '/' : rawParent;
+    Directory? tempDir;
+    var keepTemp = false;
+    try {
+      tempDir = await Directory.systemTemp.createTemp('bng-edit-');
+      final local = File('${tempDir.path}/$name');
+      await local.writeAsString(content, flush: true);
+      // Go 的 AddUploads 在后台协程里入队，/api/upload 的即时响应不一定
+      // 已经包含新任务；_awaitUploadTask 会轮询等待它出现。
+      await api.upload(
+        [local.path],
+        parent,
+        conflict: 'replace',
+      );
+      final outcome = await _awaitUploadTask(api, local.path);
+      if (outcome == null) {
+        // 超时后 Go 可能仍在读取临时文件，留给后续清理而不是立刻删除。
+        keepTemp = true;
+        _toast('保存超时，修改未保存', 'error');
+        return false;
+      }
+      if (outcome.isNotEmpty) {
+        _toast('保存失败：$outcome', 'error');
+        return false;
+      }
+      await _loadListing(listing.dir);
+      // 搜索页显示的是 searchResults，保存后也要重新查一次，否则旧内容会
+      // 一直留在结果里。全盘/当前目录按 searchDir 还原。
+      if (searchQuery.isNotEmpty) {
+        await search(searchQuery, wholeDisk: searchDir == '/');
+      }
+      _toast('已保存', 'done');
+      return true;
+    } catch (e) {
+      _toast('保存失败：$e', 'error');
+      return false;
+    } finally {
+      if (!keepTemp) {
+        try {
+          await tempDir?.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// 在当前目录新建一个文本文件。Go 核心没有单独的“创建文本文件”接口，
+  /// 所以先在系统临时目录写入内容，再以 conflict=rename 上传，避免覆盖同名项。
+  /// 成功返回 true 并刷新当前目录；失败/超时返回 false（已 toast）。
+  Future<bool> createTextFileInCurrentDir(String name, String content) async {
+    final fileName = name.trim();
+    if (fileName.isEmpty ||
+        fileName == '.' ||
+        fileName == '..' ||
+        fileName.contains('/') ||
+        fileName.contains('\\')) {
+      _toast('文件名无效', 'error');
+      return false;
+    }
+    final api = _api;
+    if (api == null) {
+      _toast('创建失败：后端还没启动', 'error');
+      return false;
+    }
+    final dir = listing.dir.isEmpty ? '/' : listing.dir;
+    if (listing.files.any((f) => f.name == fileName)) {
+      _toast('当前目录已存在同名文件', 'error');
+      return false;
+    }
+    Directory? tempDir;
+    var keepTemp = false;
+    try {
+      tempDir = await Directory.systemTemp.createTemp('bng-new-');
+      final local = File('${tempDir.path}/$fileName');
+      await local.writeAsString(content, flush: true);
+      await api.upload([local.path], dir, conflict: 'rename');
+      final outcome = await _awaitUploadTask(api, local.path);
+      if (outcome == null) {
+        keepTemp = true;
+        _toast('创建超时，请检查传输队列', 'error');
+        return false;
+      }
+      if (outcome.isNotEmpty) {
+        _toast('创建失败：$outcome', 'error');
+        return false;
+      }
+      await _loadListing(listing.dir);
+      if (searchQuery.isNotEmpty) {
+        await search(searchQuery, wholeDisk: searchDir == '/');
+      }
+      _toast('已创建 $fileName', 'done');
+      return true;
+    } catch (e) {
+      _toast('创建失败：$e', 'error');
+      return false;
+    } finally {
+      if (!keepTemp) {
+        try {
+          await tempDir?.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// 轮询上传任务直到结束：完成返回空串，失败返回错误文本，超时返回 null。
+  Future<String?> _awaitUploadTask(
+    ApiClient api,
+    String localPath, {
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    var seen = false;
+    while (DateTime.now().isBefore(deadline)) {
+      final state = await api.transfers();
+      TransferTask? task;
+      for (final t in state.tasks) {
+        if (t.kind == 'upload' && t.local == localPath) task = t;
+      }
+      if (task != null) {
+        seen = true;
+        if (task.isDone) return '';
+        if (task.isFailed) return task.error.isEmpty ? '上传失败' : task.error;
+      } else if (seen) {
+        return '上传已取消';
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    return null;
+  }
+
+  /// 用系统关联程序打开一个本地文件（下载页点击已完成任务）。
+  /// 文件不存在或没有可用程序时给出提示并返回 false。
+  Future<bool> openLocalFile(String path, {String name = ''}) async {
+    if (path.trim().isEmpty || !File(path).existsSync()) {
+      _toast('文件已不存在，可能已被移动或删除', 'error');
+      return false;
+    }
+    final ok = await PlatformBridge.openFile(path, name: name);
+    if (!ok) {
+      _toast('无法用其他应用打开此文件', 'error');
+    }
+    return ok;
   }
 
   Future<void> createShare(
@@ -1050,11 +1234,45 @@ class AppStore extends ChangeNotifier {
 
   // --- 备份 ----------------------------------------------------------
 
+  /// 把 [backup] 里挂起的冲突询问同步到全局弹窗状态。
+  ///
+  /// 新后端会在 BackupStatus 里带上 `pendingConflicts` / `conflictRunId`（同时
+  /// 写本地冲突缓存）：页面重开、从后台回来或错过 `backup-conflicts` SSE 时，
+  /// 靠它把等待回答的冲突重新弹出来，否则 Go 端会一直卡在等答案。备份结束
+  /// （`running` 为假）时清掉，与后端删除冲突缓存对应。
+  ///
+  /// 老后端没有 `pendingConflicts`：`running` 期间不动 SSE 已设好的询问，只有
+  /// 备份结束才清。
+  /// 本地刚回答过、尚未被最新一次 backup 状态确认清空的冲突 runId，避免
+  /// 在途的旧轮询快照把同一批冲突又弹出来。同一 run 的冲突只问一批，
+  /// 因此记到该 run 下次无待答冲突或本轮结束为止即可。
+  int? _answeredConflictRunId;
+
+  void _syncConflictRequestFromBackup() {
+    if (!backup.running) {
+      conflictRequest = null;
+      if (backup.pendingConflicts.isEmpty) _answeredConflictRunId = null;
+      return;
+    }
+    final pending = backup.pendingConflicts;
+    if (pending.isEmpty) {
+      if (backup.conflictRunId == 0) _answeredConflictRunId = null;
+      return;
+    }
+    final runId = backup.conflictRunId > 0
+        ? backup.conflictRunId
+        : (conflictRequest?.runId ?? 0);
+    if (runId != 0 && runId == _answeredConflictRunId) return;
+    if (conflictRequest != null && conflictRequest!.runId == runId) return;
+    conflictRequest = ConflictRequest(runId, pending);
+  }
+
   Future<void> refreshBackup() async {
     if (_api == null) return;
     try {
       backup = await api.backupStatus();
       _onBackupChanged();
+      _syncConflictRequestFromBackup();
       _notify();
     } catch (_) {}
   }
@@ -1078,6 +1296,7 @@ class AppStore extends ChangeNotifier {
     await refreshNetwork();
     final ok = await run(() async {
       backup = await api.runBackup(folders: folders);
+      _syncConflictRequestFromBackup();
     });
     _backupWasRunning = backup.running;
     if (ok && backup.running) {
@@ -1089,6 +1308,7 @@ class AppStore extends ChangeNotifier {
   Future<void> cancelBackup() async {
     final ok = await run(() async {
       backup = await api.cancelBackup();
+      _syncConflictRequestFromBackup();
     });
     if (!ok) return;
     _backupWasRunning = backup.running;
@@ -1103,6 +1323,7 @@ class AppStore extends ChangeNotifier {
   Future<void> pauseBackup() async {
     await run(() async {
       backup = await api.pauseBackup();
+      _syncConflictRequestFromBackup();
     }, success: '已暂停备份');
   }
 
@@ -1110,6 +1331,7 @@ class AppStore extends ChangeNotifier {
     await refreshNetwork();
     await run(() async {
       backup = await api.resumeBackup();
+      _syncConflictRequestFromBackup();
     }, success: '继续备份');
   }
 
@@ -1117,6 +1339,7 @@ class AppStore extends ChangeNotifier {
   Future<void> pauseBackupFile(String remote) async {
     await run(() async {
       backup = await api.pauseBackupFile(remote);
+      _syncConflictRequestFromBackup();
     });
   }
 
@@ -1124,6 +1347,7 @@ class AppStore extends ChangeNotifier {
   Future<void> resumeBackupFile(String remote) async {
     await run(() async {
       backup = await api.resumeBackupFile(remote);
+      _syncConflictRequestFromBackup();
     });
   }
 
@@ -1131,12 +1355,14 @@ class AppStore extends ChangeNotifier {
   Future<void> cancelBackupFile(String remote) async {
     await run(() async {
       backup = await api.cancelBackupFile(remote);
+      _syncConflictRequestFromBackup();
     });
   }
 
   Future<void> setBackupPassphrase(String passphrase) async {
     await run(() async {
       backup = await api.setBackupPassphrase(passphrase);
+      _syncConflictRequestFromBackup();
     }, success: passphrase.isEmpty ? '已清除备份密码' : '已保存备份密码');
   }
 
@@ -1147,12 +1373,14 @@ class AppStore extends ChangeNotifier {
   }) async {
     await run(() async {
       backup = await api.importBackupKey(kind, data, passphrase: passphrase);
+      _syncConflictRequestFromBackup();
     }, success: kind == 'signer' ? '已导入签名密钥' : '已导入收件人公钥');
   }
 
   Future<void> removeBackupKey(String kind, String id) async {
     await run(() async {
       backup = await api.removeBackupKey(kind, id);
+      _syncConflictRequestFromBackup();
     }, success: '已移除密钥');
   }
 
@@ -1178,6 +1406,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> answerConflicts(int runId, List<int> decisions) async {
+    if (runId != 0) _answeredConflictRunId = runId;
     conflictRequest = null;
     _notify();
     await run(() async {
@@ -1336,6 +1565,34 @@ class AppStore extends ChangeNotifier {
 
   void selectTab(int i) {
     selectedTab = i;
+    _notify();
+  }
+
+  /// 工具箱子页面：0 首页、1 备份、2 查重、3 分享、4 回收站、
+  /// 5 离线下载、6 打开分享链接。
+  int toolboxSubpage = 0;
+  bool toolboxGrid = true;
+  String toolboxQuery = '';
+
+  void openToolboxTool(int subpage) {
+    toolboxSubpage = subpage;
+    selectedTab = 5;
+    _notify();
+  }
+
+  void backToToolbox() {
+    toolboxSubpage = 0;
+    if (selectedTab != 5) selectedTab = 5;
+    _notify();
+  }
+
+  void setToolboxLayout({required bool grid}) {
+    toolboxGrid = grid;
+    _notify();
+  }
+
+  void setToolboxQuery(String q) {
+    toolboxQuery = q;
     _notify();
   }
 
@@ -1516,8 +1773,8 @@ class AppStore extends ChangeNotifier {
   /// Android 上把已下载的更新包交给系统安装器：同包名同签名按更新覆盖，
   /// 应用数据、登录会话、设置与传输记录都保留（不卸载重装）。
   ///
-  /// 桌面端的安装走各自的路径（Linux 替换正在运行的二进制），不进这里；
-  /// 设置页也只在 Android 上显示「安装更新」。
+  /// 桌面端通过 [installDesktopUpdate] 处理：Linux 应用内覆盖安装，Windows
+  /// 在文件管理器中定位已下载的 zip 并提示解压覆盖。
   Future<void> installUpdate() async {
     if (!PlatformBridge.isAndroid) {
       _toast('当前平台不支持在这里安装更新包。');
@@ -1551,35 +1808,148 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// 桌面端的「更新应用」：Linux 调用核心就地替换二进制与 bundle 的 lib/data
+  /// 文件；Windows 不能覆盖正在运行的程序，改为在资源管理器中定位 zip。
+  Future<void> installDesktopUpdate() async {
+    if (PlatformBridge.isAndroid) return;
+    final path = updateFile;
+    if (path.isEmpty) {
+      _toast('还没有下载更新包，请先点「下载更新」。', 'error');
+      return;
+    }
+    if (updateBusy) return;
+    updateBusy = true;
+    _notify();
+    try {
+      if (PlatformBridge.isLinux) {
+        await api.installUpdate();
+        updateInstallState = 'installed';
+        updateInstallMessage = '已更新程序文件，重启应用后生效（旧程序备份为 .old）。';
+        _toast(updateInstallMessage, 'done');
+      } else {
+        final ok = await PlatformBridge.openDownloadedPackage(path);
+        updateInstallState = ok ? 'started' : 'error';
+        updateInstallMessage = ok
+            ? '已在文件夹中定位更新包：退出应用后，把压缩包内的文件解压覆盖到当前安装目录即可（无需删除旧数据）。'
+            : '无法自动打开所在文件夹，请手动解压：$path';
+        _toast(updateInstallMessage, ok ? 'done' : 'warning');
+      }
+    } on ApiException catch (e) {
+      updateInstallState = 'error';
+      updateInstallMessage = e.message;
+      _toast(e.message, 'error');
+    } catch (e) {
+      updateInstallState = 'error';
+      updateInstallMessage = e.toString().replaceFirst('Exception: ', '');
+      _toast(updateInstallMessage, 'error');
+    } finally {
+      updateBusy = false;
+      _notify();
+    }
+  }
+
   // --- 目录选择 ------------------------------------------------------
 
   /// 内存里的文件剪贴板（移动/复制）。
   List<String> clipboardPaths = const [];
   bool clipboardCut = false;
 
+  void _clearFileClipboard() {
+    clipboardPaths = const [];
+    clipboardCut = false;
+  }
+
   void putClipboard(List<String> paths, {required bool cut}) {
-    clipboardPaths = paths;
+    clipboardPaths = List<String>.of(paths);
     clipboardCut = cut;
     _toast(cut ? '已剪切 ${paths.length} 项' : '已复制 ${paths.length} 项');
   }
 
   Future<void> pasteClipboard(String dir) async {
-    if (clipboardPaths.isEmpty) return;
-    final paths = List<String>.of(clipboardPaths);
+    if (clipboardPaths.isEmpty || operationBusy) return;
+    final to = dir.length > 1 && dir.endsWith('/')
+        ? dir.substring(0, dir.length - 1)
+        : dir;
+    String parentOf(String path) {
+      final i = path.lastIndexOf('/');
+      if (i < 0) return '/';
+      return i == 0 ? '/' : path.substring(0, i);
+    }
+
+    // 文件夹不能粘贴到它自己或它的子文件夹里。
+    for (final p in clipboardPaths) {
+      if (to == p || to.startsWith('$p/')) {
+        _toast('不能把「${p.split('/').last}」放进它自己里面', 'error');
+        return;
+      }
+    }
+
     final cut = clipboardCut;
-    final names = paths.map((p) => p.split('/').last).toList();
-    if (!await _resolveConflicts(dir, names)) return;
+    final originalClipboard = List<String>.of(clipboardPaths);
+    final originalCut = clipboardCut;
+    // 剪切到原文件夹不产生任何操作，剪贴板留给其他文件夹。
+    final paths = cut
+        ? clipboardPaths.where((p) => parentOf(p) != to).toList()
+        : List<String>.of(clipboardPaths);
+    if (paths.isEmpty) {
+      _toast('文件已在当前文件夹');
+      return;
+    }
+    // 同一目录里已有这些文件时，复制会保留两者，不该把它们当成同名冲突来问；
+    // 剪切的这些项已在上面被过滤掉。
+    final selfCopies = cut
+        ? const <String>[]
+        : paths.where((p) => parentOf(p) == to).toList();
+    final others = cut
+        ? paths
+        : paths.where((p) => parentOf(p) != to).toList();
+    final resolved = await _resolveConflicts(
+      to,
+      others.map((p) => p.split('/').last).toList(),
+    );
+    if (!resolved.proceed) return;
+    final skipped = cut && conflictPolicy == 'skip'
+        ? resolved.conflicts.toSet()
+        : const <String>{};
+    final toMove = cut
+        ? paths
+            .where((p) => !skipped.contains(p.split('/').last))
+            .toList()
+        : paths;
+    if (cut && toMove.isEmpty) return;
     await run(() async {
       if (cut) {
-        await api.move(paths, dir, conflict: conflictPolicy);
-        if (clipboardCut && listEquals(clipboardPaths, paths)) {
-          clipboardPaths = const [];
-          clipboardCut = false;
+        await api.move(
+          toMove,
+          to,
+          conflict: conflictPolicy == 'skip' ? 'rename' : conflictPolicy,
+        );
+        // 只清掉这次真正移动的项；操作期间用户可能重新复制了别的内容。
+        if (clipboardCut == originalCut &&
+            listEquals(clipboardPaths, originalClipboard)) {
+          final moved = toMove.toSet();
+          final remaining =
+              clipboardPaths.where((p) => !moved.contains(p)).toList();
+          if (remaining.isEmpty) {
+            clipboardPaths = const [];
+            clipboardCut = false;
+          } else {
+            clipboardPaths = remaining;
+          }
         }
       } else {
-        await api.copy(paths, dir, conflict: conflictPolicy);
+        if (selfCopies.isNotEmpty) {
+          await api.copy(selfCopies, to, conflict: 'rename');
+        }
+        if (others.isNotEmpty) {
+          await api.copy(others, to, conflict: conflictPolicy);
+        }
       }
+      selection.clear();
       await _loadListing(listing.dir);
+      if (searchQuery.isNotEmpty) {
+        await search(searchQuery, wholeDisk: searchDir == '/');
+      }
     }, success: cut ? '已移动' : '已复制');
   }
 

@@ -20,14 +20,22 @@ data class RunSnapshot(
     val label: String,
     /** The file currently being uploaded. */
     val file: String,
-    /** Progress of the current file, 0..1. */
+    /**
+     * Overall progress of the run, 0..1 (not the current file's): starts at 0
+     * when the run starts and never moves backwards while it is going.
+     */
     val percent: Float,
+    /** Bytes uploaded of the current file; informational, not used for [percent]. */
     val done: Long,
+    /** Total bytes of the current file; informational, not used for [percent]. */
     val total: Long,
     val uploaded: Int,
     val skipped: Int,
     val failed: Int,
-    /** Upload speed in bytes/s for the current file, 0 when unknown. */
+    /**
+     * Aggregate upload speed in bytes/s of every file the run is uploading,
+     * 0 when unknown (scanning, paused, or an older core with no aggregate).
+     */
     val bytesPerSecond: Long,
     /** 1-based index of the folder tree / album being processed. */
     val stepIndex: Int,

@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +79,7 @@ internal fun ShareOpenDialog(
     onSaved: (saved: Int, dir: String) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
     var link by rememberSaveable { mutableStateOf("") }
@@ -99,7 +101,7 @@ internal fun ShareOpenDialog(
         if (opening) return
         val (cleanLink, parsedPwd) = parseShareInput(link)
         if (cleanLink.isEmpty()) {
-            formError = context.getString(R.string.more_share_open_missing)
+            formError = resources.getString(R.string.more_share_open_missing)
             return
         }
         val finalPwd = pwd.trim().ifEmpty { parsedPwd }
@@ -135,7 +137,7 @@ internal fun ShareOpenDialog(
             ?.trim()
             .orEmpty()
         if (text.isEmpty()) {
-            formError = context.getString(R.string.more_share_clipboard_empty)
+            formError = resources.getString(R.string.more_share_clipboard_empty)
             return
         }
         val (_, parsedPwd) = parseShareInput(text)
@@ -185,7 +187,7 @@ internal fun ShareOpenDialog(
         if (saving) return
         val ids = chosen.values.map { it.fsId }.distinct()
         if (ids.isEmpty()) {
-            saveError = context.getString(R.string.more_share_save_nothing)
+            saveError = resources.getString(R.string.more_share_save_nothing)
             return
         }
         val dest = normalizeRemoteDir(target)

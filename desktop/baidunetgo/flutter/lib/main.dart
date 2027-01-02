@@ -10,13 +10,14 @@ import 'core/store.dart';
 import 'design/shell.dart';
 import 'design/tokens.dart';
 import 'design/widgets.dart';
+import 'design/motion.dart';
 import 'screens/login.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final fake = const bool.fromEnvironment('BNG_FAKE', defaultValue: false) ||
       Platform.environment['BAIDUNETGO_FAKE'] != null;
-  // 调试/截图用：启动时停在第几个标签（0 文件 … 4 设置）。
+  // 调试/截图用：启动时停在第几个标签（0 文件 … 4 设置、5 工具箱）。
   final tab = int.tryParse(Platform.environment['BNG_START_TAB'] ?? '') ?? 0;
   runApp(BngApp(fake: fake, startTab: tab));
 }
@@ -50,7 +51,7 @@ class _BngAppState extends State<BngApp> with WidgetsBindingObserver {
       if (ctx == null) return null;
       return showConflictDialog(ctx, names);
     };
-    store.selectedTab = widget.startTab.clamp(0, 4);
+    store.selectedTab = widget.startTab.clamp(0, 5);
     store.boot(fake: widget.fake);
     store.addListener(_onStore);
   }
@@ -117,9 +118,41 @@ class _BngAppState extends State<BngApp> with WidgetsBindingObserver {
         child: ListenableBuilder(
           listenable: store,
           builder: (context, _) {
-            return bngHome(store);
+            final home = bngHome(store);
+            final phaseKey = store.booting ||
+                    store.status.phase == CorePhase.booting
+                ? 'booting'
+                : store.coreFailed
+                    ? 'core-error'
+                    : store.status.phase != CorePhase.ready
+                        ? 'login'
+                        : 'ready';
+            return _StageTransition(key: ValueKey(phaseKey), child: home);
           },
         ),
+      ),
+    );
+  }
+}
+
+/// 启动 → 登录 → 主界面的阶段切换：只对新阶段做轻微上滑入场（不叠放两份
+/// 页面，也不用首帧全透明的 Opacity 挡用户点击），尊重系统关闭动画设置。
+class _StageTransition extends StatelessWidget {
+  const _StageTransition({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = bngAnimationsDisabled(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: disabled ? Duration.zero : BngMotion.panel,
+      curve: BngMotion.curveDecelerate,
+      child: child,
+      builder: (context, value, child) => Transform.translate(
+        offset: Offset(0, 12 * (1 - value)),
+        child: child,
       ),
     );
   }

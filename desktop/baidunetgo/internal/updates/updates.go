@@ -1,10 +1,9 @@
-// Package updates checks a feed for a newer BaiduNetGo build and
-// downloads its package for this platform. This build signs nothing: a
-// newer version is fetched to the download folder, and on Linux the
-// package may then be installed over the running app in place (install.go),
-// while the other platforms leave it to the user to install by hand, until
-// a feed run by the release workflow takes over and MyGo's own updater
-// replaces this package.
+// Package updates checks a feed for a newer BaiduNetGo build and downloads
+// its package for this platform. Both Flutter desktop clients (Linux and
+// Windows) read the desktop feed here: a newer package is fetched to the
+// download folder, and on Linux a writable install may then be updated in
+// place (install.go); Windows packages are extracted over the install
+// directory by the user.
 package updates
 
 import (
@@ -23,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/netproxy"
+	"github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/netproxy"
 )
 
 // defaultFeed is the feed checked when the settings name none, meant to

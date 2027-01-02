@@ -1,8 +1,10 @@
 package com.pengstem.baidunetgo.service
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -15,6 +17,7 @@ import com.pengstem.baidunetgo.data.BackupBus
 import com.pengstem.baidunetgo.data.BackupConflict
 import com.pengstem.baidunetgo.data.BackupPausedException
 import com.pengstem.baidunetgo.data.ConflictAction
+import com.pengstem.baidunetgo.data.LauncherIcons
 import com.pengstem.baidunetgo.data.RunFinished
 import com.pengstem.baidunetgo.data.RunKind
 import com.pengstem.baidunetgo.data.RunSnapshot
@@ -45,12 +48,33 @@ class BackupService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var runJob: Job? = null
     private var lastNotifyNanos = 0L
+    /** The latest snapshot the foreground notification shows, for repaints. */
+    @Volatile
+    private var lastSnapshot: RunSnapshot? = null
+    private var iconReceiver: BroadcastReceiver? = null
     private lateinit var container: AppContainer
 
     override fun onCreate() {
         super.onCreate()
         container = (application as BaiduNetGoApplication).container
         BackupNotifications.ensureChannel(this)
+        // A 启动图标 switch repaints the live notification at once instead of
+        // at the next progress tick. The broadcast is package-scoped, so only
+        // this app's receiver (not exported) ever sees it.
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == LauncherIcons.ACTION_ICON_CHANGED) refreshNotification()
+            }
+        }
+        iconReceiver = receiver
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(LauncherIcons.ACTION_ICON_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -66,6 +90,8 @@ class BackupService : Service() {
     }
 
     override fun onDestroy() {
+        iconReceiver?.let { runCatching { unregisterReceiver(it) } }
+        iconReceiver = null
         scope.cancel()
         super.onDestroy()
     }
@@ -163,6 +189,7 @@ class BackupService : Service() {
                         this@BackupService,
                         ServiceCompat.STOP_FOREGROUND_REMOVE,
                     )
+                    lastSnapshot = null
                     runActive = false
                     stopSelf()
                 }
@@ -171,6 +198,7 @@ class BackupService : Service() {
     }
 
     private fun onProgress(snapshot: RunSnapshot) {
+        lastSnapshot = snapshot
         BackupBus.update(snapshot)
         val now = System.nanoTime()
         if (now - lastNotifyNanos < NOTIFY_INTERVAL_NANOS) return
@@ -193,18 +221,37 @@ class BackupService : Service() {
             stepIndex = 1,
             stepCount = 1,
         )
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            0
-        }
+        lastSnapshot = starting
         ServiceCompat.startForeground(
             this,
             BackupNotifications.PROGRESS_NOTIFICATION_ID,
             BackupNotifications.progress(this, starting),
-            type,
+            foregroundType(),
         )
     }
+
+    /**
+     * Rebuilds the foreground notification with the launcher icon now in
+     * effect, keeping the progress it last showed. No-op between runs.
+     */
+    private fun refreshNotification() {
+        val snapshot = lastSnapshot ?: return
+        runCatching {
+            ServiceCompat.startForeground(
+                this,
+                BackupNotifications.PROGRESS_NOTIFICATION_ID,
+                BackupNotifications.progress(this, snapshot),
+                foregroundType(),
+            )
+        }
+    }
+
+    private fun foregroundType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
 
     private fun cancelRun() {
         val job = runJob

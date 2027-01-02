@@ -19,8 +19,9 @@ import (
 const (
 	dedupCacheName = "dedup.json"
 	dedupGenName   = "dedup-gen.json"
-	// dedupCacheAge is how long results describe the netdisk: changes made
-	// from another device are not counted.
+	// dedupCacheAge is how long cached results still describe the netdisk
+	// without being marked stale; an older cache is kept and flagged stale
+	// rather than thrown away.
 	dedupCacheAge = 7 * 24 * time.Hour
 	dedupVersion  = 1
 )
@@ -34,6 +35,7 @@ type dedupState struct {
 	lastPub  time.Time
 
 	loaded    bool
+	loadedUID uint64 // account the cache was loaded for
 	root      string
 	scannedAt time.Time
 	dirs      int
@@ -42,7 +44,8 @@ type dedupState struct {
 	failed    int
 	truncated bool
 	groups    []dedup.Group
-	stale     bool // the netdisk changed since the scan
+	stale     bool // the netdisk changed since the scan, or the cache is old
+	cached    bool // groups came from the saved cache, not a scan this session
 	loadedGen uint64
 }
 
@@ -112,20 +115,24 @@ type DedupStatus struct {
 	Failed    int           `json:"failed"`
 	Truncated bool          `json:"truncated"`
 	Stale     bool          `json:"stale"`
+	Cached    bool          `json:"cached"`
 	Groups    []DedupGroup  `json:"groups"`
 	// Reclaim is what deleting every copy but one would free, in bytes.
 	Reclaim int64 `json:"reclaim"`
 }
 
-// DedupStatus returns the page's state, loading the cache once.
+// DedupStatus returns the page's state, loading the cache once per account.
 func (s *Service) DedupStatus() DedupStatus {
 	d := &s.dedup
+	uid := s.accountUID()
+	gen := s.netdiskGeneration()
 	d.mu.Lock()
-	s.loadDedupCacheLocked()
+	s.loadDedupCacheLocked(uid, gen)
 	out := DedupStatus{
 		Running: d.running, Progress: DedupProgress{Dir: d.progress.Dir, Dirs: d.progress.Dirs, Files: d.progress.Files},
 		Root: d.root, ScannedAt: timestamp(d.scannedAt), Dirs: d.dirs, Files: d.files,
 		Skipped: d.skipped, Failed: d.failed, Truncated: d.truncated, Stale: d.stale,
+		Cached: d.cached,
 	}
 	out.Groups = make([]DedupGroup, 0, len(d.groups))
 	for _, g := range d.groups {
@@ -156,15 +163,27 @@ func (s *Service) dedupGenPath() string {
 	return filepath.Join(s.cfg.DataDir, dedupGenName)
 }
 
-// loadDedupCacheLocked reads the cache once if it still describes the
-// netdisk.
-func (s *Service) loadDedupCacheLocked() {
+// loadDedupCacheLocked reads the cache once per account. The cache is kept
+// even when the netdisk changed or it is old: a hit is marked stale (so the
+// UI can suggest a manual refresh) instead of being thrown away and forcing
+// another network scan. A different account never sees another's results.
+func (s *Service) loadDedupCacheLocked(uid, gen uint64) {
 	d := &s.dedup
-	if d.loaded {
+	if d.loaded && d.loadedUID == uid {
 		return
 	}
 	d.loaded = true
+	d.loadedUID = uid
 	d.root = "/"
+	d.scannedAt = time.Time{}
+	d.dirs, d.files, d.skipped, d.failed, d.truncated = 0, 0, 0, 0, false
+	d.groups = nil
+	d.stale = false
+	d.cached = false
+	d.loadedGen = 0
+	if uid == 0 {
+		return
+	}
 	p := s.dedupCachePath()
 	if p == "" {
 		return
@@ -174,30 +193,30 @@ func (s *Service) loadDedupCacheLocked() {
 		return
 	}
 	var c dedupCache
-	if err := json.Unmarshal(data, &c); err != nil || c.Version != dedupVersion {
-		return
-	}
-	uid := s.accountUID()
-	gen := s.netdiskGeneration()
-	if c.UID != uid || c.Gen != gen || time.Since(c.ScannedAt) > dedupCacheAge {
+	if err := json.Unmarshal(data, &c); err != nil || c.Version != dedupVersion || c.UID != uid {
 		return
 	}
 	d.root = c.Root
+	if d.root == "" {
+		d.root = "/"
+	}
 	d.scannedAt = c.ScannedAt
 	d.dirs, d.files, d.skipped, d.failed, d.truncated = c.Dirs, c.Files, c.Skipped, c.Failed, c.Truncated
 	d.loadedGen = c.Gen
 	d.groups = groupsOfCache(c)
+	d.cached = true
+	d.stale = c.Gen != gen || time.Since(c.ScannedAt) > dedupCacheAge
 }
 
 // saveDedupCacheLocked writes the cache atomically.
-func (s *Service) saveDedupCacheLocked() {
+func (s *Service) saveDedupCacheLocked(uid, gen uint64) {
 	p := s.dedupCachePath()
 	if p == "" || s.dedup.groups == nil {
 		return
 	}
 	d := &s.dedup
 	c := dedupCache{
-		Version: dedupVersion, UID: s.accountUID(), Gen: s.netdiskGeneration(), Root: d.root,
+		Version: dedupVersion, UID: uid, Gen: gen, Root: d.root,
 		ScannedAt: d.scannedAt, Dirs: d.dirs, Files: d.files, Skipped: d.skipped,
 		Failed: d.failed, Truncated: d.truncated,
 	}
@@ -300,6 +319,8 @@ func (s *Service) ScanDuplicates(root string) error {
 		root = "/"
 	}
 	d := &s.dedup
+	gen := s.netdiskGeneration()
+	uid := s.accountUID()
 	d.mu.Lock()
 	if d.running {
 		d.mu.Unlock()
@@ -310,8 +331,6 @@ func (s *Service) ScanDuplicates(root string) error {
 	d.cancelFn = cancel
 	d.progress = dedup.Progress{}
 	d.root = root
-	gen := s.netdiskGeneration()
-	uid := s.accountUID()
 	d.mu.Unlock()
 	s.publish("dedup", s.DedupStatus())
 
@@ -330,10 +349,11 @@ func (s *Service) ScanDuplicates(root string) error {
 		}
 		res, err := dedup.Scan(ctx, c, dedup.Options{Root: root, Report: report})
 		groups, skipped := dedup.Groups(res.Files)
+		curGen, curUID := s.netdiskGeneration(), s.accountUID()
 		d.mu.Lock()
 		d.running = false
 		d.cancelFn = nil
-		changed := s.netdiskGeneration() != gen || s.accountUID() != uid
+		changed := curGen != gen || curUID != uid
 		d.stale = changed
 		if err == nil || errors.Is(err, context.Canceled) && len(groups) > 0 {
 			d.groups = groups
@@ -344,8 +364,10 @@ func (s *Service) ScanDuplicates(root string) error {
 			d.truncated = res.Truncated
 			d.scannedAt = time.Now()
 			d.loadedGen = gen
+			d.loadedUID = uid
+			d.cached = false
 			if !changed {
-				s.saveDedupCacheLocked()
+				s.saveDedupCacheLocked(uid, gen)
 			}
 		}
 		d.mu.Unlock()
@@ -383,8 +405,10 @@ func (s *Service) DeleteDuplicates(paths []string) (int, error) {
 		return 0, err
 	}
 	d := &s.dedup
+	uid, gen := s.accountUID(), s.netdiskGeneration()
 	d.mu.Lock()
-	s.loadDedupCacheLocked()
+	s.loadDedupCacheLocked(uid, gen)
+	wasStale := d.stale
 	groups := make([]dedup.Group, len(d.groups))
 	for i, g := range d.groups {
 		g.Files = append([]baidu.File(nil), g.Files...)
@@ -423,10 +447,15 @@ func (s *Service) DeleteDuplicates(paths []string) (int, error) {
 		gone[p] = true
 	}
 	kept := dedup.Without(groups, gone)
+	newUID, newGen := s.accountUID(), s.netdiskGeneration()
 	d.mu.Lock()
 	d.groups = kept
 	d.scannedAt = time.Now()
-	s.saveDedupCacheLocked()
+	d.loadedGen = newGen
+	// Deleting only trims the known groups; a result that was already stale
+	// stays stale because the rest was not rescanned.
+	d.stale = wasStale
+	s.saveDedupCacheLocked(newUID, newGen)
 	d.mu.Unlock()
 	s.publish("dedup", s.DedupStatus())
 	return len(safe), nil

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon for the 新年余朵 launcher icon: the three-ring cloud
+     with the New Year sparkle dots. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M15.24,12.00 A3.24,3.24 0 1,0 8.76,12.00 A3.24,3.24 0 1,0 15.24,12.00 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10.74,16.62 A2.88,2.88 0 1,0 4.98,16.62 A2.88,2.88 0 1,0 10.74,16.62 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M19.02,16.62 A2.88,2.88 0 1,0 13.26,16.62 A2.88,2.88 0 1,0 19.02,16.62 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4.50,4.60 C4.50,5.32 3.92,5.90 3.20,5.90 C2.48,5.90 1.90,5.32 1.90,4.60 C1.90,3.88 2.48,3.30 3.20,3.30 C3.92,3.30 4.50,3.88 4.50,4.60 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M22.10,4.20 C22.10,4.92 21.52,5.50 20.80,5.50 C20.08,5.50 19.50,4.92 19.50,4.20 C19.50,3.48 20.08,2.90 20.80,2.90 C21.52,2.90 22.10,3.48 22.10,4.20 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M22.15,9.40 C22.15,9.92 21.72,10.35 21.20,10.35 C20.68,10.35 20.25,9.92 20.25,9.40 C20.25,8.88 20.68,8.45 21.20,8.45 C21.72,8.45 22.15,8.88 22.15,9.40 Z" />
+</vector>

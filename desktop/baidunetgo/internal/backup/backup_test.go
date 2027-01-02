@@ -928,9 +928,21 @@ func TestEncryption(t *testing.T) {
 }
 
 // TestEncryptionTempRemovedOnFailure checks that a failed encrypted upload
-// still removes its staging file, and that the file is retried next run.
+// keeps its staging file for a resume, that the file is retried next run, and
+// that the staging file goes away once that upload succeeds.
 func TestEncryptionTempRemovedOnFailure(t *testing.T) {
 	before := tempLeftovers(t)
+	t.Cleanup(func() {
+		keep := map[string]bool{}
+		for _, p := range before {
+			keep[p] = true
+		}
+		for _, p := range tempLeftovers(t) {
+			if !keep[p] {
+				os.Remove(p)
+			}
+		}
+	})
 	dir := t.TempDir()
 	write(t, dir, "a.txt", "hello")
 	remote := "/备份/照片/a.txt.gpg"
@@ -955,11 +967,8 @@ func TestEncryptionTempRemovedOnFailure(t *testing.T) {
 	if len(uploads) != 1 {
 		t.Fatalf("%d uploads, want 1", len(uploads))
 	}
-	if _, err := os.Stat(uploads[0].local); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("staging file %q was not removed after the failure", uploads[0].local)
-	}
-	if len(tempLeftovers(t)) != len(before) {
-		t.Errorf("staging files were left behind: before %v, after %v", before, tempLeftovers(t))
+	if _, err := os.Stat(uploads[0].local); err != nil {
+		t.Errorf("staging file %q was removed after the failure: %v", uploads[0].local, err)
 	}
 	if _, ok := st.Entries[filepath.Join(dir, "a.txt")]; ok {
 		t.Error("a failed file was recorded in the state, so the next run would skip it")
@@ -973,6 +982,9 @@ func TestEncryptionTempRemovedOnFailure(t *testing.T) {
 	}
 	if got, ok := cl.file(remote); !ok || !strings.HasPrefix(got, "ENCRYPTED:pw:") {
 		t.Errorf("%s = %q, %v; want the retried file", remote, got, ok)
+	}
+	if len(tempLeftovers(t)) != len(before) {
+		t.Errorf("staging files were left behind: before %v, after %v", before, tempLeftovers(t))
 	}
 }
 
@@ -1155,7 +1167,10 @@ func TestParallelLimit(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("parallel=%d", tc.parallel), func(t *testing.T) {
 			dir := t.TempDir()
-			for i := 0; i < 6; i++ {
+			// Enough files for the raised cap: with fewer than MaxParallel files
+			// the run can never reach the cap it is tested against.
+			n := MaxParallel + 2
+			for i := 0; i < n; i++ {
 				write(t, dir, fmt.Sprintf("f%d.txt", i), "content")
 			}
 			cl := newFake()
@@ -1179,8 +1194,8 @@ func TestParallelLimit(t *testing.T) {
 			if max != tc.want {
 				t.Errorf("%d uploads ran at once, want %d", max, tc.want)
 			}
-			if got := len(cl.uploadedRemotes()); got != 6 {
-				t.Errorf("%d files uploaded, want 6", got)
+			if got := len(cl.uploadedRemotes()); got != n {
+				t.Errorf("%d files uploaded, want %d", got, n)
 			}
 		})
 	}

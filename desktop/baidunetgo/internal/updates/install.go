@@ -89,6 +89,14 @@ func installTo(archivePath, exe string) (string, error) {
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return "", fmt.Errorf("无法设置 %s 的权限：%v", exe, err)
 	}
+	// A Flutter bundle archive also carries lib/ and data/ beside its
+	// executable. Update those before the executable itself, each by writing
+	// a temporary file and renaming it over the target: renaming a mapped
+	// shared library never disturbs the running process, which keeps the old
+	// inode until it exits.
+	if err := installBundleSiblings(pkg, name, dir); err != nil {
+		return "", err
+	}
 	// The file being replaced is kept beside it, so a package that turns out
 	// wrong can be undone by hand; failing to keep it does not stop the
 	// install, which is already the newer version either way.
@@ -98,6 +106,68 @@ func installTo(archivePath, exe string) (string, error) {
 	}
 	installed = true
 	return exe, nil
+}
+
+// installBundleSiblings writes lib/ and data/ entries that sit next to the
+// package's binary (relative to the binary's own folder in the archive, so
+// both "bundle/lib/..." and "lib/..." layouts work) into targetDir. Each
+// file is written to a temporary file in its destination directory and
+// atomically renamed, never truncating a file mmap'ed by the running app.
+func installBundleSiblings(pkg *packageReader, binName, targetDir string) error {
+	binDir := filepath.Clean(filepath.Dir(filepath.FromSlash(binName)))
+	for _, e := range pkg.entries {
+		rel := filepath.Clean(filepath.FromSlash(e.name))
+		relToBin, err := filepath.Rel(binDir, rel)
+		if err != nil ||
+			relToBin == "." || relToBin == ".." ||
+			strings.HasPrefix(relToBin, ".."+string(filepath.Separator)) ||
+			filepath.IsAbs(relToBin) {
+			continue
+		}
+		first := strings.Split(filepath.ToSlash(relToBin), "/")[0]
+		if first != "lib" && first != "data" {
+			continue
+		}
+		dst := filepath.Join(targetDir, relToBin)
+		if filepath.Clean(dst) == filepath.Clean(filepath.Join(targetDir, filepath.Base(binName))) {
+			continue
+		}
+		if err := writeBundleEntry(pkg, e.name, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeBundleEntry(pkg *packageReader, name, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("无法创建更新目录 %s：%v", filepath.Dir(dst), err)
+	}
+	t, err := os.CreateTemp(filepath.Dir(dst), ".bng-part-*")
+	if err != nil {
+		return fmt.Errorf("无法写入更新文件 %s：%v", dst, err)
+	}
+	tmpName := t.Name()
+	defer func() {
+		t.Close()
+		os.Remove(tmpName)
+	}()
+	if err := pkg.read(name, t); err != nil {
+		return err
+	}
+	if err := t.Sync(); err != nil {
+		return fmt.Errorf("无法写入 %s：%v", dst, err)
+	}
+	if err := t.Close(); err != nil {
+		return fmt.Errorf("无法写入 %s：%v", dst, err)
+	}
+	if err := os.Chmod(tmpName, 0o755); err != nil {
+		return fmt.Errorf("无法设置 %s 的权限：%v", dst, err)
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return fmt.Errorf("无法替换 %s：%v", dst, err)
+	}
+	return nil
 }
 
 // copyOld writes the binary at exe to exe.old, best effort.
@@ -134,9 +204,9 @@ type packageReader struct {
 	close   func()
 }
 
-// openPackage opens a package by its extension: the Linux feed serves the
-// mygo build's .tar.gz, while a .zip (Windows' package) may reach this code
-// when the user downloaded it by hand on Linux.
+// openPackage opens a package by its extension: the Linux feed serves a
+// .tar.gz, while a .zip (Windows' package) may reach this code when the user
+// downloaded it by hand on Linux.
 func openPackage(path string) (*packageReader, error) {
 	lower := strings.ToLower(path)
 	switch {

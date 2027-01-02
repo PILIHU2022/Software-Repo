@@ -43,8 +43,9 @@ internal fun backupEncryptRows(
 internal fun galleryEncryptRows(
     albumEncrypt: Boolean,
     mode: EncryptMode,
+    anyAlbumEncrypted: Boolean = albumEncrypt,
 ): List<BackupEncryptRow> {
-    if (!albumEncrypt) return emptyList()
+    if (!albumEncrypt && !anyAlbumEncrypted) return emptyList()
     return buildList {
         add(BackupEncryptRow.Scope)
         if (mode != EncryptMode.Keys) add(BackupEncryptRow.Passphrase)

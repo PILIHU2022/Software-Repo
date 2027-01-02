@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/netproxy"
+	"github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/netproxy"
 	"github.com/qjfoidnh/BaiduPCS-Go/baidupcs"
 	"github.com/qjfoidnh/BaiduPCS-Go/pcsverbose"
 )

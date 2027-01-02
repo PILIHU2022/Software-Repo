@@ -1,14 +1,14 @@
 # 开发与发版
 
-BaiduNetGo 现在是完整源码项目：Linux 桌面界面用 Flutter（`flutter/`），Windows 桌面用 Go/MyGo（`app/`、`main.go`、`mygo.json`），Android 最终为 Kotlin + Jetpack Compose（`android/`，已接入 Go 核心；自动化测试与三平台构建通过，真机验证已覆盖读取与主要写入类操作，见 [MIGRATION.md](MIGRATION.md)），核心用 Go（`internal/`、`cmd/`），协议层以 `baidupcs` 为底层。Flutter Android 源码保留作功能对等参照，CI 不构建；MyGo Windows 桌面入口已恢复并保留。
+BaiduNetGo 是完整源码项目：Linux 与 Windows 桌面界面统一用 Flutter（`flutter/`），Go 核心编译为 `libbngcore.so` / `bngcore.dll` 由 Flutter 经 dart:ffi 加载；Android 为 Kotlin + Jetpack Compose（`android/`，已接入 Go 核心，见 [MIGRATION.md](MIGRATION.md)）；核心用 Go（`internal/`、`cmd/`），协议层以 `baidupcs` 为底层。Flutter Android 源码保留作功能对等参照，CI 不构建。MyGo 界面、根目录入口（`main.go`/`app/`/`mygo.json`）与 `tools/release` 已移除，`go.mod` 不再依赖 `egoist/mygo`。
 
 ## 环境
 
 - Go 1.27.3+（见 `go.mod`）
-- Flutter SDK（仓库根 `.toolchain/flutter` 或系统安装；构建 Linux 桌面与 Flutter Android 对等参照）
+- Flutter SDK（仓库根 `.toolchain/flutter` 或系统安装；构建 Linux / Windows 桌面与 Flutter Android 对等参照）
 - Android 构建：JDK 21、Android SDK、NDK 28.0.13004108（Kotlin APK 与 Flutter Android 对等构建）
 - Linux 桌面构建：clang、cmake、ninja、pkg-config、GTK 3 开发包、liblzma-dev
-- Windows 桌面构建：`zip`；`--installer` 需要 NSIS（`makensis`）
+- Windows 桌面构建：Windows 构建机上的 Flutter SDK、Visual Studio（Desktop development with C++）、`zip`（无 `zip` 时回退 PowerShell `Compress-Archive`）；交叉编译 `bngcore.dll` 需要 mingw-w64
 
 ## 构建
 
@@ -16,19 +16,20 @@ BaiduNetGo 现在是完整源码项目：Linux 桌面界面用 Flutter（`flutte
 
 ```bash
 ./scripts/build-baidunetgo-flutter.sh --linux-only # Linux 桌面（Flutter）
-./scripts/build-baidunetgo-mygo.sh --installer      # Windows 桌面（MyGo）
+./scripts/build-baidunetgo-flutter.sh --windows-only # Windows 桌面便携包（Flutter，在 Windows 上运行）
 ./scripts/build-baidunetgo-kotlin.sh                # Android APK（Kotlin + Go 核心）
 ./scripts/build-baidunetgo-flutter.sh               # 仅本地对等参考：Flutter Android APK
 ./scripts/build-baidunetgo-flutter.sh --version-only
 ```
 
-脚本读取 `VERSION`/`REVISION` 计算版本号，公式与上限见脚本头部：桌面（Linux Flutter、Windows MyGo）为 `VERSION.REVISION`，Android（Kotlin 与 Flutter 对等构建）为 `VERSION.REVISION.<BUILD_SEQ>`。构建时把默认更新 feed 通过 `-ldflags -X` 内置进 Go 核心，桌面与 Android 分别由 `BNG_DESKTOP_FEED_URL`、`BNG_ANDROID_FEED_URL` 控制；该 feed 由 Flutter Linux 端经 Go 核心 `internal/updates` 读取；Kotlin Android 的「检查更新」由 Kotlin 的 `data/UpdateChecker` 读取 `BuildConfig.UPDATE_FEED_URL`（与 `BNG_ANDROID_FEED_URL` 同值），可在「设置 → 更新 → 更新地址」覆盖为 Android 格式 feed（`versionCode`/`versionName`/`notes`/`apk`/`fdroid`），留空回退内置值；Windows MyGo 的「检查更新…」使用 MyGo 自带 updater，不读它（见「发版」）。MyGo 脚本设置 `BNG_DESKTOP_FEED_URL` 后会把 `-X github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/updates.defaultFeed=<url>` 追加到 `MYGO_LDFLAGS`，并在构建后 grep 校验 Windows/Linux 二进制；CI 另保留独立 grep 校验（双重校验）。桌面构建（Flutter Linux 与 MyGo）会拒绝不高于 `0.10.0.97` 的版本；MyGo 在 `--version-only` 之前检查，非数字本地 `--version` 覆盖跳过下限。`scripts/test-baidunetgo-version.sh` 覆盖 MyGo 的 `0.10.0.96`/`0.10.0.97` 拒绝与 `0.10.0.98` 接受用例。
+脚本读取 `VERSION`/`REVISION` 计算版本号，公式与上限见脚本头部：桌面（Linux 与 Windows Flutter）为 `VERSION.REVISION`，Android（Kotlin 与 Flutter 对等构建）为 `VERSION.REVISION.<BUILD_SEQ>`。构建时把默认更新 feed 通过 `-ldflags -X` 内置进 Go 核心，桌面与 Android 分别由 `BNG_DESKTOP_FEED_URL`、`BNG_ANDROID_FEED_URL` 控制；两端 Flutter 桌面与核心 API 读取桌面 feed；Kotlin Android 的「检查更新」由 Kotlin 的 `data/UpdateChecker` 读取 `BuildConfig.UPDATE_FEED_URL`（与 `BNG_ANDROID_FEED_URL` 同值），可在「设置 → 更新 → 更新地址」覆盖为 Android 格式 feed，留空回退内置值。桌面脚本在生成 `libbngcore.so` / `bngcore.dll` 后用 grep 校验 `-X` 链接的 feed 字符串确实存在，CI 另做独立校验。桌面构建拒绝不高于 `0.10.0.97` 的版本。`scripts/test-baidunetgo-version.sh` 覆盖桌面版本的 `0.10.0.96`/`0.10.0.97` 拒绝与 `0.10.0.98` 接受用例。
 
 只构建 Go 核心：
 
 ```bash
 cd desktop/baidunetgo
 tools/build-bngcore-desktop.sh build
+tools/build-bngcore-windows.sh build   # 生成 bngcore.dll（本机或 mingw 交叉）
 tools/build-bngcore-android.sh "" arm64-v8a
 ```
 
@@ -51,6 +52,7 @@ cd ../android
 ./scripts/test-baidunetgo-version.sh
 ./scripts/test-baidunetgo-feed.sh
 ./scripts/test-baidunetgo-android-feed.sh
+./scripts/test-baidunetgo-demygo.sh
 ```
 
 ## 调试
@@ -60,15 +62,28 @@ cd desktop/baidunetgo
 BAIDUNETGO_FAKE=1 go run ./cmd/bngcore   # 无头核心 + 内置模拟网盘
 ```
 
-`cmd/bngcore` 会打印 `{port,token,version}`；Flutter 通过本机 HTTP/JSON + SSE 与它通信，Kotlin 通过薄 JNI（`goapi/GoCore`、`BngApi`）启动并用同一本机 API 通信。`cmd/fakepand` 可单独启动假网盘。Android 后台由 WorkManager/前台服务驱动：`Config.Background` 关闭 Go 核心自己的定时器，`BngStart`/`nativeStart` 与 `BngStop`/`nativeStop` 使用引用计数，`/api/backup/run` 的 `background` 请求受网络/省电门控并在冲突时静默跳过。`go tool mygo dev` 等 MyGo 命令仍适用于 Windows 桌面。
+`cmd/bngcore` 会打印 `{port,token,version}`；Flutter 通过本机 HTTP/JSON + SSE 与它通信，Kotlin 通过薄 JNI（`goapi/GoCore`、`BngApi`）启动并用同一本机 API 通信。`cmd/fakepand` 可单独启动假网盘。Android 后台由 WorkManager/前台服务驱动：`Config.Background` 关闭 Go 核心自己的定时器，`BngStart`/`nativeStart` 与 `BngStop`/`nativeStop` 使用引用计数，`/api/backup/run` 的 `background` 请求受网络/省电门控并在冲突时静默跳过。Windows 桌面开发可在 `desktop/baidunetgo/flutter` 下运行 `tools/build-bngcore-windows.sh ../../build` 后执行 `flutter run -d windows --dart-define=BNG_VERSION=0.16.1.17`。
+
+`scripts/test-baidunetgo-demygo.sh` 为纯静态检查（不编译代码），会确认 MyGo 入口、`tools/release`、`internal/fontconfig`、旧构建脚本以及 `go.mod`/`go.sum` 中的 `egoist/mygo` 均已移除。
 
 ## 发版
 
 - 版本由 `VERSION`（`MAJOR.MINOR.PATCH`）与 `REVISION` 手工维护；每次改动应递增 `REVISION`（或 `VERSION`），CI 用 `github.run_number` 作为 Android 构建序号。桌面版本为 `VERSION.REVISION`，Android 为 `VERSION.REVISION.<BUILD_SEQ>`。
-- `.github/workflows/baidunetgo.yml` 在推送到 `desktop/baidunetgo/**`、构建/feed 脚本或手动触发时运行：`test` → `desktop`（Linux Flutter + Windows MyGo）与 `android`（Kotlin APK）→ 发布 Release、更新 feed、F-Droid；CI 不构建 Flutter Android。
+Flutter 桌面调试：
+
+```bash
+cd desktop/baidunetgo
+BNG_UPDATE_FEED_URL=https://example.com/update.json tools/build-bngcore-desktop.sh build
+cd flutter
+flutter run -d linux --dart-define=BNG_VERSION=0.16.1.17
+```
+
+Linux 桌面开发时也可把 `BNG_CORE_LIB` 指向生成的 `libbngcore.so` 绝对路径；Windows 桌面把 `bngcore.dll` 放在 `baidunetgo.exe` 同目录（或用 `BNG_CORE_LIB` 指定）。调试窗口尺寸可用环境变量 `BNG_WINDOW=WxH` 覆盖，假网盘用 `BAIDUNETGO_FAKE=1` 或 `--dart-define=BNG_FAKE=true`。
+
+- `.github/workflows/baidunetgo.yml` 在推送到 `desktop/baidunetgo/**`、构建/feed 脚本或手动触发时运行：`test` → 桌面（Linux Flutter + Windows Flutter）与 `android`（Kotlin APK）→ 发布 Release、更新 feed、F-Droid；CI 不构建 Flutter Android。
 - 发布流程与 feed 生成在仓库根 `scripts/`；不要手工伪造 feed 或覆盖已发布 APK。桌面 feed 列出 `linux-amd64` 与 `windows-amd64`。
-- 不再构建 Arch；Windows 桌面由 MyGo 构建，Linux 桌面由 Flutter 构建。
-- `mygo.json` 不启用 MyGo 自带的签名更新（`updates`）：Windows MyGo 的「检查更新…」由 `github.com/egoist/mygo/plugins/updater` 驱动，依赖 `mygo.json` 的 `updates`（`updates.github`/`publicKey` 会注入 `mygo.packageUpdateFeed`/`packageUpdateKey`）；移除后该功能不可用（提示无法自更新），也不会误装上游签名版本。Windows 更新改为手动下载 Release 或 `desktop/baidunetgo/update.json` 里的 `windows-amd64` zip；本仓 Release 标 `--latest=false`、tag/资产名也不符合 MyGo updater 约定，`install.ps1` 不参与本仓发布。桌面 feed 由 Linux Flutter 端经 Go 核心 `internal/updates` 读取，Go 核心 API 也提供它。
+- 不再构建 Arch，也不再构建 NSIS MyGo 安装包；Windows 桌面发布 `BaiduNetGo-<version>-windows-amd64.zip` 便携包，Linux 桌面发布 `BaiduNetGo-<version>-linux-amd64.tar.gz`。
+- 桌面更新：Windows 与 Linux Flutter 界面统一通过 Go 核心 `internal/updates` 读取桌面 feed（`windows-amd64` zip / `linux-amd64` tar.gz）。Linux 对可写目录支持应用内覆盖安装（同步替换程序及旁边的 `lib/`、`data/`，重启后生效）；Windows 因运行中的 exe/dll 被系统锁定，下载 zip 后「更新应用」按钮会在资源管理器中定位该 zip 并引导用户退出应用后解压覆盖到安装目录，不接入上游 MyGo 签名更新器。
 
 ## 音频兼容：WAV 的 blockAlign
 
@@ -122,4 +137,4 @@ Android 客户端的界面图标全部使用 [Mage Icons](https://mageicons.com/
 
 ## 历史文档
 
-`docs/course/` 是上游课程材料，保留作历史参考；其中提到的 MyGo 界面、`tools/release`、`tools/appicon` 等现在仍存在于仓库（Windows MyGo 桌面）。
+`docs/course/` 是上游课程材料，保留作历史参考；其中提到的 MyGo 界面、`app/`、`tools/release` 等已随 Windows 桌面切换为 Flutter 而移除。

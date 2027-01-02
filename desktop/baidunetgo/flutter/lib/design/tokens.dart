@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 /// 一套颜色。
 class BngColors {
   final Brightness brightness;
@@ -142,9 +144,18 @@ class BngType {
 /// 动画时长与曲线。
 class BngMotion {
   static const Duration hover = Duration(milliseconds: 120);
+  static const Duration press = Duration(milliseconds: 100);
   static const Duration fade = Duration(milliseconds: 160);
   static const Duration panel = Duration(milliseconds: 200);
+  static const Duration switcher = Duration(milliseconds: 220);
+  static const Duration enter = Duration(milliseconds: 300);
   static const Curve curve = Curves.easeOutCubic;
+
+  /// M3 emphasized decelerate（入场）：前段快、尾段柔和落位。
+  static const Cubic curveDecelerate = Cubic(0.05, 0.7, 0.1, 1);
+
+  /// M3 emphasized accelerate（退场）：干脆离开。
+  static const Cubic curveAccelerate = Cubic(0.3, 0, 0.8, 0.15);
 }
 
 /// 让界面拿到这套 token。
@@ -187,6 +198,37 @@ class BngTheme {
       ),
       dividerColor: colors.outline,
       splashFactory: InkSparkle.splashFactory,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.linux: BngPageTransitionsBuilder(),
+          TargetPlatform.windows: BngPageTransitionsBuilder(),
+          TargetPlatform.macOS: BngPageTransitionsBuilder(),
+          TargetPlatform.android: BngPageTransitionsBuilder(),
+          TargetPlatform.iOS: BngPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: BngPageTransitionsBuilder(),
+        },
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: colors.accent,
+        linearTrackColor: colors.surfaceHigher,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? colors.onAccent
+              : colors.muted,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? colors.accent
+              : colors.surfaceHigher,
+        ),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : colors.outline,
+        ),
+      ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: colors.surfaceHigher,

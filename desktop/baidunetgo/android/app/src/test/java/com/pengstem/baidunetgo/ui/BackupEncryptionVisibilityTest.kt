@@ -113,6 +113,34 @@ class BackupEncryptionVisibilityTest {
     }
 
     @Test
+    fun perAlbumEncryptionShowsRowsWhenGlobalSwitchIsOff() {
+        assertEquals(
+            listOf(BackupEncryptRow.Scope, BackupEncryptRow.Passphrase),
+            galleryEncryptRows(
+                albumEncrypt = false,
+                mode = EncryptMode.Passphrase,
+                anyAlbumEncrypted = true,
+            ),
+        )
+        assertEquals(
+            listOf(BackupEncryptRow.Scope, BackupEncryptRow.Passphrase),
+            galleryEncryptRows(
+                albumEncrypt = false,
+                mode = EncryptMode.Both,
+                anyAlbumEncrypted = true,
+            ),
+        )
+        assertEquals(
+            listOf(BackupEncryptRow.Scope),
+            galleryEncryptRows(
+                albumEncrypt = false,
+                mode = EncryptMode.Keys,
+                anyAlbumEncrypted = true,
+            ),
+        )
+    }
+
+    @Test
     fun albumNeverOffersModeSignOrRecipientRows() {
         for (mode in EncryptMode.entries) {
             val rows = galleryEncryptRows(albumEncrypt = true, mode = mode)

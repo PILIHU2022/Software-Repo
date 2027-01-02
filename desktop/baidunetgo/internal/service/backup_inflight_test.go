@@ -171,8 +171,9 @@ func failReport(remote, note, why string, total int64) backup.Progress {
 }
 
 // TestBackupInFlightListsSkippedAndFailedFiles checks that what a run skipped
-// or failed stays on the 传输 page for a while, with its state and note, and
-// then goes: a run that only skips must not leave the page blank either.
+// stays on the 传输 page for a while, with its state and note, and then goes,
+// while a failed file stays first of all — during and after the run, until the
+// next run starts or the user acts on it.
 func TestBackupInFlightListsSkippedAndFailedFiles(t *testing.T) {
 	var f backupInFlight
 	t0 := time.Unix(5000, 0)
@@ -185,29 +186,45 @@ func TestBackupInFlightListsSkippedAndFailedFiles(t *testing.T) {
 	if len(files) != 3 {
 		t.Fatalf("got %d files, want 3: %+v", len(files), files)
 	}
-	// The one still moving comes first; then the ones that ended, the most
-	// recent first.
-	if files[0].Remote != "/备份/c.heic" || files[0].State != "hashing" ||
-		files[0].Note != "正在算本机 MD5" {
-		t.Errorf("files[0] = %+v, want the hashing file", files[0])
+	// The failed file comes first, since it waits for the user; then the one
+	// still moving; then the ones that ended, the most recent first.
+	if files[0].Remote != "/备份/b.heic" || files[0].State != "failed" ||
+		files[0].Note != "上传失败：netdisk refused" {
+		t.Errorf("files[0] = %+v, want the failed file with its reason", files[0])
 	}
-	if files[1].Remote != "/备份/b.heic" || files[1].State != "failed" ||
-		files[1].Note != "上传失败：netdisk refused" {
-		t.Errorf("files[1] = %+v, want the failed file with its reason", files[1])
+	if files[1].Remote != "/备份/c.heic" || files[1].State != "hashing" ||
+		files[1].Note != "正在算本机 MD5" {
+		t.Errorf("files[1] = %+v, want the hashing file", files[1])
 	}
 	if files[2].Remote != "/备份/a.heic" || files[2].State != "skipped" ||
 		files[2].Note != "内容未变，跳过" {
 		t.Errorf("files[2] = %+v, want the skipped file", files[2])
 	}
 
-	// The ended ones go after 60 s, while the one still running has its own,
-	// wider window.
+	// The skipped one goes after 60 s, while the failed one stays and the one
+	// still running has its own, wider window.
 	files = f.snapshot(t0.Add(2*time.Second + inflightStaleAfter + time.Second))
-	if len(files) != 1 || files[0].Remote != "/备份/c.heic" {
-		t.Fatalf("after the ended window got %+v, want only the hashing file", files)
+	if len(files) != 2 || files[0].Remote != "/备份/b.heic" || files[0].State != "failed" ||
+		files[1].Remote != "/备份/c.heic" {
+		t.Fatalf("after the ended window got %+v, want the failed file and the hashing one", files)
 	}
-	if files = f.snapshot(t0.Add(2*time.Second + inflightActiveStaleAfter + time.Second)); len(files) != 0 {
-		t.Errorf("after the active window got %+v, want nothing", files)
+	// The failed one is not dropped with the active window either: it waits for
+	// the user, however long that is.
+	if files = f.snapshot(t0.Add(2*time.Second + inflightActiveStaleAfter + time.Second)); len(files) != 1 ||
+		files[0].Remote != "/备份/b.heic" || files[0].State != "failed" {
+		t.Errorf("after the active window got %+v, want only the failed file", files)
+	}
+	// Once the run is over the failed row still stays with its reason (never
+	// dropped by the 60 s window, however long ago it failed), and a new run
+	// clears it on reset.
+	f.finish()
+	if files = f.snapshot(t0.Add(10 * time.Minute)); len(files) != 1 ||
+		files[0].Remote != "/备份/b.heic" || files[0].State != "failed" {
+		t.Errorf("after the run got %+v, want only the failed file kept", files)
+	}
+	f.reset()
+	if files = f.snapshot(t0.Add(10 * time.Minute)); len(files) != 0 {
+		t.Errorf("after reset got %+v, want none", files)
 	}
 }
 

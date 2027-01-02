@@ -22,8 +22,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/audio"
-
 	"github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/baidu"
 	"github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/fakepan"
 	"github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/pdf"
@@ -343,13 +341,17 @@ func (r *run) previews(files []local) {
 	r.check("音频边下边播", func() (string, error) {
 		f := byName["和弦.wav"]
 		stream := remote.Open(r.ctx, r.c, baidu.Expired, path.Join(r.box, f.name), int64(len(f.data)))
-		dec, format, err := audio.NewDecoder(stream)
+		defer stream.Close()
+		dec, err := newWAVPCM(stream)
 		if err != nil {
 			return "", err
 		}
 		buf := make([]float32, 4096)
-		_, err = dec.Read(buf)
-		return fmt.Sprintf("%s，%.1f 秒", format, float64(dec.Len())/float64(dec.SampleRate())), err
+		n, err := dec.Read(buf)
+		if err != nil || n == 0 {
+			return "", fmt.Errorf("读取音频样本失败：n=%d err=%v", n, err)
+		}
+		return fmt.Sprintf("%s，%.1f 秒", dec.Format(), float64(dec.Len())/float64(dec.SampleRate())), nil
 	})
 	srv, err := stream.Start(r.c, baidu.Expired)
 	if err != nil {

@@ -209,12 +209,43 @@ class _BackupScreenState extends State<BackupScreen> {
                 style: BngType.tiny.copyWith(color: c.warning),
               ),
             ),
-          const Divider(height: 1),
+          Divider(
+              height: 1,
+              thickness: 1,
+              indent: 16,
+              endIndent: 16,
+              color: c.outline.withValues(alpha: 0.4)),
           BngSettingRow(
             title: '备份间隔',
             subtitle: '文件夹与相册共用',
             icon: Icons.timer_rounded,
             trailing: _intervalChoice(settings),
+          ),
+          Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+          BngSettingRow(
+            title: '备份并发数',
+            subtitle: '同时比对和上传的文件数',
+            icon: Icons.view_module_rounded,
+            trailing: _backupNumberChoice(
+              key: const ValueKey('backup-parallel-choice'),
+              value: settings.backupParallel,
+              options: const [1, 2, 4, 6, 8, 12, 16],
+              unit: '个',
+              onChanged: (v) => store.patchBackup({'parallel': v}),
+            ),
+          ),
+          const Divider(height: 1),
+          BngSettingRow(
+            title: '备份线程数',
+            subtitle: '单个文件上传的分片线程数',
+            icon: Icons.account_tree_rounded,
+            trailing: _backupNumberChoice(
+              key: const ValueKey('backup-threads-choice'),
+              value: settings.backupThreads,
+              options: const [1, 2, 4, 8, 12, 16],
+              unit: '线程',
+              onChanged: (v) => store.patchBackup({'threads': v}),
+            ),
           ),
           const Divider(height: 1),
           BngSettingRow(
@@ -271,6 +302,35 @@ class _BackupScreenState extends State<BackupScreen> {
     );
   }
 
+  /// 备份并发数 / 线程数的选择菜单：档位固定，但当前值不在档位里（旧设置或
+  /// 以后新增的档位）时也照常显示并保留在菜单里，不会被静默改掉。
+  Widget _backupNumberChoice({
+    required Key key,
+    required int value,
+    required List<int> options,
+    required String unit,
+    required ValueChanged<int> onChanged,
+  }) {
+    final choices = {...options, value}.toList()..sort();
+    return PopupMenuButton<int>(
+      key: key,
+      color: c.surfaceHigh,
+      initialValue: value,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final n in choices)
+          PopupMenuItem(value: n, child: Text('$n $unit')),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$value $unit', style: BngType.small.copyWith(color: c.accent)),
+          Icon(Icons.expand_more_rounded, size: 18, color: c.muted),
+        ],
+      ),
+    );
+  }
+
   Widget _encryptionCard(BackupStatus backup) {
     final settings = store.settings;
     final mode = settings.backupEncryptMode;
@@ -289,7 +349,7 @@ class _BackupScreenState extends State<BackupScreen> {
             ),
           ),
           if (settings.backupEncrypt) ...[
-            const Divider(height: 1),
+            Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
             BngSettingRow(
               title: '加密方式',
               subtitle: mode == 'keys'

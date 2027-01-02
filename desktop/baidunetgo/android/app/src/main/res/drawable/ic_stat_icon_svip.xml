@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon for the SVIP 金色 launcher icon: the same three
+     interlocking rings as the launcher foreground (no crown — the real SVIP
+     art has no crown, only a golden gradient). The status bar tints the alpha
+     channel and tints the shade glyph with notificationColorRes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M16.05,9.30 A4.05,4.05 0 1,0 7.95,9.30 A4.05,4.05 0 1,0 16.05,9.30 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10.42,15.07 A3.60,3.60 0 1,0 3.22,15.07 A3.60,3.60 0 1,0 10.42,15.07 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M20.78,15.07 A3.60,3.60 0 1,0 13.58,15.07 A3.60,3.60 0 1,0 20.78,15.07 Z" />
+</vector>

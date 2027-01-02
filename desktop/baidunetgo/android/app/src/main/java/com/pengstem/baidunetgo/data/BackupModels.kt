@@ -44,8 +44,9 @@ data class BackupConflict(
  *
  * The Go entry carries `folder` (the absolute local root) and `rel` (the file's
  * path inside it); the dialog's `label` is that local root and `relativePath`
- * is `rel`. Go sends [localMod]/[remoteMod] as RFC 3339 text and has no
- * creation time, so the two `*Created` fields stay 0.
+ * is `rel`. Go sends the four times ([localMod]/[remoteMod] and the optional
+ * [localCreated]/[remoteCreated]) as RFC 3339 text; a blank or unparseable
+ * value becomes 0, which the dialog shows as unknown / omits.
  */
 internal fun GoBackupConflict.toBackupConflict(): BackupConflict = BackupConflict(
     label = folder,
@@ -53,11 +54,11 @@ internal fun GoBackupConflict.toBackupConflict(): BackupConflict = BackupConflic
     remote = remote,
     localSize = localSize,
     localModified = parseRfc3339Millis(localMod),
-    localCreated = 0,
+    localCreated = parseRfc3339Millis(localCreated),
     localMd5 = localMd5,
     remoteSize = remoteSize,
     remoteModified = parseRfc3339Millis(remoteMod),
-    remoteCreated = 0,
+    remoteCreated = parseRfc3339Millis(remoteCreated),
     remoteMd5 = remoteMd5,
     encrypted = encrypted,
 )

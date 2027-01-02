@@ -5,4 +5,8 @@
     <!-- Update APKs downloaded by UpdateDialog and handed to the system
          installer by ApkInstaller (cacheDir/updates/). -->
     <cache-path name="updates" path="updates/" />
+    <!-- Finished downloads handed to the system "用其他应用打开" chooser:
+         app-private filesDir/downloads and external Android/data/<pkg>/files/Download. -->
+    <files-path name="downloads" path="downloads/" />
+    <external-files-path name="external_downloads" path="Download/" />
 </paths>

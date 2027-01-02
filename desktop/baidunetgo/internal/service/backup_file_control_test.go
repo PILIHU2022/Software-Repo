@@ -154,8 +154,9 @@ func TestPauseBackupFilePausesOneRow(t *testing.T) {
 	}
 }
 
-// Resuming a paused file puts it back in the run from the beginning: the row
-// goes back to uploading with no bytes, since the client resumes no parts.
+// Resuming a paused file immediately puts the row back to uploading with the
+// local progress counter reset; the upload itself resumes from the engine's
+// checkpoint when the client supports resuming parts.
 func TestResumeBackupFileRestartsTheRow(t *testing.T) {
 	s := fileControlService(t)
 	b := &s.backup
@@ -210,20 +211,13 @@ func TestCancelBackupFileDropsTheRow(t *testing.T) {
 		t.Errorf("plan %d remaining %d, want 3 and 1 (one uploaded, one canceled)", st.Plan, st.Remaining)
 	}
 
-	// Canceling again is no error; pausing or resuming it is.
+	// Canceling again is no error, and pausing a canceled file is: it is out of
+	// this run until the user continues it.
 	if _, err := s.CancelBackupFile("/备份/a.heic"); err != nil {
 		t.Errorf("canceling a canceled file: %v", err)
 	}
-	for _, call := range []struct {
-		what string
-		run  func(string) (BackupStatus, error)
-	}{
-		{"pause", s.PauseBackupFile},
-		{"resume", s.ResumeBackupFile},
-	} {
-		if _, err := call.run("/备份/a.heic"); err == nil || !strings.Contains(err.Error(), "已取消上传") {
-			t.Errorf("%s of a canceled file: error = %v, want 已取消上传", call.what, err)
-		}
+	if _, err := s.PauseBackupFile("/备份/a.heic"); err == nil || !strings.Contains(err.Error(), "已取消上传") {
+		t.Errorf("pausing a canceled file: error = %v, want 已取消上传", err)
 	}
 
 	// The row stays for the finished-file window and then goes.
@@ -255,6 +249,118 @@ func TestBackupFileControlOnAFinishedFile(t *testing.T) {
 		if _, err := call.run("/备份/c.heic"); err == nil || !strings.Contains(err.Error(), "已经传完") {
 			t.Errorf("%s of a finished file: error = %v, want 已经传完", call.what, err)
 		}
+	}
+}
+
+// A failed file waits for the user: 暂停 refuses it, 继续上传 asks the run to
+// upload it again (which this service has none of, so it says so and leaves the
+// row as it was), and 取消上传 takes it out of the run's failures and counts it
+// as a file dropped from this run.
+func TestBackupFileControlOnAFailedFile(t *testing.T) {
+	s := fileControlService(t)
+	b := &s.backup
+	b.progress.Failed = 1
+	b.inflight.note(failReport("/备份/a.heic", "上传失败", "netdisk refused", 100), time.Now())
+
+	a := fileRow(t, s.BackupStatus(), "/备份/a.heic")
+	if a.State != "failed" || !strings.Contains(a.Note, "netdisk refused") {
+		t.Fatalf("a.heic row = %+v, want the failure with its reason", a)
+	}
+	if _, err := s.PauseBackupFile("/备份/a.heic"); err == nil || !strings.Contains(err.Error(), "只能继续上传或取消上传") {
+		t.Errorf("pausing a failed file: error = %v, want 只能继续上传或取消上传", err)
+	}
+	if _, err := s.ResumeBackupFile("/备份/a.heic"); err == nil || !strings.Contains(err.Error(), "备份已结束") {
+		t.Errorf("continuing a failed file without a run behind it: error = %v, want 备份已结束", err)
+	}
+	if row := fileRow(t, s.BackupStatus(), "/备份/a.heic"); row.State != "failed" {
+		t.Errorf("row after the refused 继续上传 = %+v, want it still failed", row)
+	}
+
+	st, err := s.CancelBackupFile("/备份/a.heic")
+	if err != nil {
+		t.Fatalf("CancelBackupFile: %v", err)
+	}
+	a = fileRow(t, st, "/备份/a.heic")
+	if a.State != "canceled" || a.Note != "已取消上传" {
+		t.Errorf("a.heic row = %+v, want canceled / 已取消上传", a)
+	}
+	if b.progress.Failed != 0 {
+		t.Errorf("progress failed = %d, want none: a canceled failure is no failure", b.progress.Failed)
+	}
+	if b.canceled != 1 {
+		t.Errorf("canceled = %d, want 1", b.canceled)
+	}
+	if st.Plan != 3 || st.Remaining != 1 {
+		t.Errorf("plan %d remaining %d, want 3 and 1 (one uploaded, one canceled)", st.Plan, st.Remaining)
+	}
+}
+
+// The buttons each state of a file offers: a skipped file is over, a failed or
+// canceled one can be continued or canceled (not paused), and one still moving
+// or paused can do all three.
+func TestFileActionAllowedMatrix(t *testing.T) {
+	for _, tt := range []struct {
+		state                 string
+		pause, resume, cancel bool
+	}{
+		{state: backupFileHashing, pause: true, resume: true, cancel: true},
+		{state: backupFileUploading, pause: true, resume: true, cancel: true},
+		{state: backupFilePaused, pause: true, resume: true, cancel: true},
+		{state: backupFileFailed, pause: false, resume: true, cancel: true},
+		{state: backupFileCanceled, pause: false, resume: true, cancel: true},
+		{state: backupFileSkipped, pause: false, resume: false, cancel: false},
+	} {
+		got := [3]bool{
+			fileActionAllowed(tt.state, filePause) == nil,
+			fileActionAllowed(tt.state, fileResume) == nil,
+			fileActionAllowed(tt.state, fileCancel) == nil,
+		}
+		want := [3]bool{tt.pause, tt.resume, tt.cancel}
+		if got != want {
+			t.Errorf("buttons of a %q file = %v, want %v", tt.state, got, want)
+		}
+	}
+}
+
+// 继续上传 on a failed row puts it straight back to uploading, with the
+// progress and the end of the stopped try gone; canceling it from there marks
+// it canceled for the finished-file window.
+func TestApplyRetriesAFailedRow(t *testing.T) {
+	var f backupInFlight
+	t0 := time.Unix(9000, 0)
+	f.note(failReport("/备份/a.heic", "上传失败", "netdisk refused", 100), t0)
+	if files := f.snapshot(t0); len(files) != 1 || files[0].State != "failed" {
+		t.Fatalf("files = %+v, want one failed", files)
+	}
+	if !f.apply("/备份/a.heic", fileResume, t0.Add(time.Second)) {
+		t.Error("continuing a failed file reported no change")
+	}
+	files := f.snapshot(t0.Add(time.Second))
+	if len(files) != 1 || files[0].State != backupFileUploading || files[0].Note != "正在上传" {
+		t.Fatalf("files after 继续上传 = %+v, want one uploading", files)
+	}
+	if files[0].Done != 0 || files[0].Speed != 0 {
+		t.Errorf("done %d speed %v after 继续上传, want the try started over", files[0].Done, files[0].Speed)
+	}
+	if ended := f.files["/备份/a.heic"].ended; !ended.IsZero() {
+		t.Errorf("ended = %v after 继续上传, want it cleared", ended)
+	}
+	if f.apply("/备份/a.heic", fileResume, t0.Add(2*time.Second)) {
+		t.Error("continuing an uploading file reported a change")
+	}
+	f.note(failReport("/备份/a.heic", "上传失败", "still refused", 100), t0.Add(3*time.Second))
+	if !f.apply("/备份/a.heic", fileCancel, t0.Add(4*time.Second)) {
+		t.Error("canceling a failed file reported no change")
+	}
+	files = f.snapshot(t0.Add(4 * time.Second))
+	if len(files) != 1 || files[0].State != backupFileCanceled || files[0].Note != "已取消上传" {
+		t.Errorf("files after 取消上传 = %+v, want one canceled", files)
+	}
+	if f.apply("/备份/a.heic", fileCancel, t0.Add(5*time.Second)) {
+		t.Error("canceling a canceled file reported a change")
+	}
+	if got := f.snapshot(t0.Add(4*time.Second + inflightStaleAfter + time.Second)); len(got) != 0 {
+		t.Errorf("after the finished-file window the list = %+v, want none", got)
 	}
 }
 

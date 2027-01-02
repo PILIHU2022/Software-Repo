@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon for the 原版云朵 launcher icon: the white cloud and
+     down arrow of drawable/ic_launcher_foreground, scaled to 24 dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.86,9.04 C11.86,10.97 10.29,12.54 8.36,12.54 C6.43,12.54 4.86,10.97 4.86,9.04 C4.86,7.11 6.43,5.54 8.36,5.54 C10.29,5.54 11.86,7.11 11.86,9.04 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M21.29,6.08 C21.29,8.61 19.24,10.66 16.71,10.66 C14.18,10.66 12.13,8.61 12.13,6.08 C12.13,3.55 14.18,1.50 16.71,1.50 C19.24,1.50 21.29,3.55 21.29,6.08 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4.86,9.04 H18.87 A2.15,2.15 0 0,1 21.02,11.19 V12.27 A2.15,2.15 0 0,1 18.87,14.42 H4.86 A2.15,2.15 0 0,1 2.71,12.27 V11.19 A2.15,2.15 0 0,1 4.86,9.04 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.52,15.50 L13.21,15.50 L13.21,18.46 L15.90,18.46 L11.86,22.50 L7.83,18.46 L10.52,18.46 Z" />
+</vector>

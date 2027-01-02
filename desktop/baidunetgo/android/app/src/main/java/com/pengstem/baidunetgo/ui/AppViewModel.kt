@@ -38,6 +38,7 @@ import com.pengstem.baidunetgo.data.LastResult
 import com.pengstem.baidunetgo.data.LauncherIcon
 import com.pengstem.baidunetgo.data.LauncherIcons
 import com.pengstem.baidunetgo.data.MediaPermissions
+import com.pengstem.baidunetgo.data.PendingConflicts
 import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.data.RunFinished
 import com.pengstem.baidunetgo.data.RunKind
@@ -50,9 +51,14 @@ import com.pengstem.baidunetgo.data.VideoQuality
 import com.pengstem.baidunetgo.data.albumDestination
 import com.pengstem.baidunetgo.data.anyAlbumEncrypted
 import com.pengstem.baidunetgo.data.anyFolderEncrypted
+import com.pengstem.baidunetgo.data.conflictDecisions
+import com.pengstem.baidunetgo.data.isConflictQuestionGone
 import com.pengstem.baidunetgo.data.isValidUpdateFeedUrl
 import com.pengstem.baidunetgo.data.normalizeAccentColor
-import com.pengstem.baidunetgo.data.toDedupGroups
+import com.pengstem.baidunetgo.data.normalizeBackupParallel
+import com.pengstem.baidunetgo.data.normalizeBackupThreads
+import com.pengstem.baidunetgo.data.planBootLauncherIcon
+import com.pengstem.baidunetgo.data.toBackupConflict
 import com.pengstem.baidunetgo.data.toRemoteFile
 import com.pengstem.baidunetgo.goapi.BackupKey
 import com.pengstem.baidunetgo.goapi.BackupStatus as GoBackupStatus
@@ -60,6 +66,7 @@ import com.pengstem.baidunetgo.goapi.BngApi
 import com.pengstem.baidunetgo.goapi.BngApiException
 import com.pengstem.baidunetgo.goapi.BngEventTypes
 import com.pengstem.baidunetgo.goapi.CoreStatus
+import com.pengstem.baidunetgo.goapi.DedupStatus as GoDedupStatus
 import com.pengstem.baidunetgo.goapi.QrLoginState
 import com.pengstem.baidunetgo.goapi.TransferState
 import com.pengstem.baidunetgo.goapi.TransferTask
@@ -68,6 +75,7 @@ import com.pengstem.baidunetgo.goapi.UndoStatus
 import com.pengstem.baidunetgo.service.BackupService
 import com.pengstem.baidunetgo.ui.components.netdiskAncestorStack
 import com.pengstem.baidunetgo.ui.dedup.DedupModel
+import com.pengstem.baidunetgo.ui.dedup.applyGoStatus
 import java.io.File
 import java.io.IOException
 import okhttp3.OkHttpClient
@@ -87,6 +95,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -117,6 +127,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private val settingsWrites = Channel<AppSettings>(Channel.CONFLATED)
+    /** Serialises GET→merge→PATCH saves so concurrent writers cannot overwrite each other. */
+    private val settingsWriteMutex = Mutex()
+    /** Serialises launcher-icon switches so rapid taps cannot apply out of order. */
+    private val launcherIconSwitchMutex = Mutex()
     private var qrJob: Job? = null
     private var accountJob: Job? = null
     private var filesJob: Job? = null
@@ -162,13 +176,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             for (settings in settingsWrites) {
-                // The Go settings.json is the authority now; a missing core
-                // makes save a no-op (the UI keeps the in-memory state).
-                runCatching { container.goSettings.save(settings) }
-                runCatching { BackupScheduler.apply(context, settings) }
+                // A snapshot queued before setLauncherIcon updated the UI still
+                // carries the old launcher_icon. Persisting it as-is would roll
+                // the switch back in settings.json, and the next boot reconcile
+                // would then force PackageManager to the old alias. Keep the
+                // current launcher icon for queued snapshots, and take the same
+                // icon-switch mutex setLauncherIcon holds so this merge + save
+                // cannot interleave with a switch (or its rollback).
+                val saved = launcherIconSwitchMutex.withLock {
+                    val current = _ui.value
+                    val merged = queuedSettingsForSave(
+                        snapshot = settings,
+                        current = current.settings,
+                        booting = current.booting,
+                    )
+                    // The Go settings.json is the authority now; a missing core
+                    // makes save a no-op (the UI keeps the in-memory state).
+                    persistSettingsNow(merged)
+                    merged
+                }
+                runCatching { BackupScheduler.apply(context, saved) }
                 // The Go core writes downloads to this directory; make sure a
                 // newly chosen one exists before the next download needs it.
-                ensureDownloadDir(settings.downloadDir)
+                ensureDownloadDir(saved.downloadDir)
             }
         }
         bootstrap()
@@ -180,28 +210,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun bootstrap() {
         viewModelScope.launch {
             // Settings come from the Go core's settings.json (mapped to the
-            // Kotlin model); a failed launch/read falls back to defaults.
-            var settings = withContext(Dispatchers.IO) { container.goSettings.load() }
-            // A profile that predates the Go settings document has no
-            // launcher_icon key. Keep the alias the manifest still has
-            // enabled (the old Kotlin client's choice) instead of forcing
-            // Classic, which would disable the alias this activity was
-            // launched through and close the app.
-            // null = the core or the read was unavailable (the settings above are
-            // Kotlin defaults); false/true = the document was read successfully.
-            val explicitLauncherIcon = withContext(Dispatchers.IO) {
-                container.goSettings.hasExplicitLauncherIcon()
+            // Kotlin model). One readSnapshot() tells a failed read apart from
+            // a missing launcher_icon key so a read error can never switch
+            // PackageManager back to the Classic default.
+            val snapshot = withContext(Dispatchers.IO) { container.goSettings.readSnapshot() }
+            var settings = snapshot.settings
+            val currentAliasIcon = withContext(Dispatchers.IO) {
+                runCatching { LauncherIcons.current(context) }.getOrNull()
             }
-            if (explicitLauncherIcon == false) {
-                val currentIcon = withContext(Dispatchers.IO) {
-                    runCatching { LauncherIcons.current(context) }.getOrNull()
+            val iconPlan = planBootLauncherIcon(
+                readSucceeded = snapshot.readSucceeded,
+                hasExplicitKey = snapshot.hasLauncherIconKey,
+                explicitIcon = snapshot.explicitLauncherIcon,
+                currentAliasIcon = currentAliasIcon,
+            )
+            if (iconPlan.targetForPm != null) {
+                val appliedIcon = withContext(Dispatchers.IO) {
+                    runCatching { LauncherIcons.apply(context, iconPlan.targetForPm) }
+                        .getOrDefault(iconPlan.effectiveForUi)
                 }
-                if (currentIcon != null && currentIcon != settings.launcherIcon) {
-                    settings = settings.copy(launcherIcon = currentIcon)
-                    withContext(Dispatchers.IO) {
-                        runCatching { container.goSettings.save(settings) }
-                    }
-                }
+                settings = settings.copy(launcherIcon = appliedIcon)
+            } else {
+                settings = settings.copy(launcherIcon = iconPlan.effectiveForUi)
+            }
+            if (iconPlan.shouldPersist) {
+                persistSettingsNow(settings)
             }
             // 下载位置: on Android the Go core can only write an ordinary
             // directory, so the first launch without a chosen location uses the
@@ -215,10 +248,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // a failed load gives Kotlin defaults, and saving those would
                 // replace the real profile. Without the write the in-memory
                 // default still works, and the next settings change saves it.
-                if (explicitLauncherIcon != null) {
-                    withContext(Dispatchers.IO) {
-                        runCatching { container.goSettings.save(settings) }
-                    }
+                if (snapshot.readSucceeded) {
+                    persistSettingsNow(settings)
                 }
             } else {
                 withContext(Dispatchers.IO) { ensureDownloadDir(settings.downloadDir) }
@@ -301,12 +332,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     history = history,
                 )
             }
+            // A pending conflict cached by an earlier process is kept only when
+            // Go still waits on it; a finished run drops the dialog and cache.
+            backup?.let { reconcileConflicts(it) }
             // Make sure periodic jobs exist after an app update / first launch.
             withContext(Dispatchers.IO) { runCatching { BackupScheduler.apply(context, settings) } }
-            // Re-assert the persisted launcher icon: a reinstall / settings
-            // reset can leave the manifest default (classic) enabled even
-            // though the user picked another one.
-            runCatching { withContext(Dispatchers.IO) { LauncherIcons.apply(context, settings.launcherIcon) } }
+
             if (signedIn) {
                 if (account == null) refreshAccount()
                 scheduleAutoUpdateCheck()
@@ -383,7 +414,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 pendingFileConflict = null,
                 shareLink = null,
                 tune = null,
-                dedup = it.dedup.copy(scanning = false, busy = false, currentDir = ""),
+                dedup = it.dedup.copy(
+                    scanning = false,
+                    busy = false,
+                    currentDir = "",
+                    loaded = false,
+                    cached = false,
+                    stale = false,
+                    groups = emptyList(),
+                    chosen = emptySet(),
+                ),
             )
         }
         _messages.tryEmit(str(R.string.error_session_expired))
@@ -431,6 +471,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 backupAutoBlocked = status.autoBlocked,
             )
         }
+        reconcileConflicts(status)
     }
 
     /** Applies one Go core status (a status event or a login response) to the UI. */
@@ -479,6 +520,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     when (event.type) {
                         BngEventTypes.STATUS -> applyCoreStatus(event.status())
                         BngEventTypes.BACKUP -> applyBackupStatus(event.backupStatus())
+                        // A conflict question also arrives as its own event (and
+                        // is the only push a run resumed through the HTTP API
+                        // sends): rebuild the dialog from it so the question is
+                        // shown even without a BackupRunner waiter.
+                        BngEventTypes.BACKUP_CONFLICTS -> {
+                            // A foreground service run owns its question through
+                            // BackupRunner: hidden UI => the runner skips the batch
+                            // silently, visible UI => it publishes the live batch
+                            // itself. Only a question without such a runner (a run
+                            // resumed through the HTTP API) is rebuilt here.
+                            if (!foregroundRunnerOwnsConflicts()) {
+                                runCatching { event.backupConflicts() }.getOrNull()?.let { payload ->
+                                    container.conflicts.reconcileBackend(
+                                        runId = payload.runId,
+                                        conflicts = payload.conflicts.map { it.toBackupConflict() },
+                                        running = true,
+                                    )
+                                }
+                            }
+                        }
                         // Every pushUndo/undo publishes the new depth and label.
                         BngEventTypes.UNDO -> applyUndoStatus(event.undoStatus())
                         // A finished download is copied into the chosen SAF
@@ -487,6 +548,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         BngEventTypes.TRANSFERS -> handleFinishedDownloads(event.transferState())
                         // The probe publishes its stage, outcome and the plan in force.
                         BngEventTypes.TUNE -> applyTuneStatus(event.tuneStatus())
+                        // A scan finishing (here, or another client) refreshes
+                        // the cached result shown on the 查重 page.
+                        BngEventTypes.DEDUP -> {
+                            val status = event.dedupStatus()
+                            _ui.update { state ->
+                                state.copy(dedup = state.dedup.applyGoStatus(status))
+                            }
+                        }
                         // Go's one-off toast (e.g. 「已继续 N 个未完成的传输」).
                         BngEventTypes.NOTICE -> {
                             val notice = event.notice()
@@ -562,22 +631,135 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (visible) {
             scheduleOpenBackup()
             refreshNetwork()
+            refreshBackupConflicts()
         }
     }
+
+    /**
+     * Re-reads `/api/backup` when the UI comes back. A conflict question that
+     * arrived while the app was hidden (or whose SSE event was missed) is then
+     * restored from Go's `pendingConflicts` and shown again; a finished run
+     * drops a stale cached batch instead of leaving the dialog behind.
+     */
+    private fun refreshBackupConflicts() {
+        val api = container.bngApi ?: return
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) {
+                runCatching { api.backupStatus() }.getOrNull()
+            } ?: return@launch
+            // Only the conflict question is reconciled here; passphrase / key
+            // state has its own event and action paths.
+            reconcileConflicts(status)
+        }
+    }
+
+    /**
+     * Whether a foreground [BackupService] run is active and therefore owns any
+     * conflict question itself (including deciding that a hidden UI skips it).
+     */
+    private fun foregroundRunnerOwnsConflicts(): Boolean =
+        BackupService.isRunActive() ||
+            BackupBus.isRunning(RunKind.Folder) ||
+            BackupBus.isRunning(RunKind.Album)
 
     /** 开始上传 on the 备份冲突 dialog: hand the per-file choice to the engine. */
     fun answerConflicts(actions: List<ConflictAction>) {
         val pending = _ui.value.pendingConflicts ?: return
-        container.conflicts.answer(pending.id, actions)
+        if (container.conflicts.isAwaiting(pending.id)) {
+            // The foreground runner is waiting in ConflictBridge.resolve; it
+            // posts the decisions to Go itself and clears the dialog/cache.
+            container.conflicts.answer(pending.id, actions)
+            return
+        }
+        // A restored / backend-restored batch has no runner coroutine to send
+        // the answer: post it to Go ourselves. The dialog and cache are kept
+        // until Go accepted it (or said the run already ended), so a transient
+        // failure can be retried without losing the user's choices.
+        submitRestoredConflictAnswer(pending, actions)
     }
 
     /** 取消（停止本次备份） on the 备份冲突 dialog: stop the whole run. */
     fun cancelConflicts() {
         val pending = _ui.value.pendingConflicts ?: return
+        val awaiting = container.conflicts.isAwaiting(pending.id)
         // Cancelling the batch lets the waiting engine coroutine end; cancelling
         // the service stops the run itself (BackupBus then reports it).
         container.conflicts.cancel(pending.id)
         BackupService.cancel(context)
+        if (!awaiting) {
+            // No runner coroutine owns this restored batch (e.g. a run resumed
+            // straight through /api/backup/resume): stop the Go run too.
+            viewModelScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) { requireApi().cancelBackup() }
+                }
+            }
+        }
+    }
+
+    /**
+     * Posts an answer for a conflict batch restored from disk or from Go's
+     * `pendingConflicts` (there is no in-process `ConflictBridge.resolve`
+     * waiter). Go's “这次备份已经没有在等待选择” only means the run ended while
+     * the user was deciding: the dialog and cache are cleared quietly, so that
+     * failure is not shown; any other error is shown like other core errors and
+     * leaves the dialog up so the user can retry.
+     */
+    private fun submitRestoredConflictAnswer(
+        pending: PendingConflicts,
+        actions: List<ConflictAction>,
+    ) {
+        val runId = pending.runId
+        if (runId <= 0L) {
+            // Nothing to address the answer to (an older cache without a run
+            // id): just drop the stale dialog and cache.
+            container.conflicts.answer(pending.id, actions)
+            return
+        }
+        val decisions = conflictDecisions(actions, pending.conflicts.size)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    requireApi().resolveBackupConflicts(runId, decisions)
+                }
+                container.conflicts.answer(pending.id, actions)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isConflictQuestionGone(e)) {
+                    // The backup finished / was cancelled while the user was
+                    // deciding: the run no longer waits, so clear the dialog and
+                    // the cache quietly instead of showing an error.
+                    container.conflicts.answer(pending.id, actions)
+                    return@launch
+                }
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /**
+     * Keeps the conflict bridge, its disk cache and the dialog aligned with one
+     * Go backup status: an open `pendingConflicts` question is restored or
+     * republished (after a process restart, or for a run resumed without a
+     * local runner), while a status with `running = false` or no pending
+     * conflicts removes a stale batch — a finished backup never leaves a dialog
+     * or a cached question behind.
+     */
+    private fun reconcileConflicts(status: GoBackupStatus) {
+        // While a foreground runner owns the run, only it may publish the live
+        // conflict question; the status still clears a stale restored batch and
+        // drops everything once the run is over.
+        val conflicts = if (foregroundRunnerOwnsConflicts()) {
+            emptyList()
+        } else {
+            status.pendingConflicts.map { it.toBackupConflict() }
+        }
+        container.conflicts.reconcileBackend(
+            runId = status.conflictRunId,
+            conflicts = conflicts,
+            running = status.running,
+        )
     }
 
     /**
@@ -617,7 +799,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (state.booting || !state.hasSession) return true
         val settings = state.settings
         if (!openBackupConfigured(settings, state)) return true
-        if (settings.wifiOnly && !isUnmetered()) return true
+        val network = readNetworkState()
+        if (!openBackupAllowed(settings, network, unmetered = isUnmetered())) return true
         if (BackupService.isRunActive() ||
             BackupBus.isRunning(RunKind.Folder) ||
             BackupBus.isRunning(RunKind.Album) ||
@@ -663,7 +846,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val settings = state.settings
             if (settings.intervalMinutes <= 0) return@launch
             if (!albumRunWanted(settings, state)) return@launch
-            if (settings.wifiOnly && !isUnmetered()) return@launch
+            if (!openBackupAllowed(settings, readNetworkState(), unmetered = isUnmetered())) return@launch
             if (BackupBus.isRunning(RunKind.Album) || container.runner.isBusy()) return@launch
             startAutomaticRun(RunKind.Album)
         }
@@ -1150,6 +1333,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * 开启或关闭某个文件夹的“同步删除云端文件”：开启后本地删除的文件会在备份时
+     * 同步从云端删除，由 Go 核心先比对本地备份状态数据库与云端列表再执行。与
+     * [setFolderDir] 一样立即持久化并重绘该文件夹的卡片。
+     */
+    fun setFolderDeleteRemoved(entry: FolderEntry, enabled: Boolean) {
+        updateSettings { settings ->
+            settings.copy(
+                folders = settings.folders.map { folder ->
+                    if (folder.uri == entry.uri) folder.copy(deleteRemoved = enabled) else folder
+                },
+            )
+        }
+        _ui.update { state ->
+            state.copy(
+                folders = state.folders.map { folder ->
+                    if (folder.entry.uri == entry.uri) {
+                        folder.copy(entry = folder.entry.copy(deleteRemoved = enabled))
+                    } else {
+                        folder
+                    }
+                },
+            )
+        }
+    }
+
+    /**
      * Sets 相册备份's own parent directory; `null` restores the default
      * `<dest>/相册`, which is the layout every existing install has. Choosing
      * exactly that default is stored as `null` too, so it keeps following 备份到
@@ -1163,6 +1372,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val default = settings.copy(albumDest = null).albumDestination()
         val destination = dir?.takeUnless { it == default }
         updateSettings { it.copy(albumDest = destination) }
+    }
+
+    /**
+     * Gives one album its own destination and/or encryption override. `null`
+     * encryption follows the global switch; a blank destination follows the
+     * album default. Passing `null` for [dest] removes the override.
+     */
+    fun setAlbumOptions(bucketId: Long, encrypt: Boolean?, dest: String?) {
+        updateSettings { settings ->
+            val nextEncrypt = if (encrypt == null) {
+                settings.albumEncryptOverrides - bucketId
+            } else {
+                settings.albumEncryptOverrides + (bucketId to encrypt)
+            }
+            val cleanDest = dest?.trim()?.takeIf { it.isNotBlank() }
+            val nextDest = if (cleanDest == null) {
+                settings.albumDestOverrides - bucketId
+            } else {
+                settings.albumDestOverrides + (bucketId to cleanDest)
+            }
+            settings.copy(
+                albumEncryptOverrides = nextEncrypt,
+                albumDestOverrides = nextDest,
+            )
+        }
     }
 
     fun refreshFolderStatuses() {
@@ -1194,6 +1428,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setAlbumAuto(enabled: Boolean) = updateSettings { it.copy(autoAlbum = enabled) }
 
     fun setInterval(minutes: Int) = updateSettings { it.copy(intervalMinutes = minutes) }
+
+    /**
+     * 备份并发数: files one backup run compares and uploads at once. Persisted
+     * as settings.json `backup.parallel` (1..16, default 2) through
+     * [SettingsMapper], the same save channel [setInterval] uses.
+     */
+    fun setBackupParallel(value: Int) =
+        updateSettings { it.copy(backupParallel = normalizeBackupParallel(value)) }
+
+    /**
+     * 备份线程数: connections one backup file upload opens. Persisted as
+     * settings.json `backup.threads` (1..16, default 4).
+     */
+    fun setBackupThreads(value: Int) =
+        updateSettings { it.copy(backupThreads = normalizeBackupThreads(value)) }
 
     fun setFolderEncrypt(enabled: Boolean) = updateSettings { it.copy(folderEncrypt = enabled) }
 
@@ -1402,22 +1651,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Switches the launcher icon: enables the target alias first (so the
-     * launcher never runs out of icons), then disables the previous one,
-     * persists the choice and toasts the hint about home-screen shortcuts.
-     * Component flips run on IO; the state update follows them.
+     * launcher never runs out of icons), then disables the other aliases and
+     * persists the choice. The choice is only confirmed when both PackageManager
+     * and settings.json took it; a failed save rolls both back to the previous
+     * icon and reports an error. Rapid taps are serialised by the switch mutex.
      */
     fun setLauncherIcon(icon: LauncherIcon) {
         viewModelScope.launch {
-            val applied = withContext(Dispatchers.IO) {
-                runCatching { LauncherIcons.apply(context, icon) }
+            launcherIconSwitchMutex.withLock {
+                val previousIcon = _ui.value.settings.launcherIcon
+                val applied = withContext(Dispatchers.IO) {
+                    runCatching { LauncherIcons.apply(context, icon) }
+                }
+                val result = applied.getOrElse {
+                    _messages.tryEmit(str(R.string.error_generic, it.displayMessage()))
+                    return@withLock
+                }
+                if (result != icon) {
+                    _messages.tryEmit(str(R.string.error_generic, str(R.string.icon_save_failed)))
+                    return@withLock
+                }
+                // Publish the choice before persisting it: the queued
+                // settings-write consumer merges this launcherIcon into older
+                // snapshots, and launcherIconSwitchMutex keeps it out until
+                // this switch has either committed or rolled back.
+                _ui.update { it.copy(settings = it.settings.copy(launcherIcon = result)) }
+                if (persistSettingsNow(_ui.value.settings)) {
+                    _messages.tryEmit(str(R.string.launcher_icon_changed))
+                } else {
+                    // Roll back PackageManager as well as _ui: leaving the new
+                    // alias enabled while settings.json kept the old one would
+                    // silently revert the icon on the next process start.
+                    val restored = withContext(Dispatchers.IO) {
+                        runCatching { LauncherIcons.apply(context, previousIcon) }
+                            .getOrDefault(previousIcon)
+                    }
+                    _ui.update { it.copy(settings = it.settings.copy(launcherIcon = restored)) }
+                    _messages.tryEmit(str(R.string.error_generic, str(R.string.icon_save_failed)))
+                }
             }
-            val result = applied.getOrElse {
-                _messages.tryEmit(str(R.string.error_generic, it.displayMessage()))
-                return@launch
-            }
-            if (result != icon) return@launch
-            updateSettings { it.copy(launcherIcon = result) }
-            _messages.tryEmit(str(R.string.launcher_icon_changed))
         }
     }
 
@@ -1487,6 +1759,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** Clears the stored backup passphrase; encrypted files/keys are untouched. */
+    fun clearPassphrase() {
+        viewModelScope.launch {
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    requireApi().setBackupPassphrase("")
+                }
+                applyBackupStatus(status)
+                _messages.tryEmit(str(R.string.passphrase_cleared))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /**
+     * Saves settings immediately under [settingsWriteMutex], shared with the
+     * [settingsWrites] consumer and bootstrap so GET→merge→PATCH cycles never
+     * interleave and overwrite one another.
+     */
+    private suspend fun persistSettingsNow(settings: AppSettings): Boolean =
+        settingsWriteMutex.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching { container.goSettings.save(settings) }.getOrDefault(false)
+            }
+        }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val updated = transform(_ui.value.settings)
@@ -1883,6 +2184,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Shows a folder from the in-memory cache at once, or loads it over the network. */
     private fun showFiles(path: String, stack: List<String>) {
+        val query = _ui.value.files.query
+        searchJob?.cancel()
+        _ui.update {
+            it.copy(
+                files = it.files.copy(
+                    results = emptyList(),
+                    searchError = null,
+                    searching = query.isNotBlank(),
+                ),
+            )
+        }
         val cached = filesCache[path]
         if (cached != null) {
             filesJob?.cancel()
@@ -1899,12 +2211,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
             }
+            if (query.isNotBlank()) scheduleSearch()
             return
         }
-        loadFiles(path, stack)
+        loadFiles(path, stack, rerunSearch = query.isNotBlank())
     }
 
-    private fun loadFiles(path: String, stack: List<String>, refreshing: Boolean = false) {
+    private fun loadFiles(
+        path: String,
+        stack: List<String>,
+        refreshing: Boolean = false,
+        rerunSearch: Boolean = false,
+    ) {
         filesJob?.cancel()
         filesJob = viewModelScope.launch {
             _ui.update {
@@ -1918,6 +2236,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
             }
+            if (rerunSearch && _ui.value.files.query.isNotBlank()) scheduleSearch()
             try {
                 val entries = withContext(Dispatchers.IO) {
                     requireApi().list(path).map { entry -> entry.toRemoteFile() }
@@ -1977,14 +2296,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ------------------------------------------------------- search
 
-    /** The search box changed: current-folder search is local, 全盘 search is debounced. */
+    /** The search box changed: both scopes use the debounced recursive search. */
     fun setFilesQuery(query: String) {
         _ui.update { state ->
             state.copy(
                 files = state.files.copy(
                     query = query,
                     searchError = null,
-                    results = if (query.isBlank()) emptyList() else state.files.results,
+                    results = emptyList(),
+                    searching = query.isNotBlank(),
                 ),
             )
         }
@@ -1998,7 +2318,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 files = state.files.copy(
                     scopeAll = scopeAll,
                     searchError = null,
-                    results = if (scopeAll) state.files.results else emptyList(),
+                    results = emptyList(),
+                    searching = state.files.query.isNotBlank(),
                 ),
             )
         }
@@ -2008,24 +2329,57 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Re-runs the whole-netdisk search (the retry button). */
     fun retryFilesSearch() = scheduleSearch()
 
-    /** Debounces the 全盘 search ~350 ms; dropping a blank query or the folder scope. */
+    /** Debounces the recursive netdisk search ~350 ms; blank queries stop it. */
     private fun scheduleSearch() {
         searchJob?.cancel()
         val files = _ui.value.files
-        if (files.query.isBlank() || !files.scopeAll) {
+        if (files.query.isBlank()) {
             _ui.update { it.copy(files = it.files.copy(searching = false)) }
             return
         }
         val keyword = files.query
+        val scopeAll = files.scopeAll
+        val dir = if (scopeAll) "/" else normaliseDir(files.path)
         searchJob = viewModelScope.launch {
             delay(SEARCH_DEBOUNCE_MS)
-            _ui.update { it.copy(files = it.files.copy(searching = true, searchError = null)) }
+            _ui.update { state ->
+                if (state.files.query != keyword ||
+                    state.files.scopeAll != scopeAll ||
+                    (!scopeAll && normaliseDir(state.files.path) != dir)
+                ) {
+                    state
+                } else {
+                    state.copy(
+                        files = state.files.copy(
+                            searching = true,
+                            searchError = null,
+                            results = emptyList(),
+                        ),
+                    )
+                }
+            }
             try {
                 val found = withContext(Dispatchers.IO) {
-                    requireApi().search(dir = "/", q = keyword).files.map { entry -> entry.toRemoteFile() }
+                    requireApi().search(dir = dir, q = keyword).files.map { entry ->
+                        val remote = entry.toRemoteFile()
+                        if (remote.path.isNotBlank()) {
+                            remote
+                        } else {
+                            remote.copy(
+                                path = if (dir == "/") {
+                                    "/${remote.name}"
+                                } else {
+                                    "${dir.trimEnd('/')}/${remote.name}"
+                                },
+                            )
+                        }
+                    }
                 }
                 _ui.update { state ->
-                    if (state.files.query != keyword || !state.files.scopeAll) {
+                    if (state.files.query != keyword ||
+                        state.files.scopeAll != scopeAll ||
+                        (!scopeAll && normaliseDir(state.files.path) != dir)
+                    ) {
                         state
                     } else {
                         state.copy(
@@ -2045,7 +2399,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 _ui.update { state ->
-                    if (state.files.query != keyword) {
+                    if (state.files.query != keyword ||
+                        state.files.scopeAll != scopeAll ||
+                        (!scopeAll && normaliseDir(state.files.path) != dir)
+                    ) {
                         state
                     } else {
                         state.copy(files = state.files.copy(searching = false, searchError = e.displayMessage()))
@@ -2128,6 +2485,70 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     str(R.string.files_image_download_failed, redactNetdiskAddresses(e.displayMessage())),
                 )
             }
+        }
+    }
+
+    /**
+     * Opens a finished download with the system's "用其他应用打开" chooser.
+     * Files copied into a SAF tree have their staging copy removed, and files
+     * the user moved/deleted are gone too; both show the missing-file message
+     * instead of crashing.
+     */
+    fun openDownloadedFile(task: TransferTask) {
+        val name = task.name.ifBlank { task.local.substringAfterLast('/') }
+        openLocalFileExternally(task.local, name)
+    }
+
+    /** Hands an existing local file to the system viewer via FileProvider. */
+    fun openLocalFileExternally(path: String, displayName: String = "") {
+        val file = File(path)
+        val name = displayName.ifBlank { file.name }
+        if (path.isBlank() || !file.isFile) {
+            _messages.tryEmit(str(R.string.transfer_file_missing))
+            return
+        }
+        val mime = MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(extensionOf(name))
+            ?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(extensionOf(file.name))
+                ?.takeIf { it.isNotBlank() }
+            ?: "application/octet-stream"
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.files",
+                file,
+            )
+            val view = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, mime)
+                .addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK,
+                )
+            val viewers = context.packageManager.queryIntentActivities(
+                view,
+                PackageManager.MATCH_DEFAULT_ONLY,
+            )
+            if (viewers.isEmpty()) {
+                _messages.tryEmit(str(R.string.files_image_no_viewer))
+                return
+            }
+            val chooser = Intent.createChooser(
+                view,
+                str(R.string.files_image_open_with),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+        } catch (_: ActivityNotFoundException) {
+            _messages.tryEmit(str(R.string.files_image_no_viewer))
+        } catch (_: IllegalArgumentException) {
+            // FileProvider only exposes the configured roots in file_paths.xml
+            // (cache/netdisk-media, cache/updates, files/downloads and
+            // external-files/Download); a custom directory outside those roots
+            // cannot be shared by URI.
+            _messages.tryEmit(str(R.string.transfer_file_open_failed))
+        } catch (_: Exception) {
+            _messages.tryEmit(str(R.string.transfer_file_open_failed))
         }
     }
 
@@ -2222,8 +2643,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { requireApi().mkdir(dir, name) }
-                filesCache.remove(dir)
-                loadFiles(dir, files.stack)
+                afterFilesMutation()
                 _messages.tryEmit(str(R.string.files_created_folder, name))
             } catch (e: CancellationException) {
                 throw e
@@ -2251,7 +2671,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val (stagingRoot, local) = uploadStagingFile("empty", name)
-            var handedOff = false
             try {
                 withContext(Dispatchers.IO) {
                     if (!stagingRoot.mkdirs() && !stagingRoot.isDirectory) {
@@ -2260,33 +2679,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (!local.createNewFile() && !local.exists()) {
                         throw IOException("无法创建上传临时文件")
                     }
-                    val api = requireApi()
-                    api.upload(locals = listOf(local.absolutePath), dir = dir, conflict = "rename")
-                    // From here the Go core owns the file; only a terminal task
-                    // makes it safe to delete the staging folder.
-                    handedOff = true
-                    when (val outcome = awaitUpload(api, local.absolutePath)) {
-                        UploadOutcome.Done -> handedOff = false
-                        is UploadOutcome.Failed -> {
-                            handedOff = false
-                            throw IOException(outcome.message)
-                        }
-                        UploadOutcome.Timeout -> throw IOException("上传超时")
-                    }
                 }
-                filesCache.remove(dir)
-                loadFiles(dir, files.stack)
-                _messages.tryEmit(str(R.string.files_created_file, name))
+                val request = PendingFileConflict(
+                    kind = FileTransferKind.Upload,
+                    paths = listOf(local.absolutePath),
+                    targetDir = dir,
+                    conflicts = emptyList(),
+                    uploadRoot = stagingRoot.absolutePath,
+                    uploadLabel = name,
+                    uploadCount = 1,
+                    uploadIsEmptyFile = true,
+                )
+                when (val decision = probeUploadConflict(requireApi(), request)) {
+                    UploadProbeDecision.Ask -> Unit
+                    UploadProbeDecision.SessionExpired -> {
+                        stagingRoot.deleteRecursively()
+                        _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
+                    }
+                    is UploadProbeDecision.Proceed -> uploadPending(request, decision.policy)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                stagingRoot.deleteRecursively()
                 if (e.isSessionExpired()) {
                     onSessionExpired()
                     return@launch
                 }
                 _messages.tryEmit(str(R.string.files_new_failed, e.displayMessage()))
-            } finally {
-                if (!handedOff) stagingRoot.deleteRecursively()
             }
         }
     }
@@ -2307,7 +2727,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var name = "upload.bin"
             var stagingRoot: File? = null
-            var handedOff = false
             try {
                 resolver.query(
                     uri,
@@ -2332,33 +2751,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     input.use { stream ->
                         local.outputStream().buffered().use { output -> stream.copyTo(output) }
                     }
-                    val api = requireApi()
-                    api.upload(locals = listOf(local.absolutePath), dir = dir, conflict = "rename")
-                    handedOff = true
-                    when (val outcome = awaitUpload(api, local.absolutePath)) {
-                        UploadOutcome.Done -> handedOff = false
-                        is UploadOutcome.Failed -> {
-                            handedOff = false
-                            throw IOException(outcome.message)
-                        }
-                        UploadOutcome.Timeout -> throw IOException("上传超时")
-                    }
                 }
-                filesCache.remove(dir)
-                _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
-                _messages.tryEmit(str(R.string.files_upload_done, name))
-                loadFiles(dir, _ui.value.files.stack)
+                val request = PendingFileConflict(
+                    kind = FileTransferKind.Upload,
+                    paths = listOf(local.absolutePath),
+                    targetDir = dir,
+                    conflicts = emptyList(),
+                    uploadRoot = root.absolutePath,
+                    uploadLabel = name,
+                    uploadCount = 1,
+                )
+                when (val decision = probeUploadConflict(requireApi(), request)) {
+                    UploadProbeDecision.Ask -> Unit
+                    UploadProbeDecision.SessionExpired -> {
+                        root.deleteRecursively()
+                        _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
+                    }
+                    is UploadProbeDecision.Proceed -> uploadPending(request, decision.policy)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                stagingRoot?.deleteRecursively()
                 _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
                 if (e.isSessionExpired()) {
                     onSessionExpired()
                     return@launch
                 }
                 _messages.tryEmit(str(R.string.files_upload_failed, e.displayMessage()))
-            } finally {
-                if (!handedOff) stagingRoot?.deleteRecursively()
             }
         }
     }
@@ -2397,19 +2817,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 label = root.name.ifBlank { "folder" }
                 if (count == 0) throw IOException(context.getString(R.string.files_upload_folder_empty))
                 _ui.update { it.copy(files = it.files.copy(uploading = true, uploadName = label)) }
-                withContext(Dispatchers.IO) {
-                    val api = requireApi()
-                    api.upload(locals = listOf(staged), dir = dir, conflict = "rename")
-                    when (val outcome = awaitFolderUpload(api, staged)) {
-                        UploadOutcome.Done -> Unit
-                        is UploadOutcome.Failed -> throw IOException(outcome.message)
-                        UploadOutcome.Timeout -> throw IOException("上传超时")
+                val request = PendingFileConflict(
+                    kind = FileTransferKind.Upload,
+                    paths = listOf(staged),
+                    targetDir = dir,
+                    conflicts = emptyList(),
+                    uploadRoot = null,
+                    uploadLabel = label,
+                    uploadCount = count,
+                    uploadIsFolder = true,
+                )
+                when (val decision = probeUploadConflict(requireApi(), request)) {
+                    UploadProbeDecision.Ask -> Unit
+                    UploadProbeDecision.SessionExpired -> {
+                        _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
                     }
+                    is UploadProbeDecision.Proceed -> uploadPending(request, decision.policy)
                 }
-                filesCache.remove(dir)
-                _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
-                _messages.tryEmit(str(R.string.files_upload_folder_done, label, count))
-                loadFiles(dir, _ui.value.files.stack)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2419,6 +2843,136 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 _messages.tryEmit(str(R.string.files_upload_failed, e.displayMessage()))
+            }
+        }
+    }
+
+    private sealed interface UploadProbeDecision {
+        /** No conflict (or the probe failed): upload immediately. */
+        data class Proceed(val policy: String) : UploadProbeDecision
+
+        /** Same-name entries exist: the conflict dialog is now waiting. */
+        data object Ask : UploadProbeDecision
+
+        /** The session expired while probing; the caller cleans up staging. */
+        data object SessionExpired : UploadProbeDecision
+    }
+
+    /**
+     * Asks `/api/conflicts` about an upload's basenames. No conflict (or a
+     * failed probe) proceeds with rename, the Go default; a conflict parks the
+     * request in [AppUiState.pendingFileConflict] for the dialog.
+     */
+    private suspend fun probeUploadConflict(
+        api: BngApi,
+        request: PendingFileConflict,
+    ): UploadProbeDecision {
+        // Go merges an uploaded folder into the target and only sees the
+        // folder's own basename here, matching Flutter's `uploadPaths`. A
+        // single file / empty file uses its staged basename.
+        val names = request.paths
+            .map { it.trimEnd('/').substringAfterLast('/') }
+            .filter { it.isNotBlank() }
+            .distinct()
+        var collisions: List<String> = emptyList()
+        if (names.isNotEmpty()) {
+            try {
+                collisions = withContext(Dispatchers.IO) { api.conflicts(request.targetDir, names) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e.isSessionExpired()) {
+                    onSessionExpired()
+                    return UploadProbeDecision.SessionExpired
+                }
+                collisions = emptyList()
+            }
+        }
+        if (collisions.isNotEmpty()) {
+            _ui.update { state ->
+                state.copy(
+                    pendingFileConflict = request.copy(conflicts = collisions),
+                )
+            }
+            return UploadProbeDecision.Ask
+        }
+        return UploadProbeDecision.Proceed(FileConflictPolicy.RENAME)
+    }
+
+    /** Runs one staged upload with the chosen Go conflict policy and refreshes the listing. */
+    private suspend fun uploadPending(request: PendingFileConflict, policy: String) {
+        val dir = request.targetDir
+        val local = request.paths.firstOrNull() ?: return
+        var handedOff = false
+        var skipped = false
+        try {
+            withContext(Dispatchers.IO) {
+                val api = requireApi()
+                api.upload(locals = listOf(local), dir = dir, conflict = policy)
+                handedOff = true
+                val outcome = if (request.uploadIsFolder) {
+                    awaitFolderUpload(api, local)
+                } else {
+                    awaitUpload(api, local)
+                }
+                when (outcome) {
+                    UploadOutcome.Done -> {
+                        handedOff = false
+                        if (policy == FileConflictPolicy.SKIP && !request.uploadIsFolder) {
+                            skipped = true
+                            _messages.tryEmit(str(R.string.files_upload_skipped))
+                        }
+                    }
+                    is UploadOutcome.Failed -> {
+                        if (policy == FileConflictPolicy.SKIP &&
+                            outcome.message.contains("跳过")
+                        ) {
+                            handedOff = false
+                            skipped = true
+                            _messages.tryEmit(str(R.string.files_upload_skipped))
+                        } else {
+                            handedOff = false
+                            throw IOException(outcome.message)
+                        }
+                    }
+                    UploadOutcome.Timeout -> throw IOException("上传超时")
+                }
+            }
+            filesCache.remove(dir)
+            _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
+            if (skipped) {
+                afterFilesMutation()
+                return
+            }
+            when {
+                request.uploadIsEmptyFile -> _messages.tryEmit(str(R.string.files_created_file, request.uploadLabel))
+                request.uploadIsFolder -> _messages.tryEmit(
+                    str(R.string.files_upload_folder_done, request.uploadLabel, request.uploadCount),
+                )
+                policy != FileConflictPolicy.SKIP -> _messages.tryEmit(
+                    str(R.string.files_upload_done, request.uploadLabel),
+                )
+            }
+            afterFilesMutation()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (policy == FileConflictPolicy.SKIP && e.message?.contains("跳过") == true) {
+                filesCache.remove(dir)
+                _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
+                _messages.tryEmit(str(R.string.files_upload_skipped))
+                afterFilesMutation()
+                return
+            }
+            _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
+            if (e.isSessionExpired()) {
+                onSessionExpired()
+                return
+            }
+            _messages.tryEmit(str(R.string.files_upload_failed, e.displayMessage()))
+        } finally {
+            if (!handedOff) {
+                request.uploadRoot?.let { root -> File(root).deleteRecursively() }
             }
         }
     }
@@ -2538,6 +3092,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Lists every entry (folders and files) of [dir] for the large folder
+     * picker. It talks to the Go core directly and never touches the browser's
+     * listing, cache or in-flight request; ordinary files are only shown as
+     * context inside the picker.
+     */
+    suspend fun listFolderEntries(dir: String): List<RemoteFile> {
+        val path = normaliseDir(dir)
+        return try {
+            withContext(Dispatchers.IO) {
+                requireApi().list(path).map { entry -> entry.toRemoteFile() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e.isSessionExpired()) onSessionExpired()
+            throw e
+        }
+    }
+
     /** Renames one entry in place, then re-reads the folder it lives in. */
     fun renameEntry(path: String, newName: String) {
         val name = newName.trim()
@@ -2604,6 +3178,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun answerFileConflict(policy: String) {
         val pending = _ui.value.pendingFileConflict ?: return
         _ui.update { it.copy(pendingFileConflict = null) }
+        if (pending.kind == FileTransferKind.Upload) {
+            viewModelScope.launch {
+                uploadPending(pending, normaliseConflictPolicy(policy))
+            }
+            return
+        }
         transferEntries(
             kind = pending.kind,
             paths = pending.paths,
@@ -2614,7 +3194,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 取消 on the pending move/copy conflict dialog: nothing is moved or copied. */
     fun cancelFileConflict() {
+        val pending = _ui.value.pendingFileConflict
         _ui.update { it.copy(pendingFileConflict = null) }
+        if (pending?.kind == FileTransferKind.Upload) {
+            pending.uploadRoot?.let { root -> File(root).deleteRecursively() }
+            _ui.update { it.copy(files = it.files.copy(uploading = false, uploadName = "")) }
+        }
     }
 
     /**
@@ -2823,6 +3408,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Saves edited text over the remote file at [path]. The temporary file
+     * keeps the exact remote basename so Go's replace policy can find the
+     * cloud copy and move it to the recycle bin before uploading the new one.
+     * Returns false on failure/timeout; the caller keeps the editor content.
+     */
+    suspend fun saveTextFile(path: String, name: String, content: String): Boolean {
+        // Keep the exact remote basename (no trim / character replacement):
+        // Go's replace policy finds the cloud copy by that exact name.
+        if (name.isEmpty() ||
+            name.isBlank() ||
+            name == "." ||
+            name == ".." ||
+            name.contains('/') ||
+            name.contains('\\')
+        ) {
+            _messages.tryEmit(str(R.string.files_name_invalid))
+            return false
+        }
+        val parent = path.trimEnd('/').substringBeforeLast('/', "/").ifBlank { "/" }
+        val stagingRoot = File(File(context.filesDir, UPLOAD_STAGING_DIR), "edit-${System.currentTimeMillis()}")
+        val local = File(stagingRoot, name)
+        var handedOff = false
+        return try {
+            withContext(Dispatchers.IO) {
+                if (!stagingRoot.mkdirs() && !stagingRoot.isDirectory) {
+                    throw IOException("无法创建编辑临时目录")
+                }
+                local.writeText(content, Charsets.UTF_8)
+                val api = requireApi()
+                api.upload(locals = listOf(local.absolutePath), dir = parent, conflict = FileConflictPolicy.REPLACE)
+                handedOff = true
+                when (val outcome = awaitUpload(api, local.absolutePath)) {
+                    UploadOutcome.Done -> handedOff = false
+                    is UploadOutcome.Failed -> {
+                        handedOff = false
+                        throw IOException(outcome.message)
+                    }
+                    UploadOutcome.Timeout -> throw IOException("上传超时")
+                }
+            }
+            filesCache.remove(parent)
+            _messages.tryEmit(str(R.string.preview_text_saved))
+            afterFilesMutation()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e.isSessionExpired()) {
+                onSessionExpired()
+            } else {
+                _messages.tryEmit(str(R.string.preview_text_save_failed, e.displayMessage()))
+            }
+            false
+        } finally {
+            if (!handedOff) stagingRoot.deleteRecursively()
+        }
+    }
+
     /** Drops the one-shot [AppUiState.shareLink] once its dialog was closed. */
     fun dismissShareLink() {
         _ui.update { it.copy(shareLink = null) }
@@ -2842,6 +3486,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     when (kind) {
                         FileTransferKind.Move -> api.move(paths, dir, policy)
                         FileTransferKind.Copy -> api.copy(paths, dir, policy)
+                        FileTransferKind.Upload -> error("upload is handled by uploadPending")
                     }
                 }
                 _messages.tryEmit(
@@ -2937,7 +3582,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         filesCache.clear()
         val files = _ui.value.files
         loadFiles(files.path.ifBlank { "/" }, files.stack, refreshing = true)
-        if (files.query.isNotBlank() && files.scopeAll) scheduleSearch()
+        if (files.query.isNotBlank()) scheduleSearch()
     }
 
     /** Best-effort `/api/undo` refresh used at start-up, after loads and on SSE. */
@@ -2986,8 +3631,78 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------- dedup
 
     /**
+     * Loads the Go core's saved dedup results (or an in-flight scan) without
+     * starting a new scan. Entering the page calls this so the cached result
+     * shows at once and the netdisk is not scanned again until the user taps
+     * the manual refresh button.
+     */
+    fun loadDedup() {
+        if (_ui.value.dedup.scanning) return
+        if (dedupJob?.isActive == true) return
+        dedupJob = viewModelScope.launch {
+            try {
+                val api = requireApi()
+                val status = withContext(Dispatchers.IO) { api.dedupStatus() }
+                _ui.update { state -> state.copy(dedup = state.dedup.applyGoStatus(status)) }
+                if (status.running) followDedupScan(api, status)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e.isSessionExpired()) {
+                    onSessionExpired()
+                    return@launch
+                }
+                // Entering the page is silent: keep the current state when the
+                // cached status cannot be read (e.g. the core is still booting).
+                _ui.update { state ->
+                    if (state.dedup.scanning) {
+                        state.copy(
+                            dedup = state.dedup.copy(
+                                scanning = false,
+                                currentDir = "",
+                                error = e.displayMessage(),
+                            ),
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Polls the Go core's dedup status until its scan stops, then applies the
+     * final groups to the page. Progress redraws are throttled to about 180 ms.
+     */
+    private suspend fun followDedupScan(api: BngApi, initial: GoDedupStatus) {
+        var status = initial
+        var lastEmit = 0L
+        while (status.running) {
+            val now = System.currentTimeMillis()
+            if (now - lastEmit >= DEDUP_PROGRESS_MS) {
+                lastEmit = now
+                _ui.update { state ->
+                    state.copy(
+                        dedup = state.dedup.copy(
+                            scanning = true,
+                            scannedDirs = status.progress.dirs,
+                            scannedFiles = status.progress.files,
+                            currentDir = status.progress.dir.ifBlank { state.dedup.currentDir },
+                        ),
+                    )
+                }
+            }
+            delay(DEDUP_POLL_MS)
+            status = withContext(Dispatchers.IO) { api.dedupStatus() }
+        }
+        _ui.update { state -> state.copy(dedup = state.dedup.applyGoStatus(status)) }
+    }
+
+    /**
      * Scans [root] and everything under it for copies that hold the same
-     * content, then groups them. Progress is throttled to about every 180 ms.
+     * content, then groups them. This is only started by an explicit refresh
+     * or 开始扫描 tap: the page never rescans just because it was opened.
      */
     fun startDedupScan(root: String = "/") {
         val scanRoot = if (root.isBlank()) "/" else root
@@ -3004,6 +3719,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         skipped = 0,
                         failed = 0,
                         truncated = false,
+                        cached = false,
+                        stale = false,
                         scannedDirs = 0,
                         scannedFiles = 0,
                         currentDir = scanRoot,
@@ -3018,45 +3735,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 val api = requireApi()
-                // The Go core runs the scan; the page polls its status until
-                // running=false, throttling the progress updates it draws.
-                var status = withContext(Dispatchers.IO) { api.scanDuplicates(scanRoot) }
-                var lastEmit = 0L
-                while (status.running) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmit >= DEDUP_PROGRESS_MS) {
-                        lastEmit = now
-                        _ui.update { state ->
-                            state.copy(
-                                dedup = state.dedup.copy(
-                                    scannedDirs = status.progress.dirs,
-                                    scannedFiles = status.progress.files,
-                                    currentDir = status.progress.dir.ifBlank { state.dedup.currentDir },
-                                ),
-                            )
-                        }
-                    }
-                    delay(DEDUP_POLL_MS)
-                    status = withContext(Dispatchers.IO) { api.dedupStatus() }
-                }
-                val groups = status.groups.toDedupGroups()
-                val chosen = DedupModel.defaultSelection(groups)
-                _ui.update {
-                    it.copy(
-                        dedup = it.dedup.copy(
-                            scanning = false,
-                            loaded = true,
-                            groups = groups,
-                            chosen = chosen,
-                            skipped = status.skipped,
-                            failed = status.failed,
-                            truncated = status.truncated,
-                            scannedDirs = status.dirs,
-                            scannedFiles = status.files,
-                            currentDir = "",
-                        ),
-                    )
-                }
+                // The Go core runs the scan; poll its status until running=false,
+                // throttling the progress updates it draws.
+                val status = withContext(Dispatchers.IO) { api.scanDuplicates(scanRoot) }
+                followDedupScan(api, status)
             } catch (e: CancellationException) {
                 _ui.update { it.copy(dedup = it.dedup.copy(scanning = false, currentDir = "")) }
                 throw e
@@ -3177,14 +3859,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val result = withContext(Dispatchers.IO) {
                     requireApi().deleteDuplicates(chosenSnapshot.toList())
                 }
-                val groups = result.status.groups.toDedupGroups()
                 _ui.update { state ->
+                    val next = state.dedup.applyGoStatus(result.status)
                     state.copy(
-                        dedup = state.dedup.copy(
+                        dedup = next.copy(
                             busy = false,
-                            groups = groups,
                             scannedFiles = (state.dedup.scannedFiles - result.deleted).coerceAtLeast(0),
-                            chosen = DedupModel.defaultSelection(groups),
+                            chosen = DedupModel.defaultSelection(next.groups),
                         ),
                     )
                 }
@@ -3309,3 +3990,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private const val NETWORK_POLL_INTERVAL_MS = 10_000L
     }
 }
+
+/**
+ * The settings a queued `settingsWrites` snapshot is persisted as.
+ *
+ * While [booting], bootstrap has not published its reconciled launcher icon
+ * into [current] yet and its own writes pass the reconciled icon explicitly,
+ * so the snapshot keeps its own. After boot an older snapshot must keep the
+ * current [AppSettings.launcherIcon]: it may have been queued before
+ * [AppViewModel.setLauncherIcon] updated the UI, and saving its stale icon
+ * would undo a switch PackageManager already applied. The other fields keep the
+ * snapshot's values, exactly as before (the channel still serialises those
+ * edits).
+ */
+internal fun queuedSettingsForSave(
+    snapshot: AppSettings,
+    current: AppSettings,
+    booting: Boolean,
+): AppSettings = if (booting) snapshot else snapshot.copy(launcherIcon = current.launcherIcon)

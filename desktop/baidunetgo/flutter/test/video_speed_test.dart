@@ -86,6 +86,31 @@ void main() {
       );
     });
 
+    test('缓存速度与下载速度分开带标签显示', () {
+      expect(
+        bufferStatusText(
+          position: 0,
+          buffered: 50000,
+          duration: 100000,
+          bandwidth: 0,
+          cacheBandwidth: 8 * 1024 * 1024,
+          downloadBandwidth: 16 * 1024 * 1024,
+        ),
+        '正在缓冲 50% · 缓存速度 1.0 MB/s · 下载速度 2.0 MB/s',
+      );
+      expect(
+        videoSpeedSummary(
+          cacheBandwidth: 8 * 1024 * 1024,
+          downloadBandwidth: 16 * 1024 * 1024,
+        ),
+        '缓存速度 1.0 MB/s · 下载速度 2.0 MB/s',
+      );
+      expect(
+        videoSpeedSummary(cacheBandwidth: 0, downloadBandwidth: 0),
+        '',
+      );
+    });
+
     test('平台报相对缓冲量（小于 position）时按 position + ahead 换算', () {
       expect(
         bufferStatusText(
@@ -166,6 +191,29 @@ void main() {
   });
 
   group('VideoSpeedTracker', () {
+    test('同时给出缓冲增长折算的缓存速度与原生样本的下载速度', () {
+      final t = VideoSpeedTracker();
+      t.update(
+        bandwidth: 8 * 1024 * 1024,
+        buffered: 20000,
+        duration: 100000,
+        fileSize: 1000000,
+        nowMs: 1000,
+      );
+      t.update(
+        bandwidth: 8 * 1024 * 1024,
+        buffered: 40000,
+        duration: 100000,
+        fileSize: 1000000,
+        nowMs: 1500,
+      );
+      expect(t.downloadBandwidth, 8 * 1024 * 1024);
+      expect(t.cacheBandwidth, closeTo(3_200_000, 1000));
+      t.reset();
+      expect(t.cacheBandwidth, 0);
+      expect(t.downloadBandwidth, 0);
+    });
+
     test('原生带宽只在新样本/缓冲增长后的 2 秒内显示', () {
       final t = VideoSpeedTracker();
       int sample(int now) => t.update(
@@ -365,4 +413,116 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     store.dispose();
   });
+
+  for (final scale in const [1.3, 2.0]) {
+    testWidgets('320dp 窄屏、文字缩放 $scale 时顶栏与缓冲提示不溢出', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      PlatformBridge.debugIsAndroidOverride = true;
+      addTearDown(() => PlatformBridge.debugIsAndroidOverride = null);
+      bngTheme = BngTheme(
+        BngColors.dark(const Color(0xFF5B8DEF)),
+        AppThemeMode.dark,
+      );
+      const channel = MethodChannel('com.pengstem.baidunetgo/video/98');
+      final state = <String, dynamic>{
+        'position': 10000,
+        'duration': 100000,
+        'buffered': 20000,
+        'bandwidth': 8 * 1024 * 1024,
+        'playing': true,
+        'buffering': true,
+        'ended': false,
+        'error': '',
+        'errorCode': '',
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'state') return state;
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final store = AppStore()
+        ..status = const CoreStatus(phase: CorePhase.ready, version: 'test');
+      addTearDown(store.dispose);
+      final file = BngFile(
+        name: '在窄屏和大字号下仍然要能看清的影片文件名.mp4',
+        path: '/影片.mp4',
+        isDir: false,
+        size: 10 * 1024 * 1024,
+      );
+      const qualities = [
+        VideoQuality(
+          type: 'original',
+          label: '原画',
+          url: 'http://127.0.0.1:1/a.m3u8',
+        ),
+        VideoQuality(
+          type: 'M3U8_AUTO_1080',
+          label: '超清 1080P',
+          url: 'http://127.0.0.1:1/b.m3u8',
+        ),
+        VideoQuality(
+          type: 'M3U8_AUTO_720',
+          label: '高清 720P',
+          url: 'http://127.0.0.1:1/c.m3u8',
+        ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: bngTheme.toThemeData(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: child!,
+          ),
+          home: VideoPlayerPage(
+            store: store,
+            file: file,
+            qualities: qualities,
+            debugChannel: channel,
+          ),
+        ),
+      );
+      // 第一拍拿到原生下载速度；第二拍 buffered 增长后同时得到缓存速度。
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
+      state['buffered'] = 50000;
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      final speed = find.byKey(const ValueKey('video-topbar-speed'));
+      final banner = find.byKey(const ValueKey('video-buffering-banner'));
+      expect(speed, findsOneWidget);
+      expect(banner, findsOneWidget);
+      final speedText = tester.widget<Text>(speed).data ?? '';
+      expect(speedText, contains('缓存速度'));
+      expect(speedText, contains('下载速度'));
+      expect(find.textContaining('缓存速度'), findsWidgets);
+      expect(find.textContaining('下载速度'), findsWidgets);
+      final quality = find.byType(PopupMenuButton<int>);
+      expect(quality, findsOneWidget);
+      // 顶栏文件名和画质按钮都留在 320dp 屏幕内。
+      final filename = find.text(file.name);
+      expect(filename, findsOneWidget);
+      expect(tester.getSize(filename).width, greaterThan(0));
+      final qualityRect = tester.getRect(quality);
+      expect(qualityRect.left, greaterThanOrEqualTo(0));
+      expect(qualityRect.right, lessThanOrEqualTo(320));
+      final bannerRect = tester.getRect(banner);
+      expect(bannerRect.left, greaterThanOrEqualTo(0));
+      expect(bannerRect.right, lessThanOrEqualTo(320));
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }

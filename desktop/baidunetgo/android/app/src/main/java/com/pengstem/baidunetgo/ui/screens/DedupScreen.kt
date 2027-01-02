@@ -4,9 +4,11 @@ package com.pengstem.baidunetgo.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pengstem.baidunetgo.R
 import com.pengstem.baidunetgo.data.DedupGroup
+import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.AppUiState
 import com.pengstem.baidunetgo.ui.AppViewModel
@@ -55,6 +61,7 @@ import com.pengstem.baidunetgo.ui.components.ExpressiveButtonGroup
 import com.pengstem.baidunetgo.ui.components.TonalCard
 import com.pengstem.baidunetgo.ui.dedup.DedupModel
 import com.pengstem.baidunetgo.ui.icons.MageIcons
+import com.pengstem.baidunetgo.ui.isPreviewableName
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
 
 /** Expressive spring enter/placement/exit animation for a dedup row. */
@@ -78,13 +85,20 @@ fun DedupScreen(
     modifier: Modifier = Modifier,
 ) {
     val dedup = state.dedup
+    // Long-pressing a duplicate opens the same preview host 文件 uses, without
+    // changing the row's checkbox state. Unknown formats show a message dialog
+    // instead of navigating to 文件.
+    var previewTarget by remember { mutableStateOf<PreviewTarget?>(null) }
+    var previewVideo by remember { mutableStateOf<RemoteFile?>(null) }
+    var previewVideoPath by remember { mutableStateOf("") }
+    var unsupported by remember { mutableStateOf<RemoteFile?>(null) }
 
-    // Entering the tab starts the scan by itself, as the desktop page does; a
-    // scan in flight, a failed one or an existing result leaves it to the user.
+    // Entering the tab only loads the core's saved result (or an in-flight
+    // scan); it never starts a new netdisk scan by itself. The manual refresh
+    // button in the header is the only way to fetch a fresh result, so
+    // revisiting the page does not keep hitting the netdisk.
     LaunchedEffect(Unit) {
-        if (!dedup.loaded && !dedup.scanning && dedup.error == null) {
-            vm.startDedupScan(dedup.root)
-        }
+        vm.loadDedup()
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -139,16 +153,89 @@ fun DedupScreen(
                     val folders = if (dedup.view == 1) dedup.dirs else emptyList()
                     items(items = rows, key = { row -> rowKey(row, dedup, folders) }) { row ->
                         Box(modifier = dedupItemModifier()) {
-                            DedupRowView(row = row, dedup = dedup, folders = folders, vm = vm)
+                            DedupRowView(
+                                row = row,
+                                dedup = dedup,
+                                folders = folders,
+                                vm = vm,
+                                onPreview = { file ->
+                                    val entry = RemoteFile(
+                                        name = file.name,
+                                        isDir = false,
+                                        size = file.size,
+                                        fsId = file.fsId,
+                                        md5 = file.md5,
+                                        modified = file.modified,
+                                        path = file.path,
+                                    )
+                                    // Let FilePreviewHost ask Go whether the
+                                    // file is a video; every previewable format
+                                    // enters the shared flow and other formats
+                                    // show the download message instead.
+                                    if (isPreviewableName(entry.name)) {
+                                        previewTarget = PreviewTarget(entry, file.path)
+                                    } else {
+                                        unsupported = entry
+                                    }
+                                },
+                            )
                         }
                     }
                 }
             }
         }
 
-        if (dedup.loaded && dedup.groups.isNotEmpty()) {
+        if (dedup.loaded && dedup.groups.isNotEmpty() && !dedup.scanning) {
             DedupBar(dedup = dedup, vm = vm)
         }
+    }
+
+    previewTarget?.let { target ->
+        FilePreviewHost(
+            target = target,
+            onDismiss = { previewTarget = null },
+            onPlayVideo = { entry, path ->
+                previewTarget = null
+                previewVideo = entry
+                previewVideoPath = path
+            },
+            onShowDetails = { entry ->
+                previewTarget = null
+                unsupported = entry
+            },
+            onDownload = {
+                vm.downloadEntries(listOf(target.path))
+                previewTarget = null
+            },
+            onSaveText = { content ->
+                vm.saveTextFile(target.path, target.entry.name, content)
+            },
+        )
+    }
+
+    previewVideo?.let { entry ->
+        VideoPlayerDialog(
+            entry = entry,
+            path = previewVideoPath,
+            vm = vm,
+            onDismiss = { previewVideo = null },
+        )
+    }
+
+    unsupported?.let { entry ->
+        PreviewMessageDialog(
+            title = entry.name,
+            message = stringResource(R.string.files_open_after_download),
+            icon = MageIcons.ExclamationTriangle,
+            onDismiss = { unsupported = null },
+            primary = PreviewAction(
+                label = stringResource(R.string.files_download_action),
+                onClick = {
+                    vm.downloadEntries(listOf(entry.path))
+                    unsupported = null
+                },
+            ),
+        )
     }
 
     if (dedup.confirmDelete) {
@@ -205,6 +292,15 @@ private fun DedupHeader(dedup: DedupUi, vm: AppViewModel) {
                         Text(stringResource(R.string.dedup_cancel))
                     }
                 } else {
+                    if (dedup.cached) {
+                        Text(
+                            text = stringResource(R.string.dedup_cached_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
                     Button(
                         onClick = { vm.startDedupScan(dedup.root) },
                         enabled = !dedup.busy,
@@ -329,6 +425,7 @@ private fun DedupRowView(
     dedup: DedupUi,
     folders: List<DedupModel.Folder>,
     vm: AppViewModel,
+    onPreview: (com.pengstem.baidunetgo.data.DedupFile) -> Unit,
 ) {
     when (row.kind) {
         DedupModel.RowKind.GroupHeading -> {
@@ -355,6 +452,7 @@ private fun DedupRowView(
                 indented = row.dir >= 0,
                 note = note,
                 onToggle = { vm.toggleDedupFile(file.path) },
+                onPreview = { onPreview(file) },
             )
         }
     }
@@ -449,6 +547,7 @@ private fun FolderHeadingRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRow(
     name: String,
@@ -460,11 +559,15 @@ private fun FileRow(
     indented: Boolean,
     note: String?,
     onToggle: () -> Unit,
+    onPreview: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClick = onPreview,
+            )
             .padding(
                 start = if (indented) 26.dp else 10.dp,
                 end = 8.dp,

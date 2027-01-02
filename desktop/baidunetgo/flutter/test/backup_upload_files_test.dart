@@ -98,7 +98,7 @@ void main() {
     expect(tester.getSize(find.byType(TransfersScreen)).width, 430);
 
     // 标题里的 N 是真实数量，不是被截断后显示的条数。
-    expect(find.text('备份正在上传 2 个文件'), findsOneWidget);
+    expect(find.text('备份当前 2 个文件（上传中 2 · 比对中 0 · 已暂停 0）'), findsOneWidget);
     // 只显示文件名，`file` 里的路径段不出现。
     expect(find.text('IMG_20261125_074307.heic'), findsOneWidget);
     expect(find.text('VID_20261125_074307.mp4'), findsOneWidget);
@@ -166,7 +166,7 @@ void main() {
     await pumpTransfers(tester, store);
 
     // 标题用真实数量 12，显示 8 条，剩下 4 条折成一行。
-    expect(find.text('备份正在上传 12 个文件'), findsOneWidget);
+    expect(find.text('备份当前 12 个文件（上传中 12 · 比对中 0 · 已暂停 0）'), findsOneWidget);
     expect(find.text('还有 4 个文件'), findsOneWidget);
     expect(find.text('IMG_1007.jpg'), findsOneWidget);
     expect(find.text('IMG_1008.jpg'), findsNothing);

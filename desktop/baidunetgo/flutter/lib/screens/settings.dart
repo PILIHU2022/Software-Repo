@@ -1,6 +1,8 @@
 /// 设置页：账户、传输、外观、更新、备份概览、关于与退出。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/core_host.dart';
@@ -10,9 +12,170 @@ import '../design/tokens.dart';
 import '../design/pickers.dart';
 import '../design/widgets.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
   final AppStore store;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  AppStore get store => widget.store;
+
+  Timer? _tuneTimer;
+  _TuneInfo? _tune;
+  bool _tuneBusy = false;
+  String _tuneError = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (store.hasApi) {
+      _tuneBusy = true;
+      unawaited(_loadTune(initial: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _tuneTimer?.cancel();
+    super.dispose();
+  }
+
+  bool get _signedIn => store.hasApi && store.ready;
+
+  bool get _autoTuneOn {
+    final raw = store.settings.raw['auto_tune'];
+    if (raw == null) return _tune?.auto ?? false;
+    return asBool(raw, _tune?.auto ?? false);
+  }
+
+  _TuneInfo _parseTune(Object? raw) => _TuneInfo.fromJson(
+    raw is Map ? raw.cast<String, dynamic>() : const <String, dynamic>{},
+  );
+
+  String _tuneErrorText(Object error) {
+    final text = error.toString();
+    return text.startsWith('Exception: ')
+        ? text.substring('Exception: '.length)
+        : text;
+  }
+
+  Future<void> _loadTune({bool silent = false, bool initial = false}) async {
+    if (!store.hasApi) return;
+    if (!silent && !initial) {
+      setState(() {
+        _tuneBusy = true;
+        _tuneError = '';
+      });
+    }
+    try {
+      final raw = await store.api.get(
+        '/api/tune',
+        timeout: const Duration(seconds: 10),
+      );
+      if (!mounted) return;
+      final info = _parseTune(raw);
+      setState(() {
+        _tune = info;
+        _tuneError = '';
+        _tuneBusy = false;
+      });
+      if (info.running) {
+        _scheduleTunePoll();
+      } else {
+        _tuneTimer?.cancel();
+        _tuneTimer = null;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _tuneBusy = false;
+        if (!silent) _tuneError = _tuneErrorText(error);
+      });
+    }
+  }
+
+  void _scheduleTunePoll() {
+    _tuneTimer?.cancel();
+    if (!mounted) return;
+    _tuneTimer = Timer(const Duration(seconds: 1), _pollTune);
+  }
+
+  Future<void> _pollTune() async {
+    _tuneTimer = null;
+    if (!mounted || !store.hasApi) return;
+    await _loadTune(silent: true);
+    if (mounted && (_tune?.running ?? false)) _scheduleTunePoll();
+  }
+
+  Future<void> _startTune() async {
+    if (!_signedIn || _tuneBusy || (_tune?.running ?? false)) return;
+    setState(() {
+      _tuneBusy = true;
+      _tuneError = '';
+    });
+    try {
+      final raw = await store.api.post(
+        '/api/tune/start',
+        timeout: const Duration(seconds: 30),
+      );
+      if (!mounted) return;
+      final info = _parseTune(raw);
+      setState(() {
+        _tune = info;
+        _tuneBusy = false;
+      });
+      if (info.running) {
+        _scheduleTunePoll();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _tuneBusy = false;
+        _tuneError = _tuneErrorText(error);
+      });
+    }
+  }
+
+  Future<void> _cancelTune() async {
+    if (!store.hasApi || _tuneBusy) return;
+    setState(() {
+      _tuneBusy = true;
+      _tuneError = '';
+    });
+    try {
+      final raw = await store.api.post(
+        '/api/tune/cancel',
+        timeout: const Duration(seconds: 15),
+      );
+      if (!mounted) return;
+      final info = _parseTune(raw);
+      setState(() {
+        _tune = info;
+        _tuneBusy = false;
+      });
+      if (info.running) {
+        _scheduleTunePoll();
+      } else {
+        _tuneTimer?.cancel();
+        _tuneTimer = null;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _tuneBusy = false;
+        _tuneError = _tuneErrorText(error);
+      });
+    }
+  }
+
+  Future<void> _setAutoTune(bool enabled) async {
+    await store.patchSettings({'auto_tune': enabled});
+    if (!mounted) return;
+    if (store.hasApi) await _loadTune(silent: true);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -41,28 +204,28 @@ class SettingsScreen extends StatelessWidget {
                 store.settings.threads,
                 (v) => store.patchSettings({'threads': v}),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               _numberRow(
                 '同时下载数',
                 '一次跑几个下载任务，和上传分开算',
                 store.settings.parallelDown,
                 (v) => store.patchSettings({'parallel_download': v}),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               _numberRow(
                 '同时上传数',
                 '一次跑几个上传任务，下载再多也不占它的名额',
                 store.settings.parallelUp,
                 (v) => store.patchSettings({'parallel_upload': v}),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               _numberRow(
                 '上传连接数',
                 '单个文件同时开几个连接',
                 store.settings.upload,
                 (v) => store.patchSettings({'upload': v}),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               BngSettingRow(
                 title: '下载位置',
                 subtitle: !store.isAndroid
@@ -92,14 +255,14 @@ class SettingsScreen extends StatelessWidget {
                   }
                 },
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               _numberRow(
                 '下载限速',
                 'MB/s，0 表示不限速',
                 store.settings.downLimit,
                 (v) => store.patchSettings({'down_limit': v}),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               _numberRow(
                 '上传限速',
                 'MB/s，0 表示不限速',
@@ -123,21 +286,21 @@ class SettingsScreen extends StatelessWidget {
                   subtitle: _networkText(),
                   icon: Icons.network_check_rounded,
                 ),
-                const Divider(height: 1),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
                 _switchRow(
                   '流量下播放最低画质',
                   '移动流量打开视频时从最低画质开始；Wi-Fi 仍是原画',
                   store.settings.lowestOnCellular,
                   (v) => store.patchSettings({'lowest_on_cellular': v}),
                 ),
-                const Divider(height: 1),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
                 _switchRow(
                   '流量下不自动备份',
                   '只跳过自动备份，手动「立即备份」照常',
                   store.settings.wifiOnly,
                   (v) => store.patchSettings({'wifi_only': v}),
                 ),
-                const Divider(height: 1),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
                 _switchRow(
                   '省电模式下不自动备份',
                   '省电模式只跳过自动备份，不影响画质',
@@ -161,7 +324,7 @@ class SettingsScreen extends StatelessWidget {
                 icon: Icons.palette_rounded,
                 trailing: _themeChoice(context),
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               BngSettingRow(
                 title: '强调色',
                 subtitle: store.settings.accentColor.isEmpty
@@ -212,7 +375,7 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: store.status.version,
                 icon: Icons.info_outline_rounded,
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               BngSettingRow(
                 title: '更新地址',
                 subtitle: store.settings.updateUrl.isEmpty
@@ -223,7 +386,7 @@ class SettingsScreen extends StatelessWidget {
                 onTap: () => _editUpdateUrl(context),
               ),
               if (store.updateInfo != null) ...[
-                const Divider(height: 1),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
                 Padding(
                   padding: const EdgeInsets.all(BngSpace.lg),
                   child: Column(
@@ -284,6 +447,23 @@ class SettingsScreen extends StatelessWidget {
                     '不会卸载，登录状态、设置与传输记录都保留。',
                     style: BngType.tiny.copyWith(color: c.muted),
                   ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    BngSpace.lg,
+                    0,
+                    BngSpace.lg,
+                    BngSpace.md,
+                  ),
+                  child: Text(
+                    PlatformBridge.isLinux
+                        ? 'Linux 应用内更新会同时替换程序与运行库文件，重启后生效；'
+                            '若安装在系统目录没有写权限，会提示手动覆盖。'
+                        : 'Windows 更新包为便携 zip：下载后点「更新应用」在文件夹中定位，'
+                            '退出应用并解压覆盖到原安装目录即可，登录状态与设置保留。',
+                    style: BngType.tiny.copyWith(color: c.muted),
+                  ),
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -316,6 +496,13 @@ class SettingsScreen extends StatelessWidget {
                         busy: store.updateBusy,
                         onPressed: () => _installUpdate(context),
                       ),
+                    if (!store.isAndroid && store.updateFile.isNotEmpty)
+                      BngButton(
+                        '更新应用',
+                        icon: Icons.system_update_alt_rounded,
+                        busy: store.updateBusy,
+                        onPressed: store.installDesktopUpdate,
+                      ),
                   ],
                 ),
               ),
@@ -343,6 +530,53 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: BngSpace.lg),
+        if (!store.isAndroid) ...[
+          _section('桌面快捷键'),
+          Padding(
+            padding: const EdgeInsets.only(left: 6, bottom: BngSpace.sm),
+            child: Text(
+              'macOS 上可将 Ctrl 换成 ⌘',
+              style: BngType.tiny.copyWith(color: c.muted),
+            ),
+          ),
+          BngCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _shortcutRow(
+                  '剪切 / 复制 / 粘贴',
+                  'Ctrl+C · Ctrl+X · Ctrl+V',
+                ),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                _shortcutRow(
+                  '复制路径 / 打开剪贴板分享',
+                  'Ctrl+Shift+C · Ctrl+Shift+V',
+                ),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                _shortcutRow(
+                  '全选 / 新建文件夹 / 刷新',
+                  'Ctrl+A · Ctrl+Shift+N · F5 / Ctrl+R',
+                ),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                _shortcutRow(
+                  '下载 / 详情 / 视图',
+                  'Ctrl+D · Ctrl+I · Ctrl+1 / Ctrl+2',
+                ),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                _shortcutRow(
+                  '重命名 / 删除 / 打开',
+                  'F2 · Delete/Backspace · Enter',
+                ),
+                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                _shortcutRow(
+                  '搜索 / 返回上级 / 取消选择',
+                  'Ctrl+F · Alt+↑ / Ctrl+↑ · Esc',
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: BngSpace.lg),
+        ],
         _section('备份'),
         BngCard(
           padding: EdgeInsets.zero,
@@ -366,7 +600,7 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: 'Flutter 界面 + Go 无头核心 · 社区修复版',
                 icon: Icons.cloud_rounded,
               ),
-              const Divider(height: 1),
+              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
               BngSettingRow(
                 title: '开源许可',
                 subtitle: 'GPL-3.0-only · 与上游作者无关',
@@ -391,6 +625,18 @@ class SettingsScreen extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: BngSpace.lg),
+        _section('自动优化传输'),
+        _AutoTuneCard(
+          tune: _tune,
+          signedIn: _signedIn,
+          autoOn: _autoTuneOn,
+          busy: _tuneBusy,
+          clientError: _tuneError,
+          onAutoChanged: _setAutoTune,
+          onStart: _startTune,
+          onCancel: _cancelTune,
         ),
         const SizedBox(height: BngSpace.lg),
         Center(
@@ -465,6 +711,28 @@ class SettingsScreen extends StatelessWidget {
     child: Text(
       text,
       style: BngType.bodyStrong.copyWith(color: c.muted, fontSize: 13),
+    ),
+  );
+
+  Widget _shortcutRow(String title, String keys) => Padding(
+    padding: const EdgeInsets.symmetric(
+      horizontal: BngSpace.lg,
+      vertical: BngSpace.md,
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(title, style: BngType.body.copyWith(color: c.text)),
+        ),
+        const SizedBox(width: BngSpace.sm),
+        Flexible(
+          child: Text(
+            keys,
+            textAlign: TextAlign.end,
+            style: BngType.small.copyWith(color: c.muted),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -747,5 +1015,331 @@ class SettingsScreen extends StatelessWidget {
     if (goSettings == true) {
       await PlatformBridge.openInstallPermission();
     }
+  }
+}
+
+class _TuneConfigInfo {
+  final int threads;
+  final int parallel;
+  final int upload;
+  final int block;
+  final int ahead;
+  final List<String> hosts;
+
+  const _TuneConfigInfo({
+    this.threads = 0,
+    this.parallel = 0,
+    this.upload = 0,
+    this.block = 0,
+    this.ahead = 0,
+    this.hosts = const [],
+  });
+
+  factory _TuneConfigInfo.fromJson(Map<String, dynamic> j) {
+    final rawHosts = j['hosts'];
+    return _TuneConfigInfo(
+      threads: asInt(j['threads']),
+      parallel: asInt(j['parallel']),
+      upload: asInt(j['upload']),
+      block: asInt(j['block']),
+      ahead: asInt(j['ahead']),
+      hosts: rawHosts is List
+          ? rawHosts
+                .map((e) => e.toString())
+                .where((e) => e.isNotEmpty)
+                .toList(growable: false)
+          : const <String>[],
+    );
+  }
+}
+
+class _TuneInfo {
+  final bool running;
+  final String stage;
+  final String error;
+  final bool auto;
+  final bool measured;
+  final _TuneConfigInfo config;
+  final String bestHost;
+  final double speed;
+  final String measuredAt;
+
+  const _TuneInfo({
+    this.running = false,
+    this.stage = '',
+    this.error = '',
+    this.auto = false,
+    this.measured = false,
+    this.config = const _TuneConfigInfo(),
+    this.bestHost = '',
+    this.speed = 0,
+    this.measuredAt = '',
+  });
+
+  factory _TuneInfo.fromJson(Map<String, dynamic> j) {
+    final rawConfig = j['config'];
+    final config = rawConfig is Map
+        ? _TuneConfigInfo.fromJson(rawConfig.cast<String, dynamic>())
+        : const _TuneConfigInfo();
+    var at = asString(j['finished_at']);
+    final record = j['record'];
+    if (record is Map) {
+      final result = record['result'];
+      if (result is Map) {
+        final measuredAt = asString(result['at']);
+        if (measuredAt.isNotEmpty) at = measuredAt;
+      }
+    }
+    return _TuneInfo(
+      running: asBool(j['running']),
+      stage: asString(j['stage']),
+      error: asString(j['error']),
+      auto: asBool(j['auto']),
+      measured: asBool(j['measured']),
+      config: config,
+      bestHost: asString(j['best_host']),
+      speed: asDouble(j['speed']),
+      measuredAt: at,
+    );
+  }
+}
+
+String _formatTuneTime(String value) {
+  if (value.trim().isEmpty) return '';
+  final time = DateTime.tryParse(value)?.toLocal();
+  if (time == null) return value;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(time.month)}-${two(time.day)} '
+      '${two(time.hour)}:${two(time.minute)}';
+}
+
+class _AutoTuneCard extends StatelessWidget {
+  const _AutoTuneCard({
+    required this.tune,
+    required this.signedIn,
+    required this.autoOn,
+    required this.busy,
+    required this.clientError,
+    required this.onAutoChanged,
+    required this.onStart,
+    required this.onCancel,
+  });
+
+  final _TuneInfo? tune;
+  final bool signedIn;
+  final bool autoOn;
+  final bool busy;
+  final String clientError;
+  final ValueChanged<bool> onAutoChanged;
+  final VoidCallback onStart;
+  final VoidCallback onCancel;
+
+  String _summary() {
+    if (!signedIn) {
+      return '登录后可测速；测速结果会自动应用到下载、上传、预览和流式播放';
+    }
+    final current = tune;
+    if (current?.running ?? false) {
+      final stage = current?.stage.trim() ?? '';
+      return '正在测速：${stage.isEmpty ? '准备中' : stage}';
+    }
+    if (clientError.isNotEmpty) return '测速失败：$clientError';
+    if (current == null) {
+      return '尚未测速；测速会选出最快下载线路并自动应用';
+    }
+    final backendError = current.error.trim();
+    if (backendError.isNotEmpty) return '上次测速失败：$backendError';
+    if (current.measured) {
+      final speed = formatSpeedText(current.speed);
+      final at = _formatTuneTime(current.measuredAt);
+      final host = current.bestHost.trim();
+      if (host.isNotEmpty) {
+        return at.isEmpty
+            ? '最快节点 $host · 约 $speed'
+            : '最快节点 $host · 约 $speed · $at';
+      }
+      return at.isEmpty ? '上次测速约 $speed' : '上次测速约 $speed · $at';
+    }
+    return '尚未测速；测速会选出最快下载线路并自动应用';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = tune;
+    final running = current?.running ?? false;
+    final measured = current?.measured ?? false;
+    final config = current?.config;
+    final backendError = current?.error.trim() ?? '';
+    final summary = _summary();
+    final failed =
+        signedIn &&
+        !running &&
+        (clientError.isNotEmpty || backendError.isNotEmpty);
+    final summaryColor = failed
+        ? c.danger
+        : (signedIn ? c.text : c.muted);
+    final configText = config != null && config.threads > 0
+        ? '当前生效：每个文件 ${config.threads} 个连接 · '
+              '同时 ${config.parallel} 个文件 · '
+              '上传 ${config.upload} 连接 · '
+              '请求块 ${formatBytesText(config.block)} · '
+              '预读 ${config.ahead}'
+        : null;
+    final canStart = signedIn && !running && !busy;
+    return BngCard(
+      padding: const EdgeInsets.all(BngSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '自动模式',
+                      style: BngType.bodyStrong.copyWith(color: c.text),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '测速后按实测结果自动选择下载线路、每个文件的连接数和预读；'
+                      '关闭时使用下方手动连接数',
+                      style: BngType.tiny.copyWith(color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: BngSpace.md),
+              _BngSwitch(
+                key: const ValueKey('auto-tune-switch'),
+                value: autoOn,
+                onChanged: onAutoChanged,
+              ),
+            ],
+          ),
+          const SizedBox(height: BngSpace.md),
+          if (running)
+            Row(
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    summary,
+                    style: BngType.small.copyWith(color: c.text),
+                  ),
+                ),
+              ],
+            )
+          else
+            Text(
+              summary,
+              style: BngType.small.copyWith(color: summaryColor),
+            ),
+          if (configText != null) ...[
+            const SizedBox(height: BngSpace.sm),
+            Text(
+              configText,
+              style: BngType.tiny.copyWith(color: c.muted),
+            ),
+          ],
+          if (config != null && config.hosts.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '下载线路：${config.hosts.join(' → ')}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: BngType.tiny.copyWith(color: c.muted),
+            ),
+          ],
+          if (current != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              autoOn
+                  ? '自动优化已开启，连接数来自最近一次测速'
+                  : '手动连接数生效；测速仍会采用实测的线路、块大小与预读',
+              style: BngType.tiny.copyWith(color: c.muted),
+            ),
+          ],
+          const SizedBox(height: BngSpace.md),
+          Wrap(
+            spacing: BngSpace.sm,
+            runSpacing: BngSpace.sm,
+            children: [
+              BngButton(
+                running ? '测速中…' : (measured ? '重新测速' : '开始测速'),
+                icon: running ? null : Icons.speed_rounded,
+                busy: busy,
+                onPressed: canStart ? onStart : null,
+              ),
+              if (running)
+                BngButton(
+                  '取消测速',
+                  filled: false,
+                  danger: true,
+                  icon: Icons.stop_rounded,
+                  onPressed: busy ? null : onCancel,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BngSwitch extends StatelessWidget {
+  const _BngSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      toggled: value,
+      label: '自动优化传输开关',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(!value),
+        child: AnimatedContainer(
+          duration: BngMotion.fade,
+          curve: BngMotion.curve,
+          width: 46,
+          height: 28,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: value ? c.accent : c.surfaceHigher,
+            borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+            border: Border.all(color: value ? c.accent : c.outline),
+          ),
+        child: AnimatedAlign(
+          duration: BngMotion.panel,
+          curve: BngMotion.curveDecelerate,
+          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+          child: AnimatedContainer(
+              duration: BngMotion.fade,
+              curve: BngMotion.curve,
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                color: value ? c.onAccent : c.muted,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

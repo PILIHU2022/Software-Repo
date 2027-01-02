@@ -27,6 +27,46 @@ void main() {
     final f = BngFile.fromJson({'name': '照片', 'path': '/照片', 'isDir': true});
     expect(f.kind, 'folder');
     expect(f.isImage, isFalse);
+    expect(f.isPreviewable, isFalse);
+  });
+
+  test('可预览格式与 Go 预览分类一致', () {
+    for (final name in [
+      'a.md',
+      'a.txt',
+      'a.jpg',
+      'a.wmv',
+      'a.mp3',
+      'a.pdf',
+      'a.svg',
+    ]) {
+      expect(isPreviewableName(name), isTrue, reason: name);
+    }
+    for (final name in [
+      'a.zip',
+      'a.rar',
+      'a.exe',
+      'a.apk',
+      'a.3gp',
+      'README',
+    ]) {
+      expect(isPreviewableName(name), isFalse, reason: name);
+    }
+    // 目录即使名字带文本扩展名也不能预览。
+    final dir = BngFile.fromJson({
+      'name': 'a.txt',
+      'path': '/a.txt',
+      'isDir': true,
+    });
+    expect(dir.isPreviewable, isFalse);
+    expect(
+      BngFile(name: 'a.txt', path: '/a.txt', isDir: false, size: 0).isPreviewable,
+      isTrue,
+    );
+    expect(
+      BngFile(name: 'a.zip', path: '/a.zip', isDir: false, size: 0).isPreviewable,
+      isFalse,
+    );
   });
 
   test('状态与配额', () {

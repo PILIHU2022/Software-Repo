@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,8 +14,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.pengstem.baidunetgo.MainActivity
 import com.pengstem.baidunetgo.R
+import com.pengstem.baidunetgo.data.LauncherIcons
 import com.pengstem.baidunetgo.data.RunKind
 import com.pengstem.baidunetgo.data.RunSnapshot
 import com.pengstem.baidunetgo.data.TransferRecord
@@ -46,6 +47,25 @@ object BackupNotifications {
             enableVibration(false)
         }
         manager.createNotificationChannel(channel)
+    }
+
+    /**
+     * Removes stale notifications from earlier versions (posted with a
+     * different icon or with the right-hand largeIcon). Ordinary result
+     * notifications survive `adb install -r`, so on startup we clear the
+     * result notification; whenever the launcher icon changes we also clear
+     * the progress ones — a running backup immediately reposts its progress
+     * notification with the new icon from ACTION_ICON_CHANGED.
+     */
+    fun clearStaleNotifications(context: Context, includeProgress: Boolean) {
+        runCatching {
+            val manager = NotificationManagerCompat.from(context)
+            manager.cancel(RESULT_NOTIFICATION_ID)
+            if (includeProgress) {
+                manager.cancel(PROGRESS_NOTIFICATION_ID)
+                manager.cancel(AUTO_NOTIFICATION_ID)
+            }
+        }
     }
 
     fun progress(context: Context, snapshot: RunSnapshot): Notification {
@@ -84,23 +104,33 @@ object BackupNotifications {
         title: String,
         cancelable: Boolean,
     ): Notification {
+        // snapshot.percent is the run's overall progress (0..1), not the
+        // current file's, so the bar tracks the whole backup.
         val percent = (snapshot.percent * 100).toInt().coerceIn(0, 100)
-        // During the walk / conflict phase there is no current file yet: show
-        // the folder/album (or the run's title) instead of a blank suffix.
-        val current = snapshot.file.substringAfterLast('/').take(48)
-            .ifBlank { snapshot.label.ifBlank { title } }
-        val text = context.getString(
-            R.string.notify_running,
-            percent,
-            current,
-        )
+        val album = snapshot.kind == RunKind.Album
+        val fileName = snapshot.file.substringAfterLast('/').take(48)
+        // Albums are backed up one after another; the shade must not flicker
+        // through album names. Keep the fixed 相册备份 title with no subtitle
+        // and show the current file only (or 正在准备… while there is none).
+        val text = if (album) {
+            if (fileName.isBlank()) {
+                context.getString(R.string.notify_preparing)
+            } else {
+                context.getString(R.string.notify_running, percent, fileName)
+            }
+        } else {
+            // During the walk / conflict phase there is no current file yet:
+            // show the folder (or the run's title) instead of a blank suffix.
+            val current = fileName.ifBlank { snapshot.label.ifBlank { title } }
+            context.getString(R.string.notify_running, percent, current)
+        }
         val summary = context.getString(
             R.string.transfer_summary,
             snapshot.uploaded,
             snapshot.skipped,
             snapshot.failed,
         )
-        val builder = base(context, title, snapshot.label)
+        val builder = base(context, title, if (album) null else snapshot.label)
             .setContentText(text)
             .setSubText(summary)
             .setProgress(100, percent, false)
@@ -110,7 +140,7 @@ object BackupNotifications {
             .setContentIntent(openAppIntent(context))
         if (cancelable) {
             builder.addAction(
-                R.drawable.ic_stat_backup,
+                R.drawable.ic_stat_cancel,
                 context.getString(R.string.notify_cancel),
                 cancelIntent(context),
             )
@@ -211,22 +241,54 @@ object BackupNotifications {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
-        context,
-        REQUEST_OPEN,
-        Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        },
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
+    /**
+     * Launch the currently enabled launcher alias (rather than MainActivity
+     * directly) so an Android 12+ cold-start splash triggered from the
+     * notification also reads the chosen alias's icon.
+     */
+    private fun openAppIntent(context: Context): PendingIntent {
+        val target = ComponentName(context, LauncherIcons.active(context).alias)
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_OPEN,
+            Intent(Intent.ACTION_MAIN).apply {
+                component = target
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
-    private fun base(context: Context, title: String, subTitle: String?): NotificationCompat.Builder =
-        NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_backup)
-            .setContentTitle(if (subTitle.isNullOrBlank()) title else "$title · $subTitle")
+    /**
+     * Everything a notification needs to wear the icon picked in 启动图标: the
+     * monochrome status-bar glyph and its accent colour. [LauncherIcons.active]
+     * reads the enabled alias from the package manager, so the service and
+     * WorkManager's worker use the same choice as the home screen even after a
+     * process restart.
+     *
+     * On domestic ColorOS/RealmeUI, OplusNotificationFixHelper rewrites a local
+     * notification's smallIcon to <application android:icon> whenever the app
+     * declares an application-level icon. The manifest deliberately leaves
+     * android:icon off <application> (each launcher alias and MainActivity set
+     * their own), so the chosen smallIcon below survives in the shade's left
+     * slot and in the status bar, and we omit largeIcon so the chosen art is
+     * not pushed to a separate right-hand large icon.
+     */
+    private fun base(context: Context, title: String, subTitle: String?): NotificationCompat.Builder {
+        val icon = LauncherIcons.active(context)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(icon.statusIconRes)
+            .setColor(ContextCompat.getColor(context, icon.notificationColorRes))
+            // Album runs keep a fixed title, so a subTitle equal to the title is
+            // not duplicated; an empty one adds no separator either.
+            .setContentTitle(
+                if (subTitle.isNullOrBlank() || subTitle == title) title else "$title · $subTitle",
+            )
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+    }
 
     private fun titleFor(kind: RunKind): Int = when (kind) {
         RunKind.Folder -> R.string.notify_title_folder

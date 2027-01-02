@@ -12,13 +12,13 @@ The app's interface icons are from **Mage Icons** (`https://mageicons.com/`), an
 
 ## What is bundled
 
-61 icons are converted to Android vector drawables in `app/src/main/res/drawable/mage_<name>.xml` and exposed through `com.pengstem.baidunetgo.ui.icons.MageIcons`. Only the icons the UI draws are included. The original SVG files are not shipped; the conversion is mechanical:
+61 icons are converted from upstream SVGs into Android vector drawables in `app/src/main/res/drawable/mage_<name>.xml` and exposed through `com.pengstem.baidunetgo.ui.icons.MageIcons`, plus one app-composed derivative `MageIcons.ZoomOut` (`mage_zoom_out.xml`, the `Search.svg` lens and handle with a minus bar added inside the lens, used for zoom out alongside `MageIcons.Plus` for zoom in). Only the icons the UI draws are included. The original SVG files are not shipped; the conversion is mechanical:
 
 - each `<path>` keeps its `d`, `stroke-width`, `stroke-linecap` and `stroke-linejoin` unchanged; `stroke-color` is black and the runtime `Icon` tint recolours it;
 - `<rect>` (only `Layout Grid`) is expanded to an equivalent rounded-rectangle path;
 - `stroke-miterlimit`, when present upstream, is preserved.
 
-No icon was redrawn, simplified, stretched or synthesised.
+For the 61 verbatim conversions listed below, no icon was redrawn, simplified, stretched or synthesised. The single derived glyph `MageIcons.ZoomOut` is documented separately below.
 
 ## Icons and source files
 
@@ -86,6 +86,11 @@ No icon was redrawn, simplified, stretched or synthesised.
 | `MageIcons.Video` | `Video.svg` | [svg/stroke/Video.svg](https://github.com/Mage-Icons/mage-icons/blob/eef3df3c9690256e0c4a2170c335c83f004e236c/svg/stroke/Video.svg) | `9c2ef58666f4c425366f53d7fe352a015aa096fe83f64b1a782dab1350f9ce1b` |
 | `MageIcons.Wifi` | `Wifi.svg` | [svg/stroke/Wifi.svg](https://github.com/Mage-Icons/mage-icons/blob/eef3df3c9690256e0c4a2170c335c83f004e236c/svg/stroke/Wifi.svg) | `646c41495d932cd27caf65b34480d21f162869785e5dfe47bc72112ae3f9b10b` |
 
+Derivative icon (not a verbatim upstream file, so no upstream file hash applies):
+
+| App name | Derived from | Source (at the pinned commit) | Note |
+| --- | --- | --- | --- |
+| `MageIcons.ZoomOut` | `Search.svg` | [svg/stroke/Search.svg](https://github.com/Mage-Icons/mage-icons/blob/eef3df3c9690256e0c4a2170c335c83f004e236c/svg/stroke/Search.svg) | Keeps both `Search.svg` `<path>`s unchanged and adds one horizontal minus `<path>` (`M7.5 10.8H14`, same 1.5 px round stroke) inside the lens. |
 
 ## Licence summary
 

@@ -126,6 +126,7 @@ internal fun FileConflictPolicyDialog(
     val title = when (pending.kind) {
         FileTransferKind.Move -> stringResource(R.string.files_conflict_title_move)
         FileTransferKind.Copy -> stringResource(R.string.files_conflict_title_copy)
+        FileTransferKind.Upload -> stringResource(R.string.files_conflict_title_upload)
     }
     ExpressiveDialog(
         onDismissRequest = onDismiss,

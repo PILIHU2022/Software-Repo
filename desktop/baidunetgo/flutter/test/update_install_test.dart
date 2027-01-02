@@ -101,8 +101,24 @@ void main() {
     await tester.pump();
 
     expect(find.text('安装更新'), findsNothing);
+    expect(find.text('更新应用'), findsOneWidget);
     expect(find.textContaining('不会卸载'), findsNothing);
     expect(find.text('检查更新'), findsOneWidget);
+    store.dispose();
+  });
+
+  testWidgets('桌面端下载更新包后可通过「更新应用」触发平台更新逻辑', (tester) async {
+    useTallScreen(tester);
+    PlatformBridge.debugIsAndroidOverride = false;
+    final store = _DesktopUpdateStore(
+      updateFile: '/tmp/BaiduNetGo-1.0.0.tar.gz',
+    );
+    await tester.pumpWidget(wrap(store));
+    await tester.pump();
+
+    await tester.tap(find.text('更新应用'));
+    await tester.pump();
+    expect(store.desktopInstallCalls, 1);
     store.dispose();
   });
 
@@ -136,4 +152,18 @@ void main() {
     expect(calls.map((c) => c.method), contains('openInstallPermission'));
     store.dispose();
   });
+}
+
+class _DesktopUpdateStore extends AppStore {
+  _DesktopUpdateStore({required String updateFile}) {
+    status = const CoreStatus(phase: CorePhase.ready, version: '0.9.1');
+    this.updateFile = updateFile;
+  }
+
+  int desktopInstallCalls = 0;
+
+  @override
+  Future<void> installDesktopUpdate() async {
+    desktopInstallCalls++;
+  }
 }

@@ -5,7 +5,7 @@
 #
 # The desktop and Android targets have separate versions now:
 #
-#   desktop (Linux Flutter, Windows MyGo):
+#   desktop (Linux and Windows Flutter):
 #     desktop_version = MAJOR.MINOR.PATCH.REVISION        (four segments)
 #     e.g. 0.16.1 / 17 -> 0.16.1.17
 #
@@ -24,17 +24,17 @@
 # It drives the real scripts in `--version-only` mode inside a throw-away tree,
 # so the assertions are about the shipped code, not a copy of the formula:
 #
-#   scripts/build-baidunetgo-mygo.sh      Windows desktop, 4 segments
-#   scripts/build-baidunetgo-flutter.sh   Linux desktop with --linux-only, 4
-#                                         segments; Flutter Android default, 5
-#                                         segments
-#   scripts/build-baidunetgo-kotlin.sh    Kotlin Android, 5 segments
+#   scripts/build-baidunetgo-flutter.sh --linux-only     Linux desktop, 4 segments
+#   scripts/build-baidunetgo-flutter.sh --windows-only   Windows desktop, 4 segments
+#   scripts/build-baidunetgo-flutter.sh                  Flutter Android, 5 segments
+#   scripts/build-baidunetgo-kotlin.sh                   Kotlin Android, 5 segments
 #
 # What is checked:
-#   - the desktop scripts produce VERSION.REVISION (4 segments) and follow
-#     revision and patch bumps; the Flutter Linux build rejects the published
-#     desktop floor; neither desktop mode needs a build sequence (CI without
-#     BNG_BUILD_NUMBER works);
+#   - both desktop modes of the Flutter script produce VERSION.REVISION
+#     (4 segments) and follow revision and patch bumps; the Flutter Linux and
+#     Windows builds reject the published desktop floor; neither desktop mode
+#     needs a build sequence (CI without BNG_BUILD_NUMBER works); --linux-only
+#     and --windows-only cannot be combined;
 #   - the Android scripts agree on the 5-segment versionName and versionCode:
 #     same source built three times gives 161170001 < 161170002 < 161170003;
 #     a revision bump (17 -> 18) beats every sequence of the old one; a patch
@@ -52,10 +52,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MYGO="build-baidunetgo-mygo.sh"
 FLUTTER="build-baidunetgo-flutter.sh"
 KOTLIN="build-baidunetgo-kotlin.sh"
-for name in "$MYGO" "$FLUTTER" "$KOTLIN"; do
+for name in "$FLUTTER" "$KOTLIN"; do
     [[ -f "$ROOT/scripts/$name" ]] || { echo "not found: $ROOT/scripts/$name" >&2; exit 1; }
 done
 
@@ -101,9 +100,8 @@ expect_rejected() { # expect_rejected <what> <output> <rc> <needle>
 }
 
 # make_tree <dir> <script> <VERSION> <REVISION>: a fake complete-source tree
-# the scripts can run in. --version-only needs VERSION/REVISION (and for MyGo
-# its main.go/mygo.json existence checks), not the Flutter, Android or Go
-# build trees.
+# the scripts can run in. --version-only needs only VERSION/REVISION, not the
+# Flutter, Android or Go build trees.
 make_tree() {
     local dir="$1" script="$2" version="$3" revision="$4"
     rm -rf "$dir"
@@ -112,8 +110,6 @@ make_tree() {
     chmod +x "$dir/scripts/$script"
     printf '%s\n' "$version" >"$dir/desktop/baidunetgo/VERSION"
     printf '%s\n' "$revision" >"$dir/desktop/baidunetgo/REVISION"
-    : >"$dir/desktop/baidunetgo/main.go"
-    printf '{"name":"BaiduNetGo","version":"0.0.0"}\n' >"$dir/desktop/baidunetgo/mygo.json"
 }
 
 # run_ver <tree> <script> [ENV=VAL ...] -- [ARGS...]: run the script in
@@ -132,8 +128,7 @@ run_ver() {
         shift
     fi
     args=("$@")
-    local -a cmd=(env -u GITHUB_ACTIONS -u BNG_BUILD_NUMBER -u BNG_BUILD_SEQ_STATE \
-        -u BAIDUNETGO_MYGO_VERSION)
+    local -a cmd=(env -u GITHUB_ACTIONS -u BNG_BUILD_NUMBER -u BNG_BUILD_SEQ_STATE)
     if (( ${#envs[@]} )); then
         cmd+=("${envs[@]}")
     fi
@@ -147,43 +142,51 @@ run_ver() {
 # --- Desktop: 4 segments (VERSION.REVISION) ---------------------------------
 
 echo "======================================================================"
-echo "==> Desktop 4-segment version (Windows MyGo)"
-TREE="$TMP_ROOT/mygo"
-make_tree "$TREE" "$MYGO" 0.16.1 17
+echo "==> Desktop 4-segment version (Flutter Windows --windows-only)"
+TREE="$TMP_ROOT/flutter-windows"
+make_tree "$TREE" "$FLUTTER" 0.16.1 17
 
-out="$(run_ver "$TREE" "$MYGO" -- --version-only)"
-expect_eq "mygo desktop version" "0.16.1.17" "$(field "$out" VERSION)"
-expect_eq "mygo version_source" "0.16.1" "$(field "$out" VERSION_SOURCE)"
-expect_eq "mygo revision" "17" "$(field "$out" REVISION)"
+out="$(run_ver "$TREE" "$FLUTTER" -- --windows-only --version-only)"
+expect_eq "windows desktop version" "0.16.1.17" "$(field "$out" desktop_version)"
+expect_eq "windows version_source" "0.16.1" "$(field "$out" version_source)"
+expect_eq "windows revision" "17" "$(field "$out" revision)"
+expect_eq "windows has no Android version_code" "" "$(field "$out" version_code)"
+expect_eq "windows has no Android version_name" "" "$(field "$out" version_name)"
 
-make_tree "$TREE" "$MYGO" 0.16.1 18
-out="$(run_ver "$TREE" "$MYGO" -- --version-only)"
-expect_eq "mygo revision bump" "0.16.1.18" "$(field "$out" VERSION)"
+make_tree "$TREE" "$FLUTTER" 0.16.1 18
+out="$(run_ver "$TREE" "$FLUTTER" -- --windows-only --version-only)"
+expect_eq "windows revision bump" "0.16.1.18" "$(field "$out" desktop_version)"
 
-make_tree "$TREE" "$MYGO" 0.16.2 0
-out="$(run_ver "$TREE" "$MYGO" -- --version-only)"
-expect_eq "mygo patch bump" "0.16.2.0" "$(field "$out" VERSION)"
+make_tree "$TREE" "$FLUTTER" 0.16.2 0
+out="$(run_ver "$TREE" "$FLUTTER" -- --windows-only --version-only)"
+expect_eq "windows patch bump" "0.16.2.0" "$(field "$out" desktop_version)"
 
-make_tree "$TREE" "$MYGO" 0.16.1 17
-out="$(run_ver "$TREE" "$MYGO" GITHUB_ACTIONS=true -- --version-only)"
-expect_eq "mygo needs no build number in CI" "0.16.1.17" "$(field "$out" VERSION)"
+make_tree "$TREE" "$FLUTTER" 0.16.1 17
+out="$(run_ver "$TREE" "$FLUTTER" GITHUB_ACTIONS=true -- --windows-only --version-only)"
+expect_eq "windows needs no build number in CI" "0.16.1.17" "$(field "$out" desktop_version)"
 
-echo "==> Desktop published floor (MyGo)"
-make_tree "$TREE" "$MYGO" 0.10.0 96
+echo "==> Desktop published floor (Windows)"
+make_tree "$TREE" "$FLUTTER" 0.10.0 96
 rc=0
-out="$(run_ver "$TREE" "$MYGO" -- --version-only)" || rc=$?
-expect_rejected "mygo 0.10.0.96 (below desktop 0.10.0.97)" "$out" "$rc" \
+out="$(run_ver "$TREE" "$FLUTTER" -- --windows-only --version-only)" || rc=$?
+expect_rejected "windows 0.10.0.96 (below desktop 0.10.0.97)" "$out" "$rc" \
     "not greater than the last published desktop version"
 
-make_tree "$TREE" "$MYGO" 0.10.0 97
+make_tree "$TREE" "$FLUTTER" 0.10.0 97
 rc=0
-out="$(run_ver "$TREE" "$MYGO" -- --version-only)" || rc=$?
-expect_rejected "mygo 0.10.0.97 (equal to published desktop)" "$out" "$rc" \
+out="$(run_ver "$TREE" "$FLUTTER" -- --windows-only --version-only)" || rc=$?
+expect_rejected "windows 0.10.0.97 (equal to published desktop)" "$out" "$rc" \
     "not greater than the last published desktop version"
 
-make_tree "$TREE" "$MYGO" 0.10.0 98
-out="$(run_ver "$TREE" "$MYGO" -- --version-only)"
-expect_eq "mygo 0.10.0.98 accepted" "0.10.0.98" "$(field "$out" VERSION)"
+make_tree "$TREE" "$FLUTTER" 0.10.0 98
+out="$(run_ver "$TREE" "$FLUTTER" -- --windows-only --version-only)"
+expect_eq "windows 0.10.0.98 accepted" "0.10.0.98" "$(field "$out" desktop_version)"
+
+echo "==> --linux-only and --windows-only are mutually exclusive"
+make_tree "$TREE" "$FLUTTER" 0.16.1 17
+rc=0
+out="$(run_ver "$TREE" "$FLUTTER" -- --linux-only --windows-only --version-only)" || rc=$?
+expect_rejected "--linux-only with --windows-only" "$out" "$rc" "cannot be combined"
 
 echo "======================================================================"
 echo "==> Desktop 4-segment version (Flutter Linux --linux-only)"

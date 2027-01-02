@@ -18,7 +18,7 @@ import (
 // ErrNoSession is what Load returns when nothing was saved.
 var ErrNoSession = errors.New("auth: no saved session")
 
-// Keyring holds small secrets, as mygo.Secrets does.
+// Keyring holds small secrets in an OS credential store when one is provided.
 type Keyring interface {
 	Get(key string) ([]byte, error)
 	Set(key string, value []byte) error

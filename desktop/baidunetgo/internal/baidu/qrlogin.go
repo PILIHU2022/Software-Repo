@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/netproxy"
+	"github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/netproxy"
 )
 
 // QRState is where a QR login is.

@@ -115,9 +115,13 @@ class GoSettingsStoreTest {
         val next = AppSettings(
             dest = "/新备份",
             albumDest = "/新相册",
+            albumDestOverrides = mapOf(42L to "/新相册/旧照片"),
+            albumEncryptOverrides = mapOf(42L to true),
             autoFolder = true,
             autoAlbum = false,
             intervalMinutes = 360,
+            backupParallel = 6,
+            backupThreads = 8,
             folderEncrypt = true,
             albumEncrypt = false,
             folders = listOf(FolderEntry(uri = "content://tree/a", name = "相机", dir = "/新备份/照片")),
@@ -151,6 +155,15 @@ class GoSettingsStoreTest {
         assertNotNull(backup["album_dest"])
         assertNotNull(backup["folders"])
         assertEquals("keep me", backup["future_backup"]!!.jsonPrimitive.content)
+        // 备份并发数 / 备份线程数 travel through the same GET/merge/PATCH
+        // save as the rest of the settings, under backup.parallel/threads.
+        assertEquals("6", backup["parallel"]!!.jsonPrimitive.content)
+        assertEquals("8", backup["threads"]!!.jsonPrimitive.content)
+        assertEquals(
+            mapOf(42L to "/新相册/旧照片"),
+            SettingsMapper.decode(written).albumDestOverrides,
+        )
+        assertEquals(mapOf(42L to true), SettingsMapper.decode(written).albumEncryptOverrides)
 
         // Unknown keys are not just kept, the new Kotlin values are there too:
         // decoding what was written gives back exactly the saved settings, and
@@ -207,4 +220,82 @@ class GoSettingsStoreTest {
         val unavailable = GoSettingsStore(null as com.pengstem.baidunetgo.goapi.BngApi?)
         assertNull(unavailable.hasExplicitLauncherIcon())
     }
+
+    @Test
+    fun readSnapshotReturnsExplicitSvipInSingleRead() = runBlocking {
+        val transport = FakeTransport(parse("""{"launcher_icon":"svip","theme":"dark"}"""))
+        val snapshot = GoSettingsStore(transport).readSnapshot()
+
+        assertTrue(snapshot.readSucceeded)
+        assertTrue(snapshot.hasLauncherIconKey)
+        assertEquals("svip", snapshot.launcherIconValue)
+        assertTrue(snapshot.launcherIconValid)
+        assertEquals(LauncherIcon.Svip, snapshot.settings.launcherIcon)
+        assertEquals(LauncherIcon.Svip, snapshot.explicitLauncherIcon)
+        assertEquals(1, transport.reads)
+    }
+
+    @Test
+    fun readSnapshotDistinguishesMissingLauncherIconKey() = runBlocking {
+        val transport = FakeTransport(parse("""{"theme":"dark"}"""))
+        val snapshot = GoSettingsStore(transport).readSnapshot()
+
+        assertTrue(snapshot.readSucceeded)
+        assertFalse(snapshot.hasLauncherIconKey)
+        assertNull(snapshot.launcherIconValue)
+        assertFalse(snapshot.launcherIconValid)
+        assertNull(snapshot.explicitLauncherIcon)
+        assertEquals(1, transport.reads)
+    }
+
+    @Test
+    fun readSnapshotRecognisesIntlAndNewYearAliases() = runBlocking {
+        val intlTransport = FakeTransport(parse("""{"launcher_icon":"intl"}"""))
+        val intl = GoSettingsStore(intlTransport).readSnapshot()
+        assertTrue(intl.readSucceeded)
+        assertTrue(intl.hasLauncherIconKey)
+        assertTrue(intl.launcherIconValid)
+        assertEquals(LauncherIcon.International, intl.settings.launcherIcon)
+        assertEquals(LauncherIcon.International, intl.explicitLauncherIcon)
+        assertEquals(1, intlTransport.reads)
+
+        val newYearTransport = FakeTransport(parse("""{"launcher_icon":"new_year"}"""))
+        val newYear = GoSettingsStore(newYearTransport).readSnapshot()
+        assertTrue(newYear.readSucceeded)
+        assertTrue(newYear.hasLauncherIconKey)
+        assertTrue(newYear.launcherIconValid)
+        assertEquals(LauncherIcon.NewYear, newYear.settings.launcherIcon)
+        assertEquals(LauncherIcon.NewYear, newYear.explicitLauncherIcon)
+        assertEquals(1, newYearTransport.reads)
+    }
+
+    @Test
+    fun readSnapshotMarksUnknownLauncherIconInvalidRatherThanClassic() = runBlocking {
+        val transport = FakeTransport(parse("""{"launcher_icon":"weird"}"""))
+        val snapshot = GoSettingsStore(transport).readSnapshot()
+
+        assertTrue(snapshot.readSucceeded)
+        assertTrue(snapshot.hasLauncherIconKey)
+        assertEquals("weird", snapshot.launcherIconValue)
+        assertFalse(snapshot.launcherIconValid)
+        assertNull(snapshot.explicitLauncherIcon)
+        // decode() still falls back to Classic for compatibility, but the
+        // snapshot tells callers not to apply it to PackageManager.
+        assertEquals(LauncherIcon.Classic, snapshot.settings.launcherIcon)
+        assertEquals(1, transport.reads)
+    }
+
+    @Test
+    fun readSnapshotReportsReadFailure() = runBlocking {
+        val transport = FakeTransport(failRead = true)
+        val snapshot = GoSettingsStore(transport).readSnapshot()
+
+        assertFalse(snapshot.readSucceeded)
+        assertFalse(snapshot.hasLauncherIconKey)
+        assertFalse(snapshot.launcherIconValid)
+        assertNull(snapshot.explicitLauncherIcon)
+        assertEquals(AppSettings(), snapshot.settings)
+        assertEquals(1, transport.reads)
+    }
+
 }

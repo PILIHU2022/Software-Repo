@@ -24,7 +24,10 @@ AppStore makeStore() {
 }
 
 Widget wrap(Widget child) {
-  bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
+  bngTheme = BngTheme(
+    BngColors.dark(const Color(0xFF5B8DEF)),
+    AppThemeMode.dark,
+  );
   return MaterialApp(theme: bngTheme.toThemeData(), home: child);
 }
 
@@ -70,8 +73,7 @@ void main() {
             body: Center(
               child: TextButton(
                 onPressed: () => Navigator.of(context).push(
-                  ImageViewerPage.route(
-                      store: store, file: _file, info: _info),
+                  ImageViewerPage.route(store: store, file: _file, info: _info),
                 ),
                 child: const Text('打开图片'),
               ),
@@ -99,8 +101,7 @@ void main() {
       size: 4096,
       mtime: 1700000000,
     );
-    const info =
-        PreviewInfo(kind: 'image', url: 'http://127.0.0.1:9/x.heic');
+    const info = PreviewInfo(kind: 'image', url: 'http://127.0.0.1:9/x.heic');
     await tester.pumpWidget(
       wrap(ImageViewerPage(store: store, file: file, info: info)),
     );
@@ -109,10 +110,7 @@ void main() {
     // 测试环境的 HttpClient 对网络图片返回 400，正好落到 errorBuilder。
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('图片载入失败'), findsOneWidget);
-    expect(
-      find.textContaining('该格式可能无法在应用内解码（HEIC）'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('该格式可能无法在应用内解码（HEIC）'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
@@ -175,6 +173,154 @@ void main() {
     expect(find.text('照片.jpg'), findsWidgets);
     expect(find.byType(SelectableText), findsWidgets);
 
+    store.dispose();
+  });
+
+  testWidgets('顶部缩放胶囊：放大、缩小、百分比复位与边界禁用', (tester) async {
+    final store = makeStore();
+    await tester.pumpWidget(
+      wrap(ImageViewerPage(store: store, file: _file, info: _info)),
+    );
+    await tester.pump();
+
+    double scale() => tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+
+    expect(find.text('100%'), findsOneWidget);
+    IconButton zoomOutButton() => tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.remove_rounded),
+    );
+    expect(zoomOutButton().onPressed, isNull, reason: '1× 时缩小按钮应禁用');
+
+    await tester.tap(find.byTooltip('放大'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(scale(), closeTo(1.25, 0.01));
+    expect(find.text('125%'), findsOneWidget);
+    expect(zoomOutButton().onPressed, isNotNull);
+
+    await tester.tap(find.byTooltip('缩小'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(scale(), closeTo(1.0, 0.01));
+    expect(zoomOutButton().onPressed, isNull);
+
+    await tester.tap(find.byTooltip('放大'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(scale(), closeTo(1.25, 0.01));
+
+    await tester.tap(find.byTooltip('重置缩放'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(scale(), closeTo(1.0, 0.01));
+    expect(find.text('100%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    store.dispose();
+  });
+
+  testWidgets('双击缩放按对数尺度平滑过渡而非瞬跳', (tester) async {
+    final store = makeStore();
+    await tester.pumpWidget(
+      wrap(ImageViewerPage(store: store, file: _file, info: _info)),
+    );
+    await tester.pump();
+
+    double scale() => tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+
+    const spot = Offset(120, 300);
+    await tester.tapAt(spot);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(spot);
+    await tester.pump();
+    // 动画时长 240ms；60ms 处曲线进度未到终点，倍数应介于 1× 和 2.5× 之间。
+    await tester.pump(const Duration(milliseconds: 60));
+    final midScale = scale();
+    expect(midScale, greaterThan(1.05));
+    expect(midScale, lessThan(2.45));
+
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(scale(), closeTo(2.5, 0.01));
+
+    await tester.tapAt(spot);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(spot);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(scale(), closeTo(1.0, 0.01));
+    expect(tester.takeException(), isNull);
+
+    store.dispose();
+  });
+
+  testWidgets('单击图片隐藏与恢复工具栏（带过渡动画）', (tester) async {
+    final store = makeStore();
+    await tester.pumpWidget(
+      wrap(ImageViewerPage(store: store, file: _file, info: _info)),
+    );
+    await tester.pump();
+
+    bool chromeIgnoring() {
+      final finder = find.byKey(const ValueKey('image-viewer-bottom-chrome'));
+      return tester.widget<IgnorePointer>(finder).ignoring;
+    }
+
+    expect(chromeIgnoring(), isFalse);
+
+    // 与 onDoubleTap 共存时 onTap 在 kDoubleTapTimeout(300ms) 后触发。
+    await tester.tapAt(const Offset(24, 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(chromeIgnoring(), isTrue);
+
+    await tester.tapAt(const Offset(24, 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(chromeIgnoring(), isFalse);
+    expect(find.text('移动'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    store.dispose();
+  });
+
+  testWidgets('系统移除动画开启时双击立即到位且不做过渡缩放', (tester) async {
+    final store = makeStore();
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: ImageViewerPage(store: store, file: _file, info: _info),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    double scale() => tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+
+    const spot = Offset(120, 300);
+    await tester.tapAt(spot);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(spot);
+    await tester.pump();
+    expect(scale(), closeTo(2.5, 0.01));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 50));
     store.dispose();
   });
 }

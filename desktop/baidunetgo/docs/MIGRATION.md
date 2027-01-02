@@ -1,8 +1,9 @@
 # BaiduNetGo 迁移记录
 
 2026-12：BaiduNetGo 从“`pengstem/baidunetgo` 上游补丁队列”迁移为本仓库内的完整源码项目。
-当前迁移方向（用户已确认）：Android 最终为 Kotlin + Jetpack Compose Material 3 Expressive +
-Go 核心；Flutter 保留 Linux 桌面与功能对等参照；Windows 桌面保持 Go/MyGo。
+当前迁移方向（2027-01 用户指令更新）：Android 为 Kotlin + Jetpack Compose Material 3 Expressive +
+Go 核心；桌面端（Linux 与 Windows）统一用 Flutter 界面渲染并移除 MyGo，允许把 Android
+Compose 的页面功能迁移到 Flutter，但布局改为桌面宽屏/多栏布局。
 
 ## 架构
 
@@ -15,12 +16,19 @@ Go 核心；Flutter 保留 Linux 桌面与功能对等参照；Windows 桌面保
   https://mageicons.com/）资源 drawable（`android/app/src/main/res/drawable/mage_*.xml`，
   `ui/icons/MageIcons.kt`），许可与逐图标来源在 `android/app/src/main/assets/licenses/mage-icons/`。
   平台能力（WorkManager、前台服务、通知、Keystore、SAF、MediaStore、Media3、启动图标）保留。
-- **Flutter**：`flutter/` 保留 Linux 桌面（`flutter/linux/`）与 Android 功能对等参照
-  （`flutter/android/`）。Flutter Android 源码暂留作参照，但 CI 不再构建；迁移完成后再移除。
-- **Windows 桌面**：保持 Go/MyGo（`app/`、`main.go`、`mygo.json`、`resources/`、
-  `tools/release`、`tools/appicon`），由 `scripts/build-baidunetgo-mygo.sh` 构建。
+- **Flutter**：`flutter/` 为 Linux（`flutter/linux/`）与 Windows（`flutter/windows/`）桌面
+  界面，并保留 Android 功能对等参照（`flutter/android/`，CI 不构建）。工具箱页面与文件类型
+  筛选、新建文本文件、自动优化测速等能力从 Android 端功能设计迁移而来，布局采用宽屏侧栏、
+  多列网格和主从面板。
+- **Windows 桌面**：Flutter 桌面（`baidunetgo.exe` + `bngcore.dll`），由
+  `scripts/build-baidunetgo-flutter.sh --windows-only` 在 Windows 构建机上打包为
+  `BaiduNetGo-<version>-windows-amd64.zip`。原 MyGo 入口（`app/`、`main.go`、`mygo.json`、
+  `capture.go`、`selftest.go`、`automation.go`、`tools/release` 与
+  `scripts/build-baidunetgo-mygo.sh`）已删除，`go.mod` 移除 `egoist/mygo` 依赖，
+  `go.sum` 同步清理 `egoist/mygo` 校验和，并移除仅由旧 MyGo `main.go` 引用的
+  `internal/fontconfig` 包，核心网络代理由 `internal/netproxy` 提供。
 - **Go 核心**：`internal/service` + `internal/webapi`，只监听本机，提供 HTTP/JSON + SSE。
-  `cmd/bngcorelib` 编译为 `libbngcore.so`，Flutter 通过 dart:ffi、Kotlin 通过薄 JNI 加载；
+  `cmd/bngcorelib` 编译为 `libbngcore.so`（Linux/Android）或 `bngcore.dll`（Windows），Flutter 通过 dart:ffi、Kotlin 通过薄 JNI 加载；
   `cmd/bngcore` 可独立运行，用于调试和脚本调用。`Config.Background` 会关闭核心自己的备份
   定时器，由 Android WorkManager/前台服务驱动；`BngStart`/`nativeStart` 与
   `BngStop`/`nativeStop` 使用引用计数，`/api/backup/run` 的 `background` 请求受网络/省电
@@ -31,7 +39,7 @@ Go 核心；Flutter 保留 Linux 桌面与功能对等参照；Windows 桌面保
   baidupcs，fake 网盘补齐 PCS 端点；语义变化与风险见下。
 - **构建**：仓库根 `scripts/` 与 `.github/workflows/baidunetgo.yml` 负责构建、签名、打包和
   发布：Linux 桌面 `build-baidunetgo-flutter.sh --linux-only`，Windows 桌面
-  `build-baidunetgo-mygo.sh`，Android `build-baidunetgo-kotlin.sh`；本目录 `tools/` 提供
+  `build-baidunetgo-flutter.sh --windows-only`，Android `build-baidunetgo-kotlin.sh`；本目录 `tools/` 提供
   单独构建 Go 核心的脚本。旧 `build-baidunetgo.sh`、`build-baidunetgo-android.sh`、
   `build-baidunetgo-arch.sh` 已删除。CI 不构建 Flutter Android。
 
@@ -40,7 +48,7 @@ Go 核心；Flutter 保留 Linux 桌面与功能对等参照；Windows 桌面保
 - 组合作品按 **GPL-3.0** 分发，见 [`LICENSE`](../LICENSE)。
 - 上游 BaiduNetGo（`pengstem/baidunetgo`）采用 Apache-2.0，版权归 pengstem。
 - BaiduPCS-Go（`qjfoidnh/BaiduPCS-Go`）采用 Apache-2.0；其依赖 `baidu-tools` 与 `Baidu-Login` 采用 GPL-3.0，Go 核心链接了它们，因此整个组合作品按 GPL-3.0 分发。
-- MyGo（MIT）、Lucide icons（ISC）、Mage Icons（https://mageicons.com/，Apache-2.0；Kotlin Android 客户端界面图标，61 个，来源与许可在 `android/app/src/main/assets/licenses/mage-icons/`）、Flutter/Dart（BSD-3-Clause）、package:ffi（BSD-3-Clause）等第三方声明见 [`NOTICE`](../NOTICE)。
+- Mage Icons（https://mageicons.com/，Apache-2.0；Kotlin Android 客户端界面图标，61 个，来源与许可在 `android/app/src/main/assets/licenses/mage-icons/`）、Flutter/Dart（BSD-3-Clause）、package:ffi（BSD-3-Clause）等第三方声明见 [`NOTICE`](../NOTICE)。
 
 ## 迁移阶段
 
@@ -69,15 +77,14 @@ Go 核心；Flutter 保留 Linux 桌面与功能对等参照；Windows 桌面保
 ## 遗留与待办
 
 - **回归验证**：2026-12-26 最终验证（Kotlin APK `0.16.1.17.6`–`.9`，最终安装 `0.16.1.17.9`，`versionCode=161170009`）：
-  `go vet`/`go test ./internal/... ./cmd/...`/`go build ./...`、`flutter test`（203 项）、Kotlin `:app:testDebugUnitTest`（162 项，0 失败，1 跳过）、版本脚本（75 项）与桌面/Android feed 脚本（5/4 项）、Linux Flutter / Windows MyGo / Kotlin APK 构建均通过；Kotlin 静态检查与 XML/JSON 校验通过。
+  `go vet`/`go test ./internal/... ./cmd/...`/`go build ./...`、`flutter test`（203 项）、Kotlin `:app:testDebugUnitTest`（162 项，0 失败，1 跳过）、版本脚本（75 项）与桌面/Android feed 脚本（5/4 项）、Flutter Linux / Kotlin APK 构建均通过（历史记录）；Kotlin 静态检查与 XML/JSON 校验通过。
   OnePlus PJF110（Android 15，无线 ADB）真机用真实账号合计覆盖：文件浏览/搜索、上传文件夹、预览（文本/图片缩放/PDF 两页/音频播放）、重命名、下载、复制到根目录、移到回收站、还原、创建分享（自动生成 4 位提取码并拼入链接）、打开分享链接并显示内容、取消分享、传输页、备份/查重页加载、设置页与关于/帮助安全文案；未执行完整备份运行、保存到网盘（转存）、离线下载任务与应用内 APK 更新，也未做自动化真机 UI 端到端测试。
   验证中发现并修复：创建分享时百度拒绝空提取码（`pwd length param error`）→ 空密码自动生成 4 位提取码并拼入返回链接，`OpenShare` 兼容 `?pwd=`；分享列表把 `expiredTime` 当绝对时间导致到期日错误并误标“已失效”→ 按剩余秒数换算并识别 `expiredType=-1`；关于/登录/帮助页的 Keystore 文案改为 Go `session.enc` + JSON 实际实现；清理设置页两处编译警告。
   已知限制：彻底删除回收站测试项被百度安全验证拦截（errno 132），测试文件夹与测试图片留在回收站待手动清理；从“更多”还原后文件页需手动刷新（Flutter 的 `restoreRecycle` 也只重读回收站）；分享列表“复制链接”不带提取码（创建弹窗链接带提取码，Flutter 列表同样只复制短链）。
 - **Flutter Android 参照**：源码暂留用于功能对等参考，CI 不构建；迁移完成后移除。
 - **旧数据不迁移**：旧 Kotlin 的 `*.json.enc`（settings/session/passphrase/pgp-keys 等）不迁移，用户接受升级后重新登录/重设；旧 `settings.json.enc` 已不再读写，文件与 Keystore alias 暂留作回退参考。Go 数据文件 `session.enc`、`settings.json`、`backup-state.json`、`transfers.json` 必须兼容当前 Flutter APK。
 - **协议语义风险**：文件操作改为同步（不再等待异步任务，批量部分失败未解析）；Search 单次请求、无分页且只返回文件（无目录）；List 走 `/api/list`，可能缺缩略图/分类；Quota 数值可能与 web 不同；真实账号已在真机验证浏览/列表/回收站/查重，以及上传、重命名、下载、复制、删除、还原、创建/取消分享等写入类操作；完整备份运行、转存、离线下载任务与应用内 APK 更新尚未 live 验证。仍自研 Web API：User/LoginInfo、视频清晰度、扫码登录、分享打开与转存、Fetch/ProbeUpload、流式传输等（上传与下载直链由 baidupcs/pcsport 适配；以源码实际为准）。
-- **MyGo/Windows**：Windows 桌面保持 MyGo，`app/`、`main.go`、`mygo.json`、`resources/`、`tools/release`、`tools/appicon` 已恢复，Windows 构建恢复。
-- **Windows MyGo 自更新未配置**：`mygo.json` 不启用 `updates`，Windows 端「检查更新…」（`main.go` 的 `mygo/plugins/updater`）不可用，不会获取上游签名版本；Windows 更新需手动下载 Release 或 feed 的 `windows-amd64` zip。若需自更新，发布流程必须产出 MyGo 签名归档与 manifest，并配置 `MYGO_UPDATER_PRIVATE_KEY`、`updates.publicKey`、`updates.tagPrefix`（Release tag 与资产名也需符合 MyGo updater 约定），超出当前静态范围。
+- **Windows / MyGo 退役**：桌面端已由 MyGo 统一替换为 Flutter 渲染；旧 MyGo 自更新器随 `mygo.json` 和 `main.go` 一并移除，不再连接上游签名更新源。Windows 更新统一走桌面 `update.json` feed 的 `windows-amd64` zip：应用内下载后由用户解压覆盖安装目录。
 - **Go module path**：已改为 `github.com/PILIHU2022/Software-Repo/desktop/baidunetgo`（Go 导入与 `-X` 路径同步）；Android applicationId 仍保留 `com.pengstem.baidunetgo`，避免破坏覆盖升级。Kotlin 关于页的 `settings_github_url` 指向 BaiduPCS-Go（`https://github.com/qjfoidnh/BaiduPCS-Go`），`settings_patch_note` 与 `settings_build_base_desc` 声明基于 BaiduPCS-Go（Apache-2.0）并写明 GPL-3.0，不再声称是上游补丁版；版本号与 Build 号分两行显示（`VersionTag`），避免在窄处折行。
 - **更新 feed 暂为旧队列发布内容**：`desktop/baidunetgo/update.json`（桌面 `0.10.0.97`）与 `fdroid/baidunetgo/update.json`（Android `100097055`）仍是迁移前最后一次发布的版本与「含 97 个补丁 / 基于上游 3a45260」的说明；下一次 CI 发布由 `scripts/baidunetgo-feed.py`、`scripts/baidunetgo-android-feed.py` 依据构建信息重新生成并提交，不要手工改写成新版本号。旧版本号低于当前 `VERSION.REVISION`（`0.16.1.17`），不影响应用内「已是最新」的判断。
-- **文档**：`docs/development.md` 已更新为当前 Flutter/MyGo/Kotlin + Go 核心的开发/发版说明；`docs/course/` 是历史课程材料，保留作历史参考。
+- **文档**：`docs/development.md` 已更新为当前 Flutter 桌面 / Kotlin Android + Go 核心的开发/发版说明；`docs/course/` 是历史课程材料，保留作历史参考。

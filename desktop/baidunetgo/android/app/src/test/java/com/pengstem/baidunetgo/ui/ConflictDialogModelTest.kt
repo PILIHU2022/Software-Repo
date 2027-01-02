@@ -3,7 +3,9 @@ package com.pengstem.baidunetgo.ui
 import com.pengstem.baidunetgo.data.BackupConflict
 import com.pengstem.baidunetgo.data.ConflictAction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -78,17 +80,63 @@ class ConflictDialogModelTest {
     }
 
     @Test
-    fun rowLabelsNameTheFileAndShortenTheHash() {
+    fun rowLabelsNameTheFileAndKeepTheFullHash() {
         val nested = conflict("2024/旅行/照片.jpg")
         assertEquals("照片.jpg", ConflictDialogModel.fileName(nested))
         // Nested files get a path line; a top-level file must not repeat its name.
         assertEquals("2024/旅行/照片.jpg", ConflictDialogModel.subtitle(nested))
         assertNull(ConflictDialogModel.subtitle(conflict("说明.txt")))
-        assertEquals("abcdef012345", ConflictDialogModel.md5Prefix(nested.localMd5))
-        assertEquals("—", ConflictDialogModel.md5Prefix(""))
-        assertEquals("—", ConflictDialogModel.md5Prefix("   "))
+        // The dialog shows the complete checksum, never a prefix: two different
+        // hashes that share their first 12 characters must not look identical.
+        assertEquals("abcdef0123456789abcdef0123456789", ConflictDialogModel.md5Label(nested.localMd5))
+        assertEquals(
+            "0123456789abcdef0123456789abcdef",
+            ConflictDialogModel.md5Label("  0123456789abcdef0123456789abcdef  "),
+        )
+        assertNull("a missing hash is shown as 未提供 by the dialog", ConflictDialogModel.md5Label(""))
+        assertNull(ConflictDialogModel.md5Label("   "))
         // Sizes go through the shared byte formatter; unknown ones read "—".
         assertEquals(AppFormat.bytes(3_000_000), ConflictDialogModel.sizeLabel(3_000_000))
         assertEquals("—", ConflictDialogModel.sizeLabel(-1))
+    }
+
+    @Test
+    fun sameMd5IgnoresCaseAndSpacesButNotEncryptionOrMissingHashes() {
+        val base = conflict("a.jpg")
+        // Same content: the two hashes only differ in case / surrounding spaces.
+        assertTrue(ConflictDialogModel.isSameMd5(base))
+        assertTrue(
+            ConflictDialogModel.isSameMd5(
+                base.copy(remoteMd5 = "ABCDEF0123456789ABCDEF0123456789"),
+            ),
+        )
+        assertTrue(
+            ConflictDialogModel.isSameMd5(
+                base.copy(remoteMd5 = "  abcdef0123456789abcdef0123456789  "),
+            ),
+        )
+        assertTrue(
+            ConflictDialogModel.isSameMd5(
+                base.copy(
+                    localMd5 = " ABCDEF0123456789ABCDEF0123456789 ",
+                    remoteMd5 = "abcdef0123456789abcdef0123456789",
+                ),
+            ),
+        )
+        // A real content difference is a different hash.
+        assertFalse(
+            ConflictDialogModel.isSameMd5(
+                base.copy(remoteMd5 = "abcdef0123456789abcdef0123456788"),
+            ),
+        )
+        // Encrypted runs compare the plaintext's MD5 with the .gpg ciphertext's,
+        // so equal-looking hashes there are not a content match either.
+        assertFalse(ConflictDialogModel.isSameMd5(base.copy(encrypted = true)))
+        // Missing hashes cannot prove the content is the same (a cloud copy may
+        // not report one, and a local hash can be absent).
+        assertFalse(ConflictDialogModel.isSameMd5(base.copy(localMd5 = "")))
+        assertFalse(ConflictDialogModel.isSameMd5(base.copy(localMd5 = "   ")))
+        assertFalse(ConflictDialogModel.isSameMd5(base.copy(remoteMd5 = "")))
+        assertFalse(ConflictDialogModel.isSameMd5(base.copy(remoteMd5 = "   ")))
     }
 }

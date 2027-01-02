@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../design/pickers.dart';
+import '../design/motion.dart';
 import '../design/tokens.dart';
 import '../design/widgets.dart';
 
@@ -239,10 +240,14 @@ class _ShareOpenPageState extends State<ShareOpenPage> {
           child: files.isEmpty
               ? const BngEmptyState(
                   icon: Icons.folder_open_rounded, title: '这个分享是空的')
-              : ListView.builder(
+              : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(
                       BngSpace.lg, 0, BngSpace.lg, 100),
                   itemCount: files.length,
+                  separatorBuilder: (_, __) => const BngListDivider(
+                    indent: 68,
+                    endIndent: 16,
+                  ),
                   itemBuilder: (context, i) {
                     final f = files[i];
                     final checked = _chosen.contains(f.path);

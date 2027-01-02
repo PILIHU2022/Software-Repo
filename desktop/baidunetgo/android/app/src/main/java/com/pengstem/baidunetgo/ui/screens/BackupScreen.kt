@@ -60,6 +60,7 @@ import com.pengstem.baidunetgo.ui.components.DestDialog
 import com.pengstem.baidunetgo.ui.components.EmptyState
 import com.pengstem.baidunetgo.ui.components.EncryptScopeDialog
 import com.pengstem.baidunetgo.ui.components.EncryptScopeItem
+import com.pengstem.baidunetgo.ui.components.ExpressiveDialog
 import com.pengstem.baidunetgo.ui.components.IntervalDialog
 import com.pengstem.baidunetgo.ui.components.LastResultCard
 import com.pengstem.baidunetgo.ui.components.PassphraseDialog
@@ -68,6 +69,7 @@ import com.pengstem.baidunetgo.ui.components.RunProgressCard
 import com.pengstem.baidunetgo.ui.components.SegmentedActionRow
 import com.pengstem.baidunetgo.ui.components.SegmentedChoiceRow
 import com.pengstem.baidunetgo.ui.components.SegmentedGroup
+import com.pengstem.baidunetgo.ui.components.SegmentedRadioGroup
 import com.pengstem.baidunetgo.ui.components.SegmentedSwitchRow
 import com.pengstem.baidunetgo.ui.components.SignerDialog
 import com.pengstem.baidunetgo.ui.components.TonalCard
@@ -79,6 +81,15 @@ import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
 internal fun autoBlockedTextRes(reason: String): Int =
     if (reason == "power-save") R.string.backup_auto_blocked_power_save
     else R.string.backup_auto_blocked_mobile
+
+/**
+ * 备份并发数 choices: how many files the run compares and uploads at once.
+ * Go accepts 1..16; the page offers the useful steps instead of a 16-row list.
+ */
+private val BACKUP_PARALLEL_OPTIONS = listOf(1, 2, 4, 6, 8, 12, 16)
+
+/** 备份线程数 choices: how many connections one file upload opens. */
+private val BACKUP_THREADS_OPTIONS = listOf(1, 2, 4, 8, 12, 16)
 
 /** Expressive spring enter/placement/exit animation for a backup folder row. */
 private fun LazyItemScope.backupItemModifier(): Modifier = Modifier.animateItem(
@@ -105,6 +116,8 @@ fun BackupScreen(
     val context = LocalContext.current
     var showDestDialog by rememberSaveable { mutableStateOf(false) }
     var showIntervalDialog by rememberSaveable { mutableStateOf(false) }
+    var showParallelDialog by rememberSaveable { mutableStateOf(false) }
+    var showThreadsDialog by rememberSaveable { mutableStateOf(false) }
     var showPassphraseDialog by rememberSaveable { mutableStateOf(false) }
     var showScopeDialog by rememberSaveable { mutableStateOf(false) }
     var showRecipientsDialog by rememberSaveable { mutableStateOf(false) }
@@ -188,6 +201,30 @@ fun BackupScreen(
                             leading = MageIcons.Clock,
                             value = intervalLabel(settings.intervalMinutes),
                             onClick = { showIntervalDialog = true },
+                        )
+                    }
+                    item(key = "backup-parallel") {
+                        SegmentedActionRow(
+                            title = stringResource(R.string.backup_parallel),
+                            description = stringResource(R.string.backup_parallel_desc),
+                            leading = MageIcons.Exchange,
+                            value = stringResource(
+                                R.string.backup_parallel_value,
+                                settings.backupParallel,
+                            ),
+                            onClick = { showParallelDialog = true },
+                        )
+                    }
+                    item(key = "backup-threads") {
+                        SegmentedActionRow(
+                            title = stringResource(R.string.backup_threads),
+                            description = stringResource(R.string.backup_threads_desc),
+                            leading = MageIcons.Upload,
+                            value = stringResource(
+                                R.string.backup_threads_value,
+                                settings.backupThreads,
+                            ),
+                            onClick = { showThreadsDialog = true },
                         )
                     }
                 }
@@ -381,6 +418,9 @@ fun BackupScreen(
                         // button that gives it one of its own.
                         destination = settings.folderDestination(folder.entry),
                         onChangeDestination = { destTarget = folder.entry },
+                        // 同步删除云端文件: per-tree opt-in, executed by Go after
+                        // comparing its local backup state database with the cloud.
+                        onToggleDeleteRemoved = { vm.setFolderDeleteRemoved(folder.entry, it) },
                         // A light note of what this folder's next run will do:
                         // encryption (and therefore signing) is per folder now.
                         cryptoNote = buildList {
@@ -455,6 +495,8 @@ fun BackupScreen(
     if (showDestDialog) {
         DestDialog(
             initial = settings.dest,
+            listFolders = vm::listFolders,
+            listEntries = vm::listFolderEntries,
             onSave = vm::setDest,
             onDismiss = { showDestDialog = false },
         )
@@ -466,6 +508,28 @@ fun BackupScreen(
             onDismiss = { showIntervalDialog = false },
         )
     }
+    if (showParallelDialog) {
+        BackupChoiceDialog(
+            title = stringResource(R.string.backup_parallel),
+            description = stringResource(R.string.backup_parallel_desc),
+            options = BACKUP_PARALLEL_OPTIONS,
+            selected = settings.backupParallel,
+            label = { stringResource(R.string.backup_parallel_value, it) },
+            onSelect = vm::setBackupParallel,
+            onDismiss = { showParallelDialog = false },
+        )
+    }
+    if (showThreadsDialog) {
+        BackupChoiceDialog(
+            title = stringResource(R.string.backup_threads),
+            description = stringResource(R.string.backup_threads_desc),
+            options = BACKUP_THREADS_OPTIONS,
+            selected = settings.backupThreads,
+            label = { stringResource(R.string.backup_threads_value, it) },
+            onSelect = vm::setBackupThreads,
+            onDismiss = { showThreadsDialog = false },
+        )
+    }
     if (showPassphraseDialog) {
         PassphraseDialog(
             title = stringResource(
@@ -474,6 +538,7 @@ fun BackupScreen(
             ),
             warning = if (state.passphraseSet) stringResource(R.string.passphrase_change_warning) else null,
             onSave = vm::setPassphrase,
+            onClear = if (state.passphraseSet) vm::clearPassphrase else null,
             onDismiss = { showPassphraseDialog = false },
         )
     }
@@ -530,6 +595,8 @@ fun BackupScreen(
         val entry = settings.folders.firstOrNull { it.uri == target.uri } ?: target
         DestDialog(
             initial = settings.folderDestination(entry),
+            listFolders = vm::listFolders,
+            listEntries = vm::listFolderEntries,
             title = stringResource(R.string.backup_folder_dest_title, entry.name),
             hint = stringResource(R.string.backup_folder_dest_hint, entry.name),
             onSave = { dir -> vm.setFolderDir(entry, dir) },
@@ -547,11 +614,58 @@ fun BackupScreen(
     }
 }
 
+/**
+ * 备份并发数 / 备份线程数 picker: a single-choice radio list in the same
+ * [ExpressiveDialog] style as [IntervalDialog]. [selected] is merged into the
+ * offered values so a number written by another client (or a hand-edited
+ * settings.json) is shown and can be kept; picking a row saves at once and
+ * closes the dialog, exactly like the interval picker.
+ */
+@Composable
+private fun BackupChoiceDialog(
+    title: String,
+    description: String,
+    options: List<Int>,
+    selected: Int,
+    label: @Composable (Int) -> String,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val values = (options + selected).distinct().sorted()
+    val labels = values.map { label(it) }
+    val selectedIndex = values.indexOf(selected).coerceAtLeast(0)
+    ExpressiveDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SegmentedRadioGroup(
+                    options = labels,
+                    selectedIndex = selectedIndex,
+                    onSelect = { index ->
+                        onSelect(values[index])
+                        onDismiss()
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+        },
+    )
+}
+
 @Composable
 private fun FolderCard(
     folder: FolderUi,
     destination: String,
     onChangeDestination: () -> Unit,
+    onToggleDeleteRemoved: (Boolean) -> Unit,
     cryptoNote: String?,
     onRemove: (FolderUi) -> Unit,
     modifier: Modifier = Modifier,
@@ -649,6 +763,15 @@ private fun FolderCard(
                     Text(stringResource(R.string.backup_folder_dest_change))
                 }
             }
+            // 同步删除云端文件: only files this app uploaded and that are still
+            // unchanged in the cloud are removed, after Go compares the local
+            // backup state database with the remote listing.
+            SegmentedSwitchRow(
+                title = stringResource(R.string.backup_folder_delete_removed),
+                description = stringResource(R.string.backup_folder_delete_removed_desc),
+                checked = folder.entry.deleteRemoved,
+                onCheckedChange = onToggleDeleteRemoved,
+            )
         }
     }
 }

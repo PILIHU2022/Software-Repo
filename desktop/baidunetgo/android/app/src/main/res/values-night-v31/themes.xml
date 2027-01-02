@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night counterpart of values-v31/themes.xml: the same Splash contract
+         with the dark window background. The base leaves the animated icon and
+         icon card colour unset so the PMS-missing fallback uses the current
+         activity-alias's adaptive icon (see that file for the AOSP
+         SplashscreenContentDrawer details); each child pins its own icon and
+         non-transparent card colour. Parent stays Theme.BaiduNetGo so
+         windowBackground and windowSplashScreenBackground match the day theme. -->
+    <style name="Theme.BaiduNetGo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/window_background</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.Classic" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_classic</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_classic</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.International" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_intl</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_intl</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.Svip" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_svip</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_svip</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.NewYear" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_op</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_op</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.Original" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_original</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+    </style>
+</resources>

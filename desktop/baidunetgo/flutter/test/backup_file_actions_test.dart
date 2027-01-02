@@ -342,7 +342,9 @@ void main() {
 
     await pumpCard(tester, backupWith(const [], plan: 100, remaining: 0));
     expect(find.textContaining('剩余'), findsNothing);
-    expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
+    // plan>0 时按整体口径算已处理数：remaining 为 0 表示这一轮已全部处理完，
+    // 不再用逐文件计数（uploaded+skipped+failed=42）覆盖它。
+    expect(find.textContaining('已处理 100 / 100 个文件'), findsOneWidget);
   });
 
   test('BackupStatus 解析 plan / remaining 和 paused / canceled 状态', () {

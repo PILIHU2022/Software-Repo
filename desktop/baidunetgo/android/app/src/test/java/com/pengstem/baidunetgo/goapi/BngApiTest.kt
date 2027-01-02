@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -215,8 +216,9 @@ class BngApiTest {
                     """{"running":true,"paused":false,"phase":"upload","note":"正在上传","phaseSeconds":3,""" +
                         """"progress":{"folder":"照片","file":"a.jpg","done":5,"total":10,"files":1,"uploaded":0,"skipped":0,"failed":0,"encrypted":true},""" +
                         """"files":[{"folder":"照片","file":"a.jpg","remote":"/备份/照片/a.jpg","done":5,"total":10,"speed":2.5,"encrypted":true,"state":"uploading"}],""" +
-                        """"plan":9,"remaining":8,"lastRun":"2026-12-25T00:00:00Z","uploaded":1,"skipped":2,"failed":0,"bytes":12345,""" +
+                        """"plan":9,"remaining":8,"speed":123456.5,"lastRun":"2026-12-25T00:00:00Z","uploaded":1,"skipped":2,"failed":0,"bytes":12345,""" +
                         """"lastError":"","errors":[],"conflicts":0,"nextRun":"","autoBlocked":"mobile","entries":4,"passSet":true,""" +
+                        """"conflictRunId":77,"pendingConflicts":[{"folder":"/照片","local":"/照片/a.jpg","rel":"a.jpg","remote":"/备份/照片/a.jpg","localSize":5,"remoteSize":10,"localMod":"2026-12-24T00:00:00Z","remoteMod":"2026-12-25T00:00:00Z","localCreated":"2026-12-20T00:00:00Z","remoteCreated":"2026-12-21T00:00:00Z","localMd5":"0123456789abcdef0123456789abcdef","remoteMd5":"fedcba9876543210fedcba9876543210","encrypted":false}],""" +
                         """"recipients":[{"id":"k1","name":"A","email":"a@example.com"}],"signer":{"id":"k2"}}""",
                 )
                 "/api/backup/run" -> {
@@ -249,6 +251,15 @@ class BngApiTest {
             assertEquals("uploading", backup.files[0].state)
             assertEquals(9, backup.plan)
             assertEquals(8, backup.remaining)
+            assertEquals(123456.5, backup.speed, 1e-9)
+            assertEquals(77L, backup.conflictRunId)
+            assertEquals(1, backup.pendingConflicts.size)
+            val pending = backup.pendingConflicts.single()
+            assertEquals("a.jpg", pending.rel)
+            assertEquals("2026-12-20T00:00:00Z", pending.localCreated)
+            assertEquals("2026-12-21T00:00:00Z", pending.remoteCreated)
+            assertEquals("0123456789abcdef0123456789abcdef", pending.localMd5)
+            assertEquals("fedcba9876543210fedcba9876543210", pending.remoteMd5)
             assertEquals(12_345L, backup.bytes)
             assertEquals("mobile", backup.autoBlocked)
             assertTrue(backup.passSet)
@@ -361,6 +372,42 @@ class BngApiTest {
             val status = core.api.runBackup(background = true)
             assertTrue(status.running)
             assertEquals("true", seen)
+        }
+    }
+
+    @Test
+    fun resolveBackupConflictsPostsRunIdAndDecisionsAndSurfacesTheGoneError() = runBlocking {
+        var body: JsonObject? = null
+        var gone = false
+        FakeCore { exchange ->
+            when (exchange.requestURI.path) {
+                "/api/backup/conflicts" -> {
+                    assertEquals("POST", exchange.requestMethod)
+                    body = BngJson.parseToJsonElement(exchange.readBody()) as JsonObject
+                    if (gone) {
+                        exchange.respond(400, """{"error":"这次备份已经没有在等待选择"}""")
+                    } else {
+                        exchange.respond(200, """{"ok":true}""")
+                    }
+                }
+                else -> exchange.respond(404, """{"error":"not found"}""")
+            }
+        }.use { core ->
+            val result = core.api.resolveBackupConflicts(42L, listOf(0, 1, 2))
+            assertTrue(result.ok)
+            assertEquals("42", (body!!["runId"] as JsonPrimitive).content)
+            assertEquals(
+                listOf(0, 1, 2),
+                (body!!["decisions"] as JsonArray).map { (it as JsonPrimitive).content.toInt() },
+            )
+
+            // A finished run answers 400 with Go's wording; the ViewModel swallows
+            // exactly this message and clears the restored batch.
+            gone = true
+            val error = runCatching { core.api.resolveBackupConflicts(42L, listOf(1)) }.exceptionOrNull()
+            assertTrue("expected BngApiException, got $error", error is BngApiException)
+            assertEquals(400, (error as BngApiException).statusCode)
+            assertTrue(error.message.orEmpty().contains("这次备份已经没有在等待选择"))
         }
     }
 

@@ -2,6 +2,9 @@
 
 package com.pengstem.baidunetgo.ui.screens
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,13 +58,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.pengstem.baidunetgo.R
 import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.ui.AppFormat
+import com.pengstem.baidunetgo.ui.MediaSpeedTracker
+import com.pengstem.baidunetgo.ui.MediaSpeeds
 import com.pengstem.baidunetgo.ui.components.ExpressiveDialog
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /** How often the dialog samples the player's position / duration while visible. */
 private const val AUDIO_PROGRESS_TICK_MS = 250L
@@ -92,10 +100,26 @@ internal fun AudioPlayerDialog(
     val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }
+    var bandwidthBits by remember { mutableLongStateOf(0L) }
+    var bandwidthSampledAt by remember { mutableLongStateOf(0L) }
+    DisposableEffect(bandwidthMeter) {
+        val listener = object : BandwidthMeter.EventListener {
+            override fun onBandwidthSample(elapsedMs: Int, bytes: Long, bitrate: Long) {
+                if (elapsedMs <= 0) return
+                bandwidthBits = bitrate.coerceAtLeast(0L)
+                bandwidthSampledAt = SystemClock.elapsedRealtime()
+            }
+        }
+        bandwidthMeter.addEventListener(Handler(Looper.getMainLooper()), listener)
+        onDispose { bandwidthMeter.removeEventListener(listener) }
+    }
+
     val exoPlayer = remember(url, mime) {
         val dataSource = OkHttpDataSource.Factory(previewMediaClient)
         ExoPlayer.Builder(context)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setBandwidthMeter(bandwidthMeter)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .build()
             .apply { setWakeMode(C.WAKE_MODE_NETWORK) }
@@ -110,6 +134,30 @@ internal fun AudioPlayerDialog(
     var scrubbing by remember(url) { mutableStateOf(false) }
     var scrub by remember(url) { mutableFloatStateOf(0f) }
     var attempt by remember(url) { mutableIntStateOf(0) }
+
+    // Buffer / speed snapshot: cache speed (buffer growth) and download speed
+    // (real bandwidth sample), both dropped when stale.
+    val speedTracker = remember { MediaSpeedTracker() }
+    var speeds by remember { mutableStateOf(MediaSpeeds()) }
+    LaunchedEffect(exoPlayer, url, mime, attempt) {
+        speedTracker.reset()
+        speeds = MediaSpeeds()
+        bandwidthBits = 0L
+        bandwidthSampledAt = 0L
+        while (isActive) {
+            val d = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+            speeds = speedTracker.update(
+                bandwidthBitsPerSecond = bandwidthBits,
+                bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L),
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                durationMs = d,
+                fileSizeBytes = entry.size,
+                nowMs = SystemClock.elapsedRealtime(),
+                sampleAtMs = bandwidthSampledAt,
+            )
+            delay(AUDIO_PROGRESS_TICK_MS)
+        }
+    }
 
     // One listener for the player's whole life; releasing on dispose stops the
     // stream and drops the loopback connection.
@@ -205,6 +253,23 @@ internal fun AudioPlayerDialog(
         if (extension.isNotEmpty()) add(extension)
         add(AppFormat.bytes(entry.size))
     }.joinToString(" · ")
+    val cacheSpeedText = if (speeds.cacheBytesPerSecond > 0L) {
+        stringResource(R.string.preview_cache_speed, AppFormat.speed(speeds.cacheBytesPerSecond))
+    } else {
+        null
+    }
+    val downloadSpeedText = if (speeds.downloadBytesPerSecond > 0L) {
+        stringResource(R.string.preview_download_speed, AppFormat.speed(speeds.downloadBytesPerSecond))
+    } else {
+        null
+    }
+    val speedLine = listOfNotNull(cacheSpeedText, downloadSpeedText).joinToString(" · ")
+    val bufferHead = if (speeds.bufferedPercent > 0) {
+        stringResource(R.string.preview_buffering_percent, speeds.bufferedPercent)
+    } else {
+        stringResource(R.string.preview_buffering)
+    }
+    val bufferLine = listOf(bufferHead, speedLine).filter { it.isNotEmpty() }.joinToString(" · ")
 
     ExpressiveDialog(
         onDismissRequest = onDismiss,
@@ -276,6 +341,13 @@ internal fun AudioPlayerDialog(
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
+                        if (speedLine.isNotEmpty()) {
+                            Text(
+                                text = speedLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (!prepared || buffering) {
                         Row(
@@ -285,7 +357,7 @@ internal fun AudioPlayerDialog(
                             LoadingIndicator(modifier = Modifier.size(18.dp))
                             Text(
                                 text = if (prepared) {
-                                    stringResource(R.string.preview_audio_buffering)
+                                    bufferLine
                                 } else {
                                     stringResource(R.string.preview_audio_preparing)
                                 },

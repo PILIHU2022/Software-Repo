@@ -13,13 +13,12 @@ import '../core/core_host.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../design/pickers.dart';
+import '../design/motion.dart';
 import '../design/tokens.dart';
 import '../design/widgets.dart';
-import 'image_viewer_page.dart';
+import 'file_preview.dart';
 import 'more.dart';
-import 'pdf_viewer.dart';
 import 'share_open.dart';
-import 'video_player_page.dart';
 
 /// 列表行高：桌面端框选按固定行高换算命中行。
 const double _rowExtent = 68;
@@ -40,6 +39,97 @@ const Duration _holdMenuDelay = Duration(milliseconds: 500);
 const double _holdDragEdge = 48;
 const double _holdDragEdgeMax = 12;
 const double _holdDragMaxStep = 20;
+
+const Map<String, String> _searchTypeLabels = {
+  'all': '全部',
+  'folder': '文件夹',
+  'document': '文档',
+  'image': '图片',
+  'video': '视频',
+  'audio': '音频',
+  'archive': '压缩包',
+};
+
+const Set<String> _searchDocumentExtensions = {
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'txt',
+  'md',
+  'csv',
+  'rtf',
+  'epub',
+  'odt',
+  'ods',
+  'odp',
+  'wps',
+};
+
+const Set<String> _searchVideoExtensions = {
+  'mp4',
+  'mkv',
+  'mov',
+  'webm',
+  'avi',
+  'flv',
+  'ts',
+  'm4v',
+  '3gp',
+  'wmv',
+  'mpg',
+  'mpeg',
+};
+
+const Set<String> _searchAudioExtensions = {
+  'mp3',
+  'flac',
+  'wav',
+  'aac',
+  'ogg',
+  'm4a',
+  'wma',
+  'opus',
+  'ape',
+};
+
+const Set<String> _searchArchiveExtensions = {
+  'zip',
+  'rar',
+  '7z',
+  'tar',
+  'gz',
+  'bz2',
+  'xz',
+  'tgz',
+};
+
+/// 搜索结果类型筛选：规则与 Android 的 `SearchFileType` 对齐。
+/// `all` 不做任何限制；文件夹只看 `isDir`；其余类型只匹配非文件夹。
+bool matchesSearchType(BngFile f, String type) {
+  if (type == 'all') return true;
+  if (type == 'folder') return f.isDir;
+  if (f.isDir) return false;
+  final ext = f.ext;
+  final bare = ext.startsWith('.') ? ext.substring(1) : ext;
+  return switch (type) {
+    'document' => _searchDocumentExtensions.contains(bare),
+    'image' => f.isImage,
+    'video' => _searchVideoExtensions.contains(bare),
+    'audio' => _searchAudioExtensions.contains(bare),
+    'archive' => _searchArchiveExtensions.contains(bare),
+    _ => true,
+  };
+}
+
+/// 按搜索结果类型筛选，保留原顺序；`all` 原样返回结果。
+List<BngFile> filterFilesBySearchType(List<BngFile> files, String type) {
+  if (type == 'all') return List<BngFile>.of(files);
+  return files.where((f) => matchesSearchType(f, type)).toList();
+}
 
 /// 列表行的"按住 0.5 秒进入框选、1 秒弹菜单"手势：它只管"手指在行上停住
 /// 满 [_holdActivate]"这一件事，之后是框选还是弹操作菜单交给
@@ -133,20 +223,12 @@ class FilesScreen extends StatefulWidget {
 class _FilesScreenState extends State<FilesScreen> {
   bool _searchOpen = false;
   bool _searchWholeDisk = false;
+  String _searchType = 'all';
   bool _selectionMode = false;
   final TextEditingController _search = TextEditingController();
+  final FocusNode _searchFocus = FocusNode(debugLabel: 'files-search');
   final FocusNode _focus = FocusNode(debugLabel: 'files-shortcuts');
   final ScrollController _scroll = ScrollController();
-
-  // 正在打开或已经打开预览的文件：同一路径只允许一个预览窗口。
-  final Set<String> _openPreviews = {};
-  String? _previewOpening;
-
-  // 预览窗口出现之前的获取进度：每条正在打开的路径每 300ms 问一次后端，
-  // 列表区顶部只显示最新那条（通常是用户刚点的文件）。
-  final Map<String, Timer> _previewPolls = {};
-  final Map<String, PreviewProgress> _previewProgresses = {};
-  String? _previewFetchPath;
 
   // 这个 key 必须稳住：以前每次 build 都 new 一个 GlobalKey，store 一通知
   // （SSE 事件、传输进度）Stack 就整个重建，ListView 的 ScrollPosition 跟着
@@ -178,6 +260,31 @@ class _FilesScreenState extends State<FilesScreen> {
   AppStore get store => widget.store;
   bool get _desktop => !PlatformBridge.isAndroid;
 
+  /// 当前画面上真正显示的文件：搜索时按类型筛选，其余情况保持原列表。
+  List<BngFile> get _displayedFiles {
+    final files = store.visibleFiles;
+    if (store.searchQuery.isEmpty || _searchType == 'all') return files;
+    return filterFilesBySearchType(files, _searchType);
+  }
+
+  void _setSearchType(String type) {
+    if (_searchType == type) return;
+    setState(() => _searchType = type);
+    if (store.selection.isEmpty) return;
+    final visible = _displayedFiles.map((f) => f.path).toSet();
+    if (store.selection.any((path) => !visible.contains(path))) {
+      store.setSelection(store.selection.where(visible.contains).toSet());
+    }
+  }
+
+  void _selectAllDisplayed() {
+    if (store.searchQuery.isNotEmpty && _searchType != 'all') {
+      store.setSelection(_displayedFiles.map((f) => f.path).toSet());
+    } else {
+      store.selectAll();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -196,12 +303,8 @@ class _FilesScreenState extends State<FilesScreen> {
   void dispose() {
     _edgeTimer?.cancel();
     _detailsTimer?.cancel();
-    for (final t in _previewPolls.values) {
-      t.cancel();
-    }
-    _previewPolls.clear();
-    _previewProgresses.clear();
     _search.dispose();
+    _searchFocus.dispose();
     _focus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -246,6 +349,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _open(BngFile f) async {
     if (f.isDir) {
+      _searchType = 'all';
       store.clearSearch();
       _selectionMode = false;
       await store.openDir(f.path);
@@ -255,144 +359,7 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _preview(BngFile f) async {
-    // 同一个路径正在打开（异步请求还没回来）或预览已经在屏上：直接返回，
-    // 不再发起第二次请求、也不叠第二个窗口。
-    if (_openPreviews.contains(f.path) || _previewOpening == f.path) return;
-    _openPreviews.add(f.path);
-    _previewOpening = f.path;
-    // 预览接口本身要先把文本/PDF 下载回来，这段时间界面还没有窗口，用顶部
-    // 横幅显示后端进度，别让人以为点了没反应。
-    _startPreviewPolling(f.path);
-    try {
-      final PreviewInfo? info;
-      try {
-        info = await store.preview(f.path);
-      } catch (e) {
-        // store.preview 只兜住 ApiException；超时、断网等其它错误在这里
-        // 给一次提示，finally 仍会释放守卫。
-        _stopPreviewPolling(f.path);
-        if (mounted) store.toast('预览失败：$e', 'error');
-        return;
-      }
-      _stopPreviewPolling(f.path);
-      final preview = info;
-      if (preview == null || !mounted) return;
-      if (preview.kind == 'pdf') {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => PdfViewerPage(store: store, file: f),
-          ),
-        );
-        return;
-      }
-      if (preview.kind == 'video') {
-        final qualities = await store.videoQualities(f.path);
-        // 打开之前先问一次网络：移动流量下按设置从最低画质开始，而不是等
-        // 10 秒一次的轮询。
-        await store.refreshNetwork();
-        if (!mounted) return;
-        final list = qualities.isEmpty
-            ? [VideoQuality(type: 'original', label: '原画', url: preview.url)]
-            : qualities;
-        // 画质列表是 [原画, ...转码从高到低]，最低画质就是最后一档。
-        final lowest = store.preferLowestVideo;
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            fullscreenDialog: true,
-            builder: (_) => VideoPlayerPage(
-              store: store,
-              file: f,
-              qualities: list,
-              initialQuality: lowest ? lowestQualityIndex(list) : 0,
-            ),
-          ),
-        );
-        return;
-      }
-      if (preview.kind == 'audio') {
-        // 音频复用视频播放页的音频模式：Android 上的播放器是应用级的，退出
-        // 页面后继续播，外壳顶栏接着显示进度。
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            fullscreenDialog: true,
-            builder: (_) => VideoPlayerPage.audio(
-              store: store,
-              file: f,
-              url: preview.url,
-              mime: preview.mime,
-            ),
-          ),
-        );
-        return;
-      }
-      if (preview.kind == 'image') {
-        // 图片走全屏浮层（文件列表在 60% 黑遮罩后面），不再是对话框。
-        await Navigator.of(context)
-            .push(ImageViewerPage.route(store: store, file: f, info: preview));
-        return;
-      }
-      await showDialog<void>(
-        context: context,
-        builder: (context) =>
-            _PreviewDialog(store: store, file: f, info: preview),
-      );
-    } finally {
-      // 请求失败、页面已卸载、窗口被关闭：都要放开这个路径，允许再次预览。
-      _stopPreviewPolling(f.path);
-      if (_previewOpening == f.path) _previewOpening = null;
-      _openPreviews.remove(f.path);
-      if (mounted) setState(() {});
-    }
-  }
-
-  // --- 预览获取进度 -----------------------------------------------------
-
-  void _startPreviewPolling(String path) {
-    if (!store.hasApi) return;
-    _previewPolls[path]?.cancel();
-    _previewFetchPath = path;
-    _previewPolls[path] = Timer.periodic(
-      const Duration(milliseconds: 300),
-      (_) => _pollPreviewProgress(path),
-    );
-    // 立刻先问一次，同时让横幅（不确定进度）马上出现。
-    if (mounted) setState(() {});
-    _pollPreviewProgress(path);
-  }
-
-  Future<void> _pollPreviewProgress(String path) async {
-    if (!mounted || !_previewPolls.containsKey(path) || !store.hasApi) return;
-    try {
-      final p = await store.api.previewProgress(path);
-      if (!mounted || !_previewPolls.containsKey(path)) return;
-      setState(() => _previewProgresses[path] = p);
-    } catch (_) {
-      // 后端还没记录这次预览时返回零值或报错都无所谓，下一轮再问。
-    }
-  }
-
-  void _stopPreviewPolling(String path) {
-    final poll = _previewPolls.remove(path);
-    poll?.cancel();
-    final hadPoll = poll != null;
-    final hadProgress = _previewProgresses.remove(path) != null;
-    final wasFetching = _previewFetchPath == path;
-    if (wasFetching) _previewFetchPath = null;
-    if ((hadPoll || hadProgress || wasFetching) && mounted) setState(() {});
-  }
-
-  /// 列表区顶部的获取横幅：打开预览的请求还没回来时显示。
-  Widget _previewBanner() {
-    final path = _previewFetchPath;
-    if (path == null || !store.hasApi) return const SizedBox.shrink();
-    final p = _previewProgresses[path];
-    return PreviewLoadingBanner(
-      label: '正在打开预览',
-      percent: p == null ? null : previewProgressFraction(p),
-      done: p?.done ?? 0,
-      total: p?.total ?? 0,
-      speed: p?.speed ?? 0,
-    );
+    await previewFile(context, store, f);
   }
 
   // --- 长按：详细信息 + 操作 ------------------------------------------
@@ -456,6 +423,15 @@ class _FilesScreenState extends State<FilesScreen> {
     await store.mkdir(name);
   }
 
+  Future<void> _newTextFile() async {
+    final draft = await showDialog<_NewTextFileDraft>(
+      context: context,
+      builder: (context) => const _NewTextFileDialog(),
+    );
+    if (draft == null || !mounted) return;
+    await store.createTextFileInCurrentDir(draft.name, draft.content);
+  }
+
   Future<void> _upload() async {
     if (PlatformBridge.isAndroid) {
       final paths = await PlatformBridge.pickFiles();
@@ -480,6 +456,40 @@ class _FilesScreenState extends State<FilesScreen> {
   bool get _meta => HardwareKeyboard.instance.isMetaPressed;
   bool get _mod => _ctrl || _meta;
   bool get _shift => HardwareKeyboard.instance.isShiftPressed;
+  bool get _alt => HardwareKeyboard.instance.isAltPressed;
+
+  bool get _plainMod => _mod && !_shift && !_alt;
+
+  void _openSearch() {
+    void focusAndSelect() {
+      if (!mounted) return;
+      _searchFocus.requestFocus();
+      _search.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _search.text.length,
+      );
+    }
+
+    if (_searchOpen) {
+      focusAndSelect();
+      return;
+    }
+    setState(() {
+      _searchOpen = true;
+      _searchType = 'all';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => focusAndSelect());
+  }
+
+  void _closeSearch() {
+    _search.clear();
+    store.clearSearch();
+    setState(() {
+      _searchOpen = false;
+      _searchType = 'all';
+    });
+    _focus.requestFocus();
+  }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -488,54 +498,84 @@ class _FilesScreenState extends State<FilesScreen> {
 
     if (key == LogicalKeyboardKey.escape) {
       if (_searchOpen) {
-        _search.clear();
-        store.clearSearch();
-        setState(() => _searchOpen = false);
+        _closeSearch();
       } else if (store.selection.isNotEmpty) {
         store.clearSelection();
       }
       return KeyEventResult.handled;
     }
-    // 搜索框有焦点时，除了 Esc 之外的键留给输入法。
-    if (_searchOpen) return KeyEventResult.ignored;
+    if (_plainMod && key == LogicalKeyboardKey.keyF) {
+      _openSearch();
+      return KeyEventResult.handled;
+    }
+    // 搜索框实际有焦点时，除了 Esc 之外的键留给输入法；搜索框打开但用户
+    // 已经点回文件列表时，快捷键必须继续有效。
+    if (_searchOpen && _searchFocus.hasFocus) {
+      return KeyEventResult.ignored;
+    }
 
-    if (_mod && key == LogicalKeyboardKey.keyZ) {
-      store.undo();
+    if (_plainMod && key == LogicalKeyboardKey.keyA) {
+      _selectAllDisplayed();
       return KeyEventResult.handled;
     }
-    if (_mod && key == LogicalKeyboardKey.keyA) {
-      store.selectAll();
+    if (_mod && _shift && !_alt && key == LogicalKeyboardKey.keyN) {
+      _newFolder();
       return KeyEventResult.handled;
     }
-    if (_mod && _shift && key == LogicalKeyboardKey.keyC) {
+    if (_mod && _shift && !_alt && key == LogicalKeyboardKey.keyC) {
       final paths = store.selectedPaths;
       if (paths.isNotEmpty) {
-        Clipboard.setData(ClipboardData(text: paths.join('\n')));
+        unawaited(Clipboard.setData(ClipboardData(text: paths.join('\n'))));
         store.toast('已复制路径');
       }
       return KeyEventResult.handled;
     }
-    if (_mod && key == LogicalKeyboardKey.keyC) {
+    if (_mod && _shift && !_alt && key == LogicalKeyboardKey.keyV) {
+      unawaited(_openClipboardShare());
+      return KeyEventResult.handled;
+    }
+    if (_plainMod && key == LogicalKeyboardKey.keyC) {
       final paths = store.selectedPaths;
       if (paths.isNotEmpty) store.putClipboard(paths, cut: false);
       return KeyEventResult.handled;
     }
-    if (_mod && key == LogicalKeyboardKey.keyX) {
+    if (_plainMod && key == LogicalKeyboardKey.keyX) {
       final paths = store.selectedPaths;
       if (paths.isNotEmpty) store.putClipboard(paths, cut: true);
       return KeyEventResult.handled;
     }
-    if (_mod && key == LogicalKeyboardKey.keyV) {
-      store.pasteClipboard(store.listing.dir);
+    if (_plainMod && key == LogicalKeyboardKey.keyV) {
+      if (store.clipboardPaths.isNotEmpty) {
+        unawaited(store.pasteClipboard(store.listing.dir));
+      } else {
+        unawaited(_openClipboardShare());
+      }
       return KeyEventResult.handled;
     }
-    if (_mod && _shift && key == LogicalKeyboardKey.keyV) {
-      _openClipboardShare();
+    if (_plainMod && key == LogicalKeyboardKey.keyZ) {
+      store.undo();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.f5 ||
-        (_mod && key == LogicalKeyboardKey.keyR)) {
+        (_plainMod && key == LogicalKeyboardKey.keyR)) {
       store.refreshListing();
+      return KeyEventResult.handled;
+    }
+    if (_plainMod && key == LogicalKeyboardKey.keyD) {
+      store.downloadSelected();
+      return KeyEventResult.handled;
+    }
+    if (_plainMod && key == LogicalKeyboardKey.keyI) {
+      final files = store.selectedFiles;
+      if (files.length == 1) _showDetails(files.first);
+      return KeyEventResult.handled;
+    }
+    if (_plainMod && key == LogicalKeyboardKey.digit1) {
+      store.setGridView(false);
+      return KeyEventResult.handled;
+    }
+    if (_plainMod && key == LogicalKeyboardKey.digit2) {
+      store.setGridView(true);
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.delete ||
@@ -549,7 +589,8 @@ class _FilesScreenState extends State<FilesScreen> {
       if (files.length == 1) _rename(files.first);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.enter) {
+    if (key == LogicalKeyboardKey.enter ||
+        (_plainMod && key == LogicalKeyboardKey.arrowDown)) {
       final files = store.selectedFiles;
       if (files.length == 1) _open(files.first);
       return KeyEventResult.handled;
@@ -559,13 +600,8 @@ class _FilesScreenState extends State<FilesScreen> {
       if (files.length == 1 && !files.first.isDir) _preview(files.first);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowUp &&
-        (HardwareKeyboard.instance.isAltPressed || _mod)) {
+    if (key == LogicalKeyboardKey.arrowUp && (_alt || (_mod && !_shift))) {
       _goUp();
-      return KeyEventResult.handled;
-    }
-    if (_mod && key == LogicalKeyboardKey.keyD) {
-      store.downloadSelected();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -670,11 +706,11 @@ class _FilesScreenState extends State<FilesScreen> {
   /// 按下点是否落在某一行上。
   bool _overRow(Offset global) {
     final y = _localListY(global);
-    return y != null && _rowAt(y, store.visibleFiles.length) != null;
+    return y != null && _rowAt(y, _displayedFiles.length) != null;
   }
 
   void _onHoldStart(LongPressStartDetails d) {
-    final files = store.visibleFiles;
+    final files = _displayedFiles;
     final y = _localListY(d.globalPosition);
     final i = y == null ? null : _rowAt(y, files.length);
     if (i == null) return;
@@ -728,7 +764,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   /// 选择 = 开始框选时的快照 ∪ 锚点到当前行的连续区间（锚点固定，可双向长）。
   void _selectRange() {
-    final files = store.visibleFiles;
+    final files = _displayedFiles;
     final anchor = _dragAnchor;
     if (anchor == null || files.isEmpty) return;
     final a = anchor.clamp(0, files.length - 1).toInt();
@@ -887,7 +923,7 @@ class _FilesScreenState extends State<FilesScreen> {
                   BngIconButton(
                     Icons.select_all_rounded,
                     tooltip: '全选',
-                    onPressed: store.selectAll,
+                    onPressed: _selectAllDisplayed,
                   ),
                   BngIconButton(
                     Icons.delete_outline_rounded,
@@ -901,20 +937,23 @@ class _FilesScreenState extends State<FilesScreen> {
               child: Stack(
                 children: [
                   Positioned.fill(child: _body(wide)),
-                  if (_previewFetchPath != null && store.hasApi)
-                    Positioned(
-                      left: BngSpace.md,
-                      right: BngSpace.md,
-                      top: BngSpace.sm,
-                      child: IgnorePointer(
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 560),
-                            child: _previewBanner(),
+                  Positioned(
+                    left: BngSpace.md,
+                    right: BngSpace.md,
+                    top: BngSpace.sm,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: previewLoadingRevision,
+                            builder: (context, _, __) =>
+                                previewLoadingBanner(store),
                           ),
                         ),
                       ),
                     ),
+                  ),
                 ],
               ),
             ),
@@ -940,10 +979,13 @@ class _FilesScreenState extends State<FilesScreen> {
               if (store.listing.dir != '/' && store.searchQuery.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: BngIconButton(
-                    Icons.arrow_back_rounded,
-                    tooltip: '返回上一级',
-                    onPressed: _goUp,
+                  child: BngPressable(
+                    scale: 0.94,
+                    child: BngIconButton(
+                      Icons.arrow_back_rounded,
+                      tooltip: '返回上一级',
+                      onPressed: _goUp,
+                    ),
                   ),
                 ),
               Expanded(
@@ -961,13 +1003,26 @@ class _FilesScreenState extends State<FilesScreen> {
                   Icons.search_rounded,
                   tooltip: '搜索',
                   selected: _searchOpen,
-                  onPressed: () => setState(() => _searchOpen = !_searchOpen),
+                  onPressed: () {
+                    if (_searchOpen) {
+                      _closeSearch();
+                    } else {
+                      _openSearch();
+                    }
+                  },
                 ),
             ],
           ),
           const SizedBox(height: BngSpace.sm),
           _actionRow(wide),
-          if (_searchOpen) _searchField(),
+          AnimatedSize(
+            duration: BngMotion.panel,
+            curve: BngMotion.curveDecelerate,
+            alignment: Alignment.topCenter,
+            child: _searchOpen
+                ? _searchField()
+                : const SizedBox(width: double.infinity),
+          ),
           _breadcrumb(),
           _searchStatusLine(),
         ],
@@ -1021,7 +1076,13 @@ class _FilesScreenState extends State<FilesScreen> {
               Icons.search_rounded,
               tooltip: '搜索',
               selected: _searchOpen,
-              onPressed: () => setState(() => _searchOpen = !_searchOpen),
+              onPressed: () {
+                if (_searchOpen) {
+                  _closeSearch();
+                } else {
+                  _openSearch();
+                }
+              },
             ),
           ],
           const SizedBox(width: 6),
@@ -1101,22 +1162,27 @@ class _FilesScreenState extends State<FilesScreen> {
                 ? '我的网盘'
                 : path.split('/').where((e) => e.isNotEmpty).last;
             final selected = i == _crumbs.length - 1;
-            return GestureDetector(
-              onTap: () => store.openDir(path),
-              child: Container(
-                alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? c.accent.withValues(alpha: 0.16)
-                      : c.surfaceHigh,
-                  borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-                ),
-                child: Text(
-                  label,
-                  style: BngType.small.copyWith(
-                    color: selected ? c.accent : c.muted,
-                    fontWeight: FontWeight.w600,
+            return BngPressable(
+              scale: 0.96,
+              child: GestureDetector(
+                onTap: () => store.openDir(path),
+                child: AnimatedContainer(
+                  duration: BngMotion.fade,
+                  curve: BngMotion.curve,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? c.accent.withValues(alpha: 0.16)
+                        : c.surfaceHigh,
+                    borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+                  ),
+                  child: Text(
+                    label,
+                    style: BngType.small.copyWith(
+                      color: selected ? c.accent : c.muted,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
@@ -1211,56 +1277,99 @@ class _FilesScreenState extends State<FilesScreen> {
   Widget _searchField() {
     return Padding(
       padding: const EdgeInsets.only(top: BngSpace.sm, bottom: BngSpace.xs),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _search,
-              autofocus: true,
-              style: BngType.body.copyWith(color: c.text),
-              decoration: InputDecoration(
-                hintText: '搜索文件名',
-                hintStyle: BngType.body.copyWith(color: c.muted),
-                prefixIcon: Icon(
-                  Icons.search_rounded,
-                  color: c.muted,
-                  size: 20,
-                ),
-                suffixIcon: IconButton(
-                  icon: Icon(Icons.close_rounded, color: c.muted, size: 18),
-                  onPressed: () {
-                    _search.clear();
-                    store.clearSearch();
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  focusNode: _searchFocus,
+                  autofocus: true,
+                  style: BngType.body.copyWith(color: c.text),
+                  decoration: InputDecoration(
+                    hintText: '搜索文件名',
+                    hintStyle: BngType.body.copyWith(color: c.muted),
+                    prefixIcon: Icon(
+                      Icons.search_rounded,
+                      color: c.muted,
+                      size: 20,
+                    ),
+                    suffixIcon: IconButton(
+                      icon: Icon(Icons.close_rounded, color: c.muted, size: 18),
+                      onPressed: () {
+                        _search.clear();
+                        if (_searchType != 'all') {
+                          setState(() => _searchType = 'all');
+                        }
+                        store.clearSearch();
+                      },
+                    ),
+                    filled: true,
+                    fillColor: c.surfaceHigh,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onSubmitted: (q) {
+                    final query = q.trim();
+                    setState(() => _searchType = 'all');
+                    if (query.isEmpty) {
+                      store.clearSearch();
+                    } else {
+                      store.search(query, wholeDisk: _searchWholeDisk);
+                    }
                   },
                 ),
-                filled: true,
-                fillColor: c.surfaceHigh,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-                  borderSide: BorderSide.none,
-                ),
               ),
-              onSubmitted: (q) {
-                if (q.trim().isEmpty) {
-                  store.clearSearch();
-                } else {
-                  store.search(q.trim(), wholeDisk: _searchWholeDisk);
-                }
-              },
-            ),
+              const SizedBox(width: BngSpace.sm),
+              BngSegmented(
+                labels: const ['当前文件夹', '全盘'],
+                index: _searchWholeDisk ? 1 : 0,
+                compact: true,
+                onChanged: (i) {
+                  setState(() => _searchWholeDisk = i == 1);
+                  if (_search.text.trim().isNotEmpty) {
+                    store.search(_search.text.trim(), wholeDisk: i == 1);
+                  }
+                },
+              ),
+            ],
           ),
+          if (store.searchQuery.isNotEmpty) _searchTypeRow(),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchTypeRow() {
+    final entries = _searchTypeLabels.entries.toList();
+    return Padding(
+      padding: const EdgeInsets.only(top: BngSpace.sm),
+      child: Row(
+        children: [
+          Text('类型', style: BngType.tiny.copyWith(color: c.muted)),
           const SizedBox(width: BngSpace.sm),
-          BngSegmented(
-            labels: const ['当前文件夹', '全盘'],
-            index: _searchWholeDisk ? 1 : 0,
-            compact: true,
-            onChanged: (i) {
-              setState(() => _searchWholeDisk = i == 1);
-              if (_search.text.trim().isNotEmpty) {
-                store.search(_search.text.trim(), wholeDisk: i == 1);
-              }
-            },
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < entries.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    _SearchTypeChip(
+                      key: ValueKey('search-type-${entries[i].key}'),
+                      label: entries[i].value,
+                      selected: _searchType == entries[i].key,
+                      onTap: () => _setSearchType(entries[i].key),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -1320,6 +1429,8 @@ class _FilesScreenState extends State<FilesScreen> {
         switch (v) {
           case 'folder':
             _newFolder();
+          case 'newText':
+            _newTextFile();
           case 'upload':
             _upload();
           case 'uploadFolder':
@@ -1333,6 +1444,14 @@ class _FilesScreenState extends State<FilesScreen> {
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.create_new_folder_rounded),
             title: Text('新建文件夹'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'newText',
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.note_add_rounded),
+            title: Text('新建文本文件'),
           ),
         ),
         PopupMenuItem(
@@ -1380,8 +1499,27 @@ class _FilesScreenState extends State<FilesScreen> {
     if (store.listLoading && store.visibleFiles.isEmpty) {
       return const BngLoading(label: '正在读取目录…');
     }
-    final files = store.visibleFiles;
+    final allFiles = store.visibleFiles;
+    final filterActive =
+        store.searchQuery.isNotEmpty && _searchType != 'all';
+    final files = filterActive
+        ? filterFilesBySearchType(allFiles, _searchType)
+        : allFiles;
     if (files.isEmpty) {
+      if (filterActive && allFiles.isNotEmpty) {
+        final label = _searchTypeLabels[_searchType] ?? '文件';
+        return BngEmptyState(
+          icon: Icons.filter_alt_off_rounded,
+          title: '没有符合条件的$label',
+          subtitle: '换个类型，或显示全部搜索结果',
+          action: BngButton(
+            '显示全部类型',
+            filled: false,
+            icon: Icons.filter_alt_off_rounded,
+            onPressed: () => _setSearchType('all'),
+          ),
+        );
+      }
       if (store.searchQuery.isNotEmpty) {
         if (store.searching) {
           return const BngLoading(label: '正在搜索…');
@@ -1511,22 +1649,41 @@ class _FilesScreenState extends State<FilesScreen> {
                   ),
                   itemExtent: _rowExtent,
                   itemCount: files.length,
-                  itemBuilder: (context, i) => Semantics(
-                    // 行原有的长按菜单在无障碍里还要有：补一个语义动作，
-                    // 不恢复 500 ms 的手势（列表上 0.5 秒按住是框选门限，
-                    // 操作菜单要按住 1 秒）。
-                    onLongPress: () => _showDetails(files[i]),
-                    child: FileRow(
-                      file: files[i],
-                      selected: store.selection.contains(files[i].path),
-                      store: store,
-                      selectionMode:
-                          _selectionMode || store.selection.isNotEmpty,
-                      onTap: () => _onRowTap(files[i]),
-                      onDoubleTap: _desktop
-                          ? () => _onRowDoubleTap(files[i])
-                          : null,
-                    ),
+                  itemBuilder: (context, i) => Stack(
+                    children: [
+                      Positioned.fill(
+                        child: Semantics(
+                          // 行原有的长按菜单在无障碍里还要有：补一个语义动作，
+                          // 不恢复 500 ms 的手势（列表上 0.5 秒按住是框选门限，
+                          // 操作菜单要按住 1 秒）。
+                          onLongPress: () => _showDetails(files[i]),
+                          child: FileRow(
+                            file: files[i],
+                            selected:
+                                store.selection.contains(files[i].path),
+                            store: store,
+                            selectionMode:
+                                _selectionMode || store.selection.isNotEmpty,
+                            onTap: () => _onRowTap(files[i]),
+                            onDoubleTap: _desktop
+                                ? () => _onRowDoubleTap(files[i])
+                                : null,
+                          ),
+                        ),
+                      ),
+                      if (i < files.length - 1)
+                        Positioned(
+                          left: BngSpace.md,
+                          right: BngSpace.md,
+                          bottom: 0,
+                          height: 1,
+                          child: BngListDivider(
+                            key: ValueKey('file-divider-$i'),
+                            indent: 4,
+                            endIndent: 4,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 if (_marqueeActive && _marqueeStart != null)
@@ -1573,6 +1730,165 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 }
 
+class _SearchTypeChip extends StatelessWidget {
+  const _SearchTypeChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: BngPressable(
+        scale: 0.95,
+        child: AnimatedContainer(
+          duration: BngMotion.fade,
+          curve: BngMotion.curve,
+          decoration: BoxDecoration(
+            color: selected ? c.accent : c.surfaceHigh,
+            borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: BngType.tiny.copyWith(
+                    color: selected ? c.onAccent : c.muted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NewTextFileDraft {
+  final String name;
+  final String content;
+  const _NewTextFileDraft(this.name, this.content);
+}
+
+class _NewTextFileDialog extends StatefulWidget {
+  const _NewTextFileDialog();
+
+  @override
+  State<_NewTextFileDialog> createState() => _NewTextFileDialogState();
+}
+
+class _NewTextFileDialogState extends State<_NewTextFileDialog> {
+  final TextEditingController _name = TextEditingController(text: '未命名.txt');
+  final TextEditingController _content = TextEditingController();
+  String _error = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _content.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _name.text.trim();
+    if (name.isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.contains('/') ||
+        name.contains('\\')) {
+      setState(() {
+        _error = '文件名无效：不能为空、为 . / ..，也不能包含 / 或 \\';
+      });
+      return;
+    }
+    Navigator.of(context).pop(_NewTextFileDraft(name, _content.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 96)
+        .clamp(220.0, 500.0)
+        .toDouble();
+    return AlertDialog(
+      title: const Text('新建文本文件'),
+      content: SizedBox(
+        width: width,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('new-text-file-name'),
+              controller: _name,
+              autofocus: true,
+              onChanged: (_) {
+                if (_error.isNotEmpty) setState(() => _error = '');
+              },
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: '文件名',
+                hintText: '未命名.txt',
+                errorText: _error.isEmpty ? null : _error,
+                filled: true,
+                fillColor: c.surfaceHigher,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: BngSpace.md),
+            TextField(
+              key: const ValueKey('new-text-file-content'),
+              controller: _content,
+              keyboardType: TextInputType.multiline,
+              minLines: 8,
+              maxLines: 12,
+              decoration: InputDecoration(
+                labelText: '内容',
+                hintText: '输入文本内容（可留空）',
+                alignLabelWithHint: true,
+                filled: true,
+                fillColor: c.surfaceHigher,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('取消', style: TextStyle(color: c.muted)),
+        ),
+        TextButton(
+          onPressed: _submit,
+          child: Text('创建', style: TextStyle(color: c.accent)),
+        ),
+      ],
+    );
+  }
+}
+
 /// 长按/详情：完整信息 + 常用操作；信息过长时整行换行显示。
 class _DetailsDialog extends StatelessWidget {
   const _DetailsDialog({
@@ -1599,10 +1915,11 @@ class _DetailsDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final previewable = file.isPreviewable;
     final actions = <Widget>[
       if (file.isDir && onOpenDir != null)
         _action(context, Icons.folder_open_rounded, '打开', onOpenDir!),
-      if (!file.isDir)
+      if (!file.isDir && previewable)
         _action(context, Icons.visibility_rounded, '预览', onPreview),
       if (!file.isDir)
         _action(context, Icons.download_rounded, '下载', onDownload),
@@ -1669,6 +1986,21 @@ class _DetailsDialog extends StatelessWidget {
                 if (file.md5.isNotEmpty)
                   BngInfoRow(label: 'MD5', value: file.md5, mono: true),
                 BngInfoRow(label: '类型', value: _kindLabel(file)),
+                if (!file.isDir && !previewable) ...[
+                  const SizedBox(height: BngSpace.sm),
+                  Row(
+                    children: [
+                      Icon(Icons.info_outline_rounded, size: 15, color: c.muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '下载后使用其他应用打开',
+                          style: BngType.small.copyWith(color: c.muted),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: BngSpace.lg),
                 Wrap(spacing: 8, runSpacing: 8, children: actions),
               ],
@@ -1719,120 +2051,6 @@ class _DetailsDialog extends StatelessWidget {
       default:
         return f.ext.isEmpty ? '文件' : '${f.ext} 文件';
     }
-  }
-}
-
-/// 图片/文本预览。
-class _PreviewDialog extends StatelessWidget {
-  const _PreviewDialog({
-    required this.store,
-    required this.file,
-    required this.info,
-  });
-
-  final AppStore store;
-  final BngFile file;
-  final PreviewInfo info;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget body;
-    switch (info.kind) {
-      case 'image':
-        body = InteractiveViewer(
-          maxScale: 5,
-          child: Image.network(
-            info.url,
-            fit: BoxFit.contain,
-            loadingBuilder: (context, child, p) => p == null
-                ? child
-                : const SizedBox(
-                    height: 260,
-                    child: BngLoading(label: '正在载入图片…'),
-                  ),
-            errorBuilder: (_, __, ___) => const BngEmptyState(
-              icon: Icons.broken_image_rounded,
-              title: '图片载入失败',
-            ),
-          ),
-        );
-      case 'text':
-        body = info.tooLarge
-            ? BngEmptyState(
-                icon: Icons.description_rounded,
-                title: '文件太大，无法在应用内预览',
-                subtitle: '可以先下载到本机',
-                action: BngButton(
-                  '下载',
-                  icon: Icons.download_rounded,
-                  onPressed: () {
-                    store.downloadPaths([file.path]);
-                    Navigator.of(context).pop();
-                  },
-                ),
-              )
-            : SingleChildScrollView(
-                child: SelectableText(
-                  info.text,
-                  style: BngType.mono.copyWith(color: c.text),
-                ),
-              );
-      default:
-        body = BngEmptyState(
-          icon: fileIcon(file),
-          title: '这种文件不能预览',
-          subtitle: '可以先下载到本机再打开',
-          action: BngButton(
-            '下载',
-            icon: Icons.download_rounded,
-            onPressed: () {
-              store.downloadPaths([file.path]);
-              Navigator.of(context).pop();
-            },
-          ),
-        );
-    }
-    return Dialog(
-      insetPadding: const EdgeInsets.all(24),
-      backgroundColor: c.surfaceHigh,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BngSpace.radiusXl),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 860, maxHeight: 700),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      file.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: BngType.bodyStrong.copyWith(color: c.text),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    color: c.muted,
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-            ),
-            Flexible(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                child: body,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

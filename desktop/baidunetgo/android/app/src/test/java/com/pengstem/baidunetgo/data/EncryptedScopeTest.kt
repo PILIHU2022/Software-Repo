@@ -175,4 +175,49 @@ class EncryptedScopeTest {
         assertFalse(none.encryptsAlbum(7L))
         assertFalse(none.anyAlbumEncrypted())
     }
+
+    @Test
+    fun albumOverridesWinOverGlobalAndScope() {
+        val optIn = AppSettings(
+            albumEncrypt = false,
+            selectedAlbums = setOf(7L),
+            albumEncryptOverrides = mapOf(7L to true),
+        )
+        assertTrue(optIn.encryptsAlbum(7L))
+        assertTrue(optIn.anyAlbumEncrypted())
+
+        val optOut = AppSettings(
+            albumEncrypt = true,
+            selectedAlbums = setOf(7L, 42L),
+            encryptedAlbums = setOf(7L, 42L),
+            albumEncryptOverrides = mapOf(7L to false, 42L to false),
+        )
+        assertFalse(optOut.encryptsAlbum(7L))
+        assertFalse(optOut.encryptsAlbum(42L))
+        assertFalse(optOut.anyAlbumEncrypted())
+
+        val unselectedOverride = AppSettings(
+            albumEncrypt = false,
+            selectedAlbums = setOf(7L),
+            albumEncryptOverrides = mapOf(42L to true),
+        )
+        assertFalse(unselectedOverride.encryptsAlbum(7L))
+        assertFalse(unselectedOverride.anyAlbumEncrypted())
+    }
+
+    @Test
+    fun albumDestinationUsesPerAlbumOverrideThenGlobalLayout() {
+        val settings = AppSettings(
+            dest = "/备份",
+            albumDest = "/相册",
+            albumDestOverrides = mapOf(42L to " /旧照片 ", 43L to "   "),
+        )
+        assertEquals("/旧照片", settings.albumDestination(42L))
+        assertEquals("/相册", settings.albumDestination(7L))
+        assertEquals("/相册", settings.albumDestination(43L))
+
+        val legacy = AppSettings(dest = "/备份")
+        assertEquals("/备份/相册", legacy.albumDestination())
+        assertEquals("/备份/相册", legacy.albumDestination(7L))
+    }
 }

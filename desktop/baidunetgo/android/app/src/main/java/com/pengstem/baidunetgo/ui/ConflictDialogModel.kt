@@ -58,14 +58,25 @@ object ConflictDialogModel {
         conflict.relativePath.takeIf { it != fileName(conflict) }
 
     /**
-     * The first [length] characters of an MD5 for the row's subtitle ("—" when
-     * the engine could not compute one, e.g. a cloud copy without a hash).
+     * Whether both sides really hold the same content: the two MD5s are present
+     * and equal ignoring case and surrounding whitespace. An encrypted backup
+     * can never be "the same": the local MD5 is of the plaintext while the
+     * cloud MD5 is of the `.gpg` ciphertext, so they are expected to differ.
+     * Only a positive, non-encrypted match is reported; the dialog then marks
+     * the row as safe to skip.
      */
-    fun md5Prefix(md5: String, length: Int = 12): String {
-        val trimmed = md5.trim()
-        if (trimmed.isEmpty()) return "—"
-        return trimmed.take(length)
-    }
+    fun isSameMd5(conflict: BackupConflict): Boolean =
+        !conflict.encrypted &&
+            conflict.localMd5.isNotBlank() &&
+            conflict.remoteMd5.isNotBlank() &&
+            conflict.localMd5.trim().equals(conflict.remoteMd5.trim(), ignoreCase = true)
+
+    /**
+     * The complete MD5 shown on its own monospace row (never truncated — two
+     * different hashes sharing a prefix must not look identical), or null when
+     * the engine gave none so the row can say 未提供.
+     */
+    fun md5Label(md5: String): String? = md5.trim().takeIf { it.isNotEmpty() }
 
     /** A file size for the row; negative/unknown sizes read "—". */
     fun sizeLabel(size: Long): String = if (size < 0) "—" else AppFormat.bytes(size)

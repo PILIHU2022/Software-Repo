@@ -167,13 +167,37 @@ String bufferStatusText({
   required int buffered,
   required int duration,
   required int bandwidth,
+  int cacheBandwidth = 0,
+  int downloadBandwidth = 0,
 }) {
   final percent = buffered < position
       ? bufferedAheadPercent(position, buffered, duration)
       : bufferedPercent(buffered, duration);
   final head = duration > 0 ? '正在缓冲 ${percent.round()}%' : '正在缓冲…';
-  final speed = formatBps(bandwidth);
-  return speed.isEmpty ? head : '$head · $speed';
+  final parts = <String>[];
+  final cache = formatBps(cacheBandwidth);
+  if (cache.isNotEmpty) parts.add('缓存速度 $cache');
+  final download = formatBps(downloadBandwidth);
+  if (download.isNotEmpty) parts.add('下载速度 $download');
+  if (parts.isEmpty) {
+    final speed = formatBps(bandwidth);
+    if (speed.isNotEmpty) parts.add(speed);
+  }
+  return parts.isEmpty ? head : '$head · ${parts.join(' · ')}';
+}
+
+/// 顶部状态行的速度摘要：「缓存速度 1.0 MB/s · 下载速度 1.2 MB/s」。
+/// 某个值未知（<=0）时省略该部分；两者都未知时返回空串（不画这行）。
+String videoSpeedSummary({
+  required int cacheBandwidth,
+  required int downloadBandwidth,
+}) {
+  final parts = <String>[];
+  final cache = formatBps(cacheBandwidth);
+  if (cache.isNotEmpty) parts.add('缓存速度 $cache');
+  final download = formatBps(downloadBandwidth);
+  if (download.isNotEmpty) parts.add('下载速度 $download');
+  return parts.join(' · ');
 }
 
 /// 把原生带宽采样和 bufferedPosition 的增长变成界面上显示的网速（bit/s）。
@@ -197,6 +221,11 @@ class VideoSpeedTracker {
   int _measuredBps = 0;
   int _measuredAt = 0;
 
+  /// 最近一次 [update] 得到的两种速度（bit/s）：缓冲增长折算的缓存速度与
+  /// 原生真实样本的下载速度；过期或未知为 0。
+  int cacheBandwidth = 0;
+  int downloadBandwidth = 0;
+
   /// 换源/重试时清掉历史，避免拿上一个视频的缓冲增长算速度。
   void reset() {
     _lastBuffered = 0;
@@ -205,6 +234,8 @@ class VideoSpeedTracker {
     _nativeAt = 0;
     _measuredBps = 0;
     _measuredAt = 0;
+    cacheBandwidth = 0;
+    downloadBandwidth = 0;
   }
 
   /// 吃进一次 state 快照，返回应显示的 bit/s；0 表示未知/已过期。
@@ -240,14 +271,18 @@ class VideoSpeedTracker {
     _lastSampleAt = nowMs;
 
     final staleMs = staleAfter.inMilliseconds;
-    if (bandwidth > 0 && _nativeAt != 0 && nowMs - _nativeAt <= staleMs) {
-      return bandwidth;
-    }
-    if (_measuredBps > 0 &&
-        _measuredAt != 0 &&
-        nowMs - _measuredAt <= staleMs) {
-      return _measuredBps;
-    }
+    downloadBandwidth = bandwidth > 0 &&
+            _nativeAt != 0 &&
+            nowMs - _nativeAt <= staleMs
+        ? bandwidth
+        : 0;
+    cacheBandwidth = _measuredBps > 0 &&
+            _measuredAt != 0 &&
+            nowMs - _measuredAt <= staleMs
+        ? _measuredBps
+        : 0;
+    if (downloadBandwidth > 0) return downloadBandwidth;
+    if (cacheBandwidth > 0) return cacheBandwidth;
     return 0;
   }
 }
@@ -318,6 +353,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   int _duration = 0;
   int _buffered = 0;
   int _bandwidth = 0;
+  int _cacheBandwidth = 0;
+  int _downloadBandwidth = 0;
   final VideoSpeedTracker _speedTracker = VideoSpeedTracker();
   VideoPlaybackState? _lastState;
   bool _controls = true;
@@ -458,6 +495,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         _duration = snapshot.duration;
         _buffered = snapshot.buffered;
         _bandwidth = speed;
+        _cacheBandwidth = _speedTracker.cacheBandwidth;
+        _downloadBandwidth = _speedTracker.downloadBandwidth;
         _playing = snapshot.playing;
         _buffering = buffering;
         _ended = ended;
@@ -535,6 +574,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       _errorCode = '';
       _buffered = 0;
       _bandwidth = 0;
+      _cacheBandwidth = 0;
+      _downloadBandwidth = 0;
       _lastState = null;
       _speedTracker.reset();
       if (switching) _switchTarget = target;
@@ -1164,33 +1205,65 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
               onPressed: () => Navigator.of(context).pop(),
             ),
             Expanded(
-              child: Text(
-                widget.file.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: BngType.bodyStrong.copyWith(color: Colors.white),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final summary = videoSpeedSummary(
+                    cacheBandwidth: _cacheBandwidth,
+                    downloadBandwidth: _downloadBandwidth,
+                  );
+                  final speedMaxWidth = (constraints.maxWidth * 0.45)
+                      .clamp(0.0, 200.0)
+                      .toDouble();
+                  final showSpeedIcon = speedMaxWidth >= 36;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.file.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: BngType.bodyStrong.copyWith(
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      if (summary.isNotEmpty)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: speedMaxWidth),
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (showSpeedIcon) ...[
+                                  const Icon(
+                                    Icons.speed_rounded,
+                                    size: 16,
+                                    color: Colors.white70,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    summary,
+                                    key: const ValueKey('video-topbar-speed'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    softWrap: false,
+                                    style: BngType.tiny.copyWith(
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
-            if (_bandwidth > 0)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.speed_rounded,
-                      size: 16,
-                      color: Colors.white70,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      formatBps(_bandwidth),
-                      key: const ValueKey('video-topbar-speed'),
-                      style: BngType.tiny.copyWith(color: Colors.white),
-                    ),
-                  ],
-                ),
-              ),
             if (widget.qualities.length > 1) _qualityMenu(),
           ],
         ),
@@ -1207,35 +1280,44 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       right: 0,
       child: IgnorePointer(
         child: Center(
-          child: Container(
-            key: const ValueKey('video-buffering-banner'),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.62),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white70,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              key: const ValueKey('video-buffering-banner'),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.62),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white70,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  bufferStatusText(
-                    position: _position,
-                    buffered: _buffered,
-                    duration: _duration,
-                    bandwidth: _bandwidth,
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      bufferStatusText(
+                        position: _position,
+                        buffered: _buffered,
+                        duration: _duration,
+                        bandwidth: _bandwidth,
+                        cacheBandwidth: _cacheBandwidth,
+                        downloadBandwidth: _downloadBandwidth,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: BngType.tiny.copyWith(color: Colors.white),
+                    ),
                   ),
-                  style: BngType.tiny.copyWith(color: Colors.white),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1329,29 +1411,48 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                   onPressed: PlatformBridge.isAndroid ? _togglePlay : null,
                 ),
                 Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      activeTrackColor: c.accent,
-                      thumbColor: c.accent,
-                      inactiveTrackColor: Colors.white30,
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 12,
-                      ),
-                    ),
-                    child: Slider(
-                      min: 0,
-                      max: max,
-                      value: value,
-                      onChanged: PlatformBridge.isAndroid
-                          ? (v) => _seekTo(v.round())
-                          : null,
-                    ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final timeMaxWidth = (constraints.maxWidth * 0.6)
+                          .clamp(0.0, 240.0)
+                          .toDouble();
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                activeTrackColor: c.accent,
+                                thumbColor: c.accent,
+                                inactiveTrackColor: Colors.white30,
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 12,
+                                ),
+                              ),
+                              child: Slider(
+                                min: 0,
+                                max: max,
+                                value: value,
+                                onChanged: PlatformBridge.isAndroid
+                                    ? (v) => _seekTo(v.round())
+                                    : null,
+                              ),
+                            ),
+                          ),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: timeMaxWidth),
+                            child: Text(
+                              '${_clock(_position)} / ${_clock(_duration)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              softWrap: false,
+                              style: BngType.tiny.copyWith(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                ),
-                Text(
-                  '${_clock(_position)} / ${_clock(_duration)}',
-                  style: BngType.tiny.copyWith(color: Colors.white),
                 ),
                 // 全屏按钮就放在进度条这一行的右端（时间之后），不再放顶栏。
                 if (PlatformBridge.isAndroid)

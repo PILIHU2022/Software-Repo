@@ -14,10 +14,11 @@ class MediaTypesTest {
     fun videoNamesMatchTheBrowseList() {
         for (name in listOf(
             "clip.mp4", "clip.MKV", "clip.mov", "clip.webm", "clip.avi",
-            "clip.flv", "clip.ts", "clip.m4v", "clip.3gp",
+            "clip.flv", "clip.ts", "clip.m4v", "clip.wmv",
         )) {
             assertTrue(name, isVideoName(name))
         }
+        assertFalse("Go preview does not classify .3gp as video", isVideoName("clip.3gp"))
         assertFalse(isVideoName("photo.jpg"))
         assertFalse(isVideoName("no-extension"))
         assertFalse(isVideoName("clip.mp4.part"))
@@ -28,12 +29,28 @@ class MediaTypesTest {
         for (name in listOf(
             "photo.jpg", "photo.JPEG", "photo.png", "photo.gif", "photo.webp",
             "photo.bmp", "photo.heic", "photo.heif", "photo.tif", "photo.tiff",
-            "photo.avif", "photo.svg",
+            "photo.avif", "photo.jpe", "photo.jfif", "photo.pjp", "photo.svg",
         )) {
             assertTrue(name, isImageName(name))
         }
         assertFalse(isImageName("clip.mp4"))
         assertFalse(isImageName("README"))
+    }
+
+    @Test
+    fun previewableNamesMirrorGoPreviewExtensions() {
+        for (name in listOf(
+            "a.md", "a.txt", "a.jpg", "a.wmv", "a.mp3", "a.pdf", "a.svg",
+            "a.MP4", "a.OPUS", "a.markdown",
+        )) {
+            assertTrue(name, isPreviewableName(name))
+        }
+        for (name in listOf("a.zip", "a.rar", "a.exe", "a.apk", "a.3gp", "README")) {
+            assertFalse(name, isPreviewableName(name))
+        }
+        assertTrue(isAudioName("a.mp3"))
+        assertTrue(isAudioName("a.opus"))
+        assertFalse(isAudioName("a.wav.part"))
     }
 
     @Test

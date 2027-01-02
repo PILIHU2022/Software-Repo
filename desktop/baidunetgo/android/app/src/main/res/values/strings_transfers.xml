@@ -54,6 +54,7 @@
     <string name="transfer_action_retry">重试</string>
     <string name="transfer_action_cancel">取消</string>
     <string name="transfer_action_remove">移除</string>
+    <string name="transfer_action_resume_upload">继续上传</string>
     <string name="transfer_action_cancel_upload">取消上传</string>
     <string name="transfer_pause_all">全部暂停</string>
     <string name="transfer_resume_all">全部继续</string>
@@ -73,14 +74,18 @@
     <string name="transfer_backup_resume">继续备份</string>
     <string name="transfer_backup_cancel">取消备份</string>
     <string name="transfer_backup_cancel_title">取消备份？</string>
-    <string name="transfer_backup_cancel_message">正在进行的备份会停止；已经上传的文件会保留，下次备份可以继续。</string>
+    <string name="transfer_backup_cancel_message">正在进行的备份会停止；已上传的分片和文件会保留，下次开始备份时会从断点继续，已计算过的文件校验不会重复。</string>
     <string name="transfer_backup_cancel_confirm">停止备份</string>
     <string name="transfer_backup_paused_hint">备份已暂停，已上传的文件不会重复</string>
-    <string name="transfer_backup_counts">%1$d 上传 · %2$d 跳过 · %3$d 失败</string>
+    <string name="transfer_backup_counts">已上传 %1$d 个 · 跳过 %2$d 个 · 失败 %3$d 个</string>
     <string name="transfer_backup_processed">已处理 %1$d / %2$d 个文件</string>
+    <string name="transfer_backup_scanned">已扫描 %1$d 个文件</string>
     <string name="transfer_backup_remaining">剩余 %1$d 项</string>
+    <string name="transfer_backup_upload_speed">上传 %1$s</string>
     <string name="transfer_backup_uploaded_bytes">已上传 %1$s</string>
     <string name="transfer_backup_phase_elapsed">%1$s · 已 %2$d 秒</string>
+    <string name="transfer_backup_phase_elapsed_minutes">%1$s · 已 %2$d 分钟</string>
+    <string name="transfer_backup_phase_elapsed_hours">%1$s · 已 %2$d 小时</string>
 
     <!-- Backup phases (Go: index / scan / hash / upload / compare / wait) -->
     <string name="transfer_phase_index">读取云端目录</string>
@@ -91,8 +96,9 @@
     <string name="transfer_phase_wait">等待你选择</string>
 
     <!-- Backup file list (Go: hashing / uploading / skipped / failed / paused / canceled) -->
-    <string name="transfer_backup_files_uploading">备份正在上传 %1$d 个文件</string>
+    <string name="transfer_backup_files_active">备份当前 %1$d 个文件（上传中 %2$d · 比对中 %3$d · 已暂停 %4$d）</string>
     <string name="transfer_backup_files_recent">备份最近处理 %1$d 个文件</string>
+    <string name="transfer_backup_files_failed">失败 %1$d 个</string>
     <string name="transfer_backup_files_more">还有 %1$d 个文件</string>
     <string name="transfer_file_hashing">比对中</string>
     <string name="transfer_file_paused">已暂停</string>

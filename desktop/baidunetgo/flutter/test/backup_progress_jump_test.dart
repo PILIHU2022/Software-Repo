@@ -17,6 +17,8 @@ AppStore makeStore({bool running = true, bool booting = false}) {
   if (running) {
     store.backup = const BackupStatus(
       running: true,
+      plan: 100,
+      remaining: 58,
       progress: BackupProgress(
         folder: '照片',
         file: '照片/IMG_001.jpg',
@@ -67,7 +69,7 @@ void main() {
     expect(find.text('42%'), findsOneWidget);
     expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
     // 计数那一行留在卡片顶部。
-    expect(find.textContaining('40 上传 · 2 跳过 · 0 失败'), findsOneWidget);
+    expect(find.textContaining('已上传 40 个 · 跳过 2 个 · 失败 0 个'), findsOneWidget);
     // 备份页顶部的按钮：运行中是暂停 + 停止。
     expect(find.text('暂停'), findsOneWidget);
     expect(find.text('停止'), findsOneWidget);

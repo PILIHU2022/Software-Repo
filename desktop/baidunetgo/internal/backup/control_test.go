@@ -219,7 +219,7 @@ func TestPauseOneFileInFlightKeepsTheRestUploading(t *testing.T) {
 		t.Fatal("the run ended while a file was paused")
 	}
 
-	// Resume it in the same run: it starts over from the beginning.
+	// Resume it in the same run: the worker picks it up again.
 	open()
 	if err := f.ctrl.Resume(remote); err != nil {
 		t.Fatalf("Resume: %v", err)
@@ -401,9 +401,10 @@ func TestAPausedFileIsStillPausedWhenTheRunIsStopped(t *testing.T) {
 	}
 }
 
-// TestPlannedCountsTheWalk checks Progress.Planned: every report of the upload
-// half says how many files the walk found, the reports of the walk itself say 0,
-// and a run of nothing but skips still plans what it found.
+// TestPlannedCountsTheWalk checks Progress.Planned: the walk's own reports carry
+// no plan yet, the plan is fixed when the walk has collected every file, and
+// every report after that (hash, skip, upload) says how many files the run
+// plans. A run of nothing but skips still plans what it found.
 func TestPlannedCountsTheWalk(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.txt", "hello")
@@ -426,9 +427,19 @@ func TestPlannedCountsTheWalk(t *testing.T) {
 		switch e.Phase {
 		case phaseUpload:
 			uploads = append(uploads, e)
-		case phaseHash, phaseSkip:
+		case phaseScan:
 			if e.Planned != 0 {
-				t.Errorf("%q report while the walk runs has planned %d, want 0", e.Phase, e.Planned)
+				t.Errorf("scan report has planned %d, want 0 until the walk has collected every file", e.Planned)
+			}
+			if e.Uploaded+e.Skipped+e.Failed+e.Canceled != 0 {
+				t.Errorf("scan report counts files finished before the plan is known: %+v", e)
+			}
+		case phaseHash, phaseSkip:
+			if e.Planned != 2 {
+				t.Errorf("%q report has planned %d, want 2", e.Phase, e.Planned)
+			}
+			if e.Files != 2 {
+				t.Errorf("%q report has files %d, want 2", e.Phase, e.Files)
 			}
 		}
 	}

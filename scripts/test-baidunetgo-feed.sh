@@ -6,7 +6,7 @@
 # It builds throwaway dist directories in a temporary directory (empty files
 # with the real installer names — the generator only reads names) and checks
 # the feed it writes:
-#   1. a full dist (Linux Flutter tarball + Windows MyGo zip, desktop version
+#   1. a full dist (Linux Flutter tarball + Windows Flutter zip, desktop version
 #      VERSION.REVISION) publishes both x86 platforms with release asset URLs,
 #      the --notes text and parseable JSON;
 #   2. a dist with only the setup exe, or only the .deb, falls back to it;
@@ -147,8 +147,8 @@ new_dist "$meta" \
     "BaiduNetGo-$VERSION-linux-amd64.tar.gz" \
     "BaiduNetGo-$VERSION-windows-amd64.zip"
 {
-    echo "app=baidunetgo-mygo"
-    echo "project=BaiduNetGo Windows desktop"
+    echo "app=baidunetgo-flutter-windows"
+    echo "project=BaiduNetGo Flutter Windows desktop"
     echo "source=desktop/baidunetgo"
     echo "source_commit=0123456789abcdef0123456789abcdef01234567"
     echo "version_source=0.16.1"
@@ -169,7 +169,7 @@ new_dist "$partial" \
     "BaiduNetGo-$VERSION-linux-amd64.tar.gz" \
     "BaiduNetGo-$VERSION-windows-amd64.zip"
 {
-    echo "app=baidunetgo-mygo"
+    echo "app=baidunetgo-flutter-windows"
     echo "version_name=$VERSION"
     echo "version=$VERSION"
 } >"$partial/build-info.txt"

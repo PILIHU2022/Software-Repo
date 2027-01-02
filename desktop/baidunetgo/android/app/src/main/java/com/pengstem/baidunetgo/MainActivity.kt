@@ -12,12 +12,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -30,11 +33,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pengstem.baidunetgo.data.LauncherIcon
+import com.pengstem.baidunetgo.data.LauncherIconArt
+import com.pengstem.baidunetgo.data.LauncherIcons
 import com.pengstem.baidunetgo.data.ThemeMode
 import com.pengstem.baidunetgo.ui.AppUiState
 import com.pengstem.baidunetgo.ui.AppViewModel
@@ -71,10 +80,34 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The alias PackageManager currently has enabled. BootScreen shows it
+        // while booting (state.settings still defaults to Classic then), and on
+        // Android 12+ the persisted Splash theme is synced to it before Compose
+        // draws, so a cold start through any alias (or recents) shows the chosen
+        // icon even if bootstrap never gets to publish its reconciled settings.
+        val initialIcon = runCatching { LauncherIcons.active(this) }
+            .getOrDefault(LauncherIcon.Classic)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { splashScreen.setSplashScreenTheme(initialIcon.splashThemeRes) }
+        }
         enableEdgeToEdge()
         setContent {
             val vm: AppViewModel = appViewModel
             val state by vm.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(state.booting, state.settings.launcherIcon) {
+                // While booting, state.settings is still the default
+                // (LauncherIcon.Classic); persisting its theme here would
+                // overwrite the correct alias theme onCreate just saved and the
+                // next cold start could show Classic again if the process dies
+                // before bootstrap finishes. Only the reconciled settings (and
+                // later settings changes) win.
+                if (!state.booting && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        splashScreen.setSplashScreenTheme(state.settings.launcherIcon.splashThemeRes)
+                    }
+                }
+            }
 
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (state.settings.theme) {
@@ -92,7 +125,7 @@ class MainActivity : ComponentActivity() {
                 NotificationPermissionEffect(state = state, vm = vm)
 
                 when {
-                    state.booting -> BootScreen()
+                    state.booting -> BootScreen(icon = initialIcon)
                     state.session is SessionState.SignedOut -> SignInRoute(
                         state = state,
                         vm = vm,
@@ -133,12 +166,29 @@ private fun SignInRoute(
 }
 
 @Composable
-private fun BootScreen() {
+private fun BootScreen(icon: LauncherIcon) {
+    val context = LocalContext.current
+    // Shows the alias PackageManager has enabled while booting (the settings
+    // defaults still say Classic until bootstrap finishes, so state.settings
+    // cannot drive this screen). LauncherIconArt renders the adaptive icon to
+    // a crisp bitmap (Compose's painterResource cannot inflate an
+    // <adaptive-icon> XML), so the mark is sharp at any density.
+    val art = remember(icon) { LauncherIconArt.bitmap(context, icon)?.asImageBitmap() }
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (art != null) {
+                Image(
+                    bitmap = art,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(RoundedCornerShape(20.dp)),
+                )
+            }
             LoadingIndicator()
             Text(
                 text = stringResource(R.string.app_name),

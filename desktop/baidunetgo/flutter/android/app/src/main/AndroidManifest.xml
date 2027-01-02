@@ -18,6 +18,14 @@
     <!-- 安装更新：把下载好的 APK 交给系统安装器，按同包名同签名覆盖安装。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
+    <!-- Android 11+ 包可见性：让 queryIntentActivities 能发现文件查看器。 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <application
         android:label="BaiduNetGo"
         android:name="${applicationName}"

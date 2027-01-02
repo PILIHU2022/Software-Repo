@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +54,8 @@ import com.pengstem.baidunetgo.R
 import com.pengstem.baidunetgo.data.RunKind
 import com.pengstem.baidunetgo.data.RunSnapshot
 import com.pengstem.baidunetgo.data.TransferRecord
+import com.pengstem.baidunetgo.data.backupOverallFraction
+import com.pengstem.baidunetgo.data.backupUploadSpeed
 import com.pengstem.baidunetgo.goapi.BackupFileProgress
 import com.pengstem.baidunetgo.goapi.BackupStatus
 import com.pengstem.baidunetgo.goapi.BngApi
@@ -66,6 +70,7 @@ import com.pengstem.baidunetgo.ui.components.ExpressiveSegmentedRow
 import com.pengstem.baidunetgo.ui.components.RunProgressCard
 import com.pengstem.baidunetgo.ui.components.TonalCard
 import com.pengstem.baidunetgo.ui.icons.MageIcons
+import com.pengstem.baidunetgo.ui.isPreviewableName
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -102,6 +107,7 @@ fun TransferScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     // The container is built in Application.onCreate; the runCatching keeps
     // previews and tests (where the Application is not the app's own) on the
     // graceful "core unavailable" path instead of throwing.
@@ -155,13 +161,13 @@ fun TransferScreen(
             try {
                 block(client)
                 mutationCount += 1
-                actionNotice = context.getString(noticeRes)
+                actionNotice = resources.getString(noticeRes)
                 noticeTick += 1
                 live = fetchTransferLive(client, live)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                actionError = context.getString(R.string.error_generic, transferErrorMessage(e))
+                actionError = resources.getString(R.string.error_generic, transferErrorMessage(e))
             } finally {
                 busy = false
             }
@@ -210,7 +216,7 @@ fun TransferScreen(
                 try {
                     mutationCount += 1
                     vm.cancelRun(activeKind)
-                    actionNotice = context.getString(R.string.transfer_notice_backup_cancelled)
+                    actionNotice = resources.getString(R.string.transfer_notice_backup_cancelled)
                     noticeTick += 1
                     // Let the runner post the cancel and unwind, then read the
                     // core's status again; the 1 s poll also catches up.
@@ -220,7 +226,7 @@ fun TransferScreen(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    actionError = context.getString(R.string.error_generic, transferErrorMessage(e))
+                    actionError = resources.getString(R.string.error_generic, transferErrorMessage(e))
                 } finally {
                     busy = false
                 }
@@ -409,6 +415,7 @@ fun TransferScreen(
                         task = task,
                         busy = busy,
                         onAction = { action -> taskAction(action, task.id) },
+                        onOpenDownloaded = vm::openDownloadedFile,
                     )
                 }
             }
@@ -678,13 +685,24 @@ private fun BackupRunCard(
     modifier: Modifier = Modifier,
 ) {
     val progress = backup.progress
-    val totalFiles = progress.files
-    val finished = progress.uploaded + progress.skipped + progress.failed
-    val overall = if (totalFiles <= 0) {
-        0f
-    } else {
-        (finished.toFloat() / totalFiles).coerceIn(0f, 1f)
-    }
+    val plan = backup.plan
+    // Overall progress follows the Go core's plan / remaining (the numbers
+    // behind 剩余 N 项): remaining counts paused files as still to come and
+    // canceled ones as done, so the finished share is (plan - remaining) / plan.
+    // While Go is still scanning (plan == 0) the bar stays at 0% instead of
+    // inventing a share from the files walked so far, and a finished run is
+    // complete. `peakOverall` keeps the bar from moving backwards while the
+    // same run's snapshots arrive (an out-of-order event or a revised plan);
+    // this card is only composed for an active or paused run, so the next run
+    // starts again from 0.
+    // Reset the peak when a fresh run starts after an inactive/paused stretch
+    // (paused=true, running=false -> running=true, paused=false): Go treats
+    // Resume as a new run starting at 0%, and the card stays composed across
+    // the pause. While paused itself the key does not change, so the share
+    // shown when pausing is kept.
+    var peakOverall by remember(backup.running, backup.paused) { mutableStateOf(0f) }
+    val overall = maxOf(peakOverall, backupOverallFraction(backup)).coerceIn(0f, 1f)
+    SideEffect { peakOverall = maxOf(peakOverall, overall) }
     val animatedOverall by animateFloatAsState(
         targetValue = overall,
         animationSpec = ExpressiveMotion.defaultEffects(),
@@ -694,18 +712,28 @@ private fun BackupRunCard(
     val running = backup.running
     val phaseText = backupPhaseText(backup)
     val showPhase = running && !paused && phaseText.isNotEmpty()
-    val remaining = if (backup.plan > 0 && backup.remaining > 0) backup.remaining else 0
+    val remaining = if (plan > 0 && backup.remaining > 0) backup.remaining else 0
+    val processedFiles = if (plan > 0) {
+        (plan.toLong() - backup.remaining.toLong()).coerceIn(0L, plan.toLong()).toInt()
+    } else {
+        0
+    }
+    val uploadSpeed = backupUploadSpeed(backup)
     val counts = stringResource(
         R.string.transfer_backup_counts,
         progress.uploaded,
         progress.skipped,
         progress.failed,
     )
-    val processed = stringResource(
-        R.string.transfer_backup_processed,
-        finished,
-        totalFiles,
-    )
+    val processed = if (plan > 0) {
+        stringResource(R.string.transfer_backup_processed, processedFiles, plan)
+    } else if (running && !paused && progress.files > 0) {
+        // Scanning: the plan (and therefore a percentage) is not known yet, so
+        // only report how many candidates the walk has found so far.
+        stringResource(R.string.transfer_backup_scanned, progress.files)
+    } else {
+        null
+    }
 
     TonalCard(
         modifier = modifier.fillMaxWidth(),
@@ -738,7 +766,7 @@ private fun BackupRunCard(
                         text = stringResource(R.string.transfer_live_refresh_error, fetchError),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f),
@@ -790,25 +818,39 @@ private fun BackupRunCard(
                 progress = { animatedOverall },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            if (running && !paused && uploadSpeed > 0L) {
                 Text(
-                    text = processed,
+                    text = stringResource(
+                        R.string.backup_upload_speed,
+                        AppFormat.speed(uploadSpeed),
+                    ),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-                if (remaining > 0) {
+            }
+            if (processed != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = stringResource(R.string.transfer_backup_remaining, remaining),
+                        text = processed,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (remaining > 0) {
+                        Text(
+                            text = stringResource(R.string.transfer_backup_remaining, remaining),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             Row(
@@ -836,20 +878,11 @@ private fun BackupRunCard(
                 }
             }
             if (showPhase) {
-                val phaseLine = if (backup.phaseSeconds >= 2) {
-                    stringResource(
-                        R.string.transfer_backup_phase_elapsed,
-                        phaseText,
-                        backup.phaseSeconds,
-                    )
-                } else {
-                    phaseText
-                }
                 Text(
-                    text = phaseLine,
+                    text = phaseElapsedText(phaseText, backup.phaseSeconds),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -891,7 +924,25 @@ private fun BackupFilesSection(
             file.state == "hashing" ||
             file.state == "paused"
     }
-    val shown = files.take(MAX_BACKUP_FILE_ROWS)
+    val failedCount = files.count { it.state == "failed" }
+    // Every failed file stays visible past the row cap, so a failure never
+    // hides behind 还有 N 个文件 while it can still be resumed or cancelled.
+    val shown = if (failedCount == 0) {
+        files.take(MAX_BACKUP_FILE_ROWS)
+    } else {
+        val otherBudget = (MAX_BACKUP_FILE_ROWS - failedCount).coerceAtLeast(0)
+        var shownOthers = 0
+        files.filter { file ->
+            when {
+                file.state == "failed" -> true
+                shownOthers < otherBudget -> {
+                    shownOthers += 1
+                    true
+                }
+                else -> false
+            }
+        }
+    }
     val hidden = files.size - shown.size
 
     Column(
@@ -902,6 +953,7 @@ private fun BackupFilesSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val busyCounts = backupFileBusyCounts(files)
             Icon(
                 painter = painterResource(MageIcons.Upload),
                 contentDescription = null,
@@ -909,16 +961,31 @@ private fun BackupFilesSection(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = stringResource(
-                    if (busyFiles) R.string.transfer_backup_files_uploading
-                    else R.string.transfer_backup_files_recent,
-                    files.size,
-                ),
+                text = if (busyFiles) {
+                    stringResource(
+                        R.string.transfer_backup_files_active,
+                        files.size,
+                        busyCounts.uploading,
+                        busyCounts.hashing,
+                        busyCounts.paused,
+                    )
+                } else {
+                    stringResource(R.string.transfer_backup_files_recent, files.size)
+                },
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (failedCount > 0) {
+                Text(
+                    text = stringResource(R.string.transfer_backup_files_failed, failedCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                )
+            }
         }
         TonalCard(
             modifier = Modifier.fillMaxWidth(),
@@ -965,8 +1032,11 @@ private fun BackupFileRow(
     val uploading = file.state.isEmpty() || file.state == "uploading"
     val hashing = file.state == "hashing"
     val paused = file.state == "paused"
+    val failed = file.state == "failed"
+    val canceled = file.state == "canceled" || file.state == "cancelled"
     val label = backupFileStateLabel(file.state)
-    val controllable = active && file.remote.isNotEmpty() && (uploading || hashing || paused)
+    val controllable = active && file.remote.isNotEmpty() &&
+        (uploading || hashing || paused || failed || canceled)
     val icon = when (file.state) {
         "hashing" -> MageIcons.Clock
         "paused" -> MageIcons.Clock
@@ -989,7 +1059,7 @@ private fun BackupFileRow(
         AppFormat.bytes(file.done),
         AppFormat.bytes(file.total),
     )
-    val speedText = if (file.speed > 0.0) AppFormat.speed(file.speed.toLong()) else ""
+    val speedText = if (uploading && file.speed > 0.0) AppFormat.speed(file.speed.toLong()) else ""
     val bytesWithSpeed = if (speedText.isNotEmpty() && speedText != "—") {
         stringResource(
             R.string.transfer_progress_bytes_speed,
@@ -1021,7 +1091,8 @@ private fun BackupFileRow(
                         text = file.name.ifBlank { file.remote },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
+                        softWrap = true,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -1057,52 +1128,81 @@ private fun BackupFileRow(
                         text = note,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = if (file.state == "failed") 8 else 4,
+                        softWrap = true,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             if (controllable) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (uploading || hashing) {
-                        TextButton(
+                    when {
+                        uploading || hashing -> TextButton(
                             onClick = onPause,
                             enabled = !busy,
                             contentPadding = CompactButtonPadding,
                         ) {
                             Text(text = stringResource(R.string.transfer_action_pause), maxLines = 1)
                         }
-                    } else if (paused) {
-                        TextButton(
+                        paused -> TextButton(
                             onClick = onResume,
                             enabled = !busy,
                             contentPadding = CompactButtonPadding,
                         ) {
                             Text(text = stringResource(R.string.transfer_action_resume), maxLines = 1)
                         }
+                        failed || canceled -> TextButton(
+                            onClick = onResume,
+                            enabled = !busy,
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.transfer_action_resume_upload),
+                                maxLines = 1,
+                            )
+                        }
                     }
-                    TextButton(
-                        onClick = onCancel,
-                        enabled = !busy,
-                        contentPadding = CompactButtonPadding,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.transfer_action_cancel_upload),
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                        )
+                    if (!canceled) {
+                        TextButton(
+                            onClick = onCancel,
+                            enabled = !busy,
+                            contentPadding = CompactButtonPadding,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.transfer_action_cancel_upload),
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
         }
-        if (uploading || paused) {
-            LinearProgressIndicator(
-                progress = { file.progress.toFloat() },
+        if (uploading || (paused && file.total > 0L)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 24.dp),
-                color = if (uploading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
-            )
+            ) {
+                LinearProgressIndicator(
+                    progress = { file.progress.toFloat() },
+                    modifier = Modifier.weight(1f),
+                    color = if (uploading) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+                )
+                Text(
+                    text = AppFormat.percent(file.progress.toFloat()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -1114,8 +1214,10 @@ private fun TransferTaskCard(
     busy: Boolean,
     onAction: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDownloaded: (TransferTask) -> Unit = {},
 ) {
     val uploading = task.kind == "upload"
+    val downloading = task.kind == "download"
     val isDone = task.isDone
     val isFailed = task.isFailed
     val isPaused = task.isPaused
@@ -1180,8 +1282,17 @@ private fun TransferTaskCard(
         .ifBlank { task.remote }
         .ifBlank { task.local }
         .ifBlank { unknownName }
+    val previewable = isPreviewableName(displayName)
+    val canOpen = downloading && isDone && task.local.isNotBlank()
 
-    TonalCard(modifier = modifier.fillMaxWidth()) {
+    TonalCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = if (canOpen) {
+            { onOpenDownloaded(task) }
+        } else {
+            null
+        },
+    ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1229,6 +1340,13 @@ private fun TransferTaskCard(
                     color = MaterialTheme.colorScheme.error,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (downloading && !previewable) {
+                Text(
+                    text = stringResource(R.string.files_open_after_download),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (task.local.isNotBlank() || task.remote.isNotBlank()) {
@@ -1336,6 +1454,51 @@ private fun etaLabel(left: Long, speed: Double): String {
                 stringResource(R.string.transfer_eta_hours_minutes, hours, minutes)
             }
         }
+    }
+}
+
+/** Counts of the in-flight backup rows by state (an empty state is uploading). */
+internal data class BackupBusyCounts(
+    val uploading: Int = 0,
+    val hashing: Int = 0,
+    val paused: Int = 0,
+)
+
+internal fun backupFileBusyCounts(files: List<BackupFileProgress>): BackupBusyCounts {
+    var uploading = 0
+    var hashing = 0
+    var paused = 0
+    for (file in files) {
+        when (file.state) {
+            "", "uploading" -> uploading += 1
+            "hashing" -> hashing += 1
+            "paused" -> paused += 1
+        }
+    }
+    return BackupBusyCounts(uploading = uploading, hashing = hashing, paused = paused)
+}
+
+/** Phase label plus its elapsed time: seconds, minutes (>=1min), hours (>=1h). */
+@Composable
+internal fun phaseElapsedText(phase: String, seconds: Int): String {
+    if (seconds < 2) return phase
+    val context = LocalContext.current
+    return when {
+        seconds >= 3600 -> context.getString(
+            R.string.transfer_backup_phase_elapsed_hours,
+            phase,
+            seconds / 3600,
+        )
+        seconds >= 60 -> context.getString(
+            R.string.transfer_backup_phase_elapsed_minutes,
+            phase,
+            seconds / 60,
+        )
+        else -> context.getString(
+            R.string.transfer_backup_phase_elapsed,
+            phase,
+            seconds,
+        )
     }
 }
 

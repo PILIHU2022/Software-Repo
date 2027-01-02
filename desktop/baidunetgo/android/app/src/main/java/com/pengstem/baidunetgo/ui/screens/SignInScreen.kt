@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +99,7 @@ fun SignInScreen(
     var showCookieDialog by rememberSaveable { mutableStateOf(false) }
     var webLoginError by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val resources = LocalResources.current
     val webLoginLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -107,11 +109,11 @@ fun SignInScreen(
             val cookie = result.data?.getStringExtra(WebLoginActivity.EXTRA_COOKIE).orEmpty()
             when {
                 cookie.isBlank() -> {
-                    webLoginError = context.getString(R.string.signin_web_no_cookie)
+                    webLoginError = resources.getString(R.string.signin_web_no_cookie)
                 }
 
                 !cookie.contains("BDUSS=") -> {
-                    webLoginError = context.getString(R.string.signin_web_no_bduss)
+                    webLoginError = resources.getString(R.string.signin_web_no_bduss)
                 }
 
                 else -> {

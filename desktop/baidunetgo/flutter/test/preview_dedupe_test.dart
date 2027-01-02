@@ -164,8 +164,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
     expect(find.text('25%'), findsOneWidget);
-    expect(find.text('已获取 1000 B / 3.9 KB'), findsOneWidget);
-    expect(find.text('1.0 KB/s'), findsOneWidget);
+    expect(find.text('已缓存 1000 B / 3.9 KB'), findsOneWidget);
+    expect(find.text('下载速度 1.0 KB/s'), findsOneWidget);
     expect(store.apiFake.progressCalls, greaterThanOrEqualTo(1));
 
     store.previewCompleter.complete(

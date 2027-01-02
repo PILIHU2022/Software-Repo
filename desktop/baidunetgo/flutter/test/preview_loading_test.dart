@@ -69,8 +69,8 @@ void main() {
     );
     expect(find.text('正在获取 PDF'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
-    expect(find.text('已获取 1.2 MB / 3.0 MB'), findsOneWidget);
-    expect(find.text('1.8 MB/s'), findsOneWidget);
+    expect(find.text('已缓存 1.2 MB / 3.0 MB'), findsOneWidget);
+    expect(find.text('下载速度 1.8 MB/s'), findsOneWidget);
     final bar = tester.widget<LinearProgressIndicator>(
       find.byType(LinearProgressIndicator),
     );
@@ -81,7 +81,7 @@ void main() {
     await tester.pumpWidget(
       wrap(const PreviewLoadingBanner(label: '正在获取图片', done: 4096)),
     );
-    expect(find.text('已获取 4.0 KB'), findsOneWidget);
+    expect(find.text('已缓存 4.0 KB'), findsOneWidget);
     final bar = tester.widget<LinearProgressIndicator>(
       find.byType(LinearProgressIndicator),
     );

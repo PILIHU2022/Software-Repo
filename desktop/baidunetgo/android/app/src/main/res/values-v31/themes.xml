@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash screen. Theme.BaiduNetGo intentionally leaves
+         windowSplashScreenAnimatedIcon and windowSplashScreenIconBackgroundColor
+         unset. When PackageManager has no persisted Splash theme yet (first
+         launch after install/clear data, or a lost persisted value),
+         ActivityRecord falls back to this base theme and AOSP
+         SplashscreenContentDrawer then takes the current activity-alias's
+         adaptive icon through its activityInfo.icon fallback. That alias is the
+         icon the user picked and its <background> is the colour the system
+         paints, so even the first cold start follows the selection instead of
+         pinning Classic. A non-transparent icon card colour here would override
+         the adaptive icon's own background when the fallback draws the whole
+         icon, so the base leaves that unset (transparent) as well; the day/night
+         windowSplashScreenBackground below still sets the window colour.
+         MainActivity persists the matching Theme.BaiduNetGo.Splash.* through
+         SplashScreen.setSplashScreenTheme for later cold starts from any entry
+         point (launcher alias, recents, notification, direct MainActivity). Each
+         child pins its plain-vector icon plus a non-transparent icon card colour
+         that differs from the inherited windowSplashScreenBackground, so AOSP
+         keeps mFinalIconSize = 160dp and draws a 160dp MaskBackgroundDrawable
+         card (mNoBackgroundScale = 1.2 is not applied). Keep the parent
+         Theme.BaiduNetGo so windowBackground and the day/night splash background
+         stay identical. -->
+    <style name="Theme.BaiduNetGo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/window_background</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.Classic" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_classic</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_classic</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.International" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_intl</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_intl</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.Svip" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_svip</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_svip</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.NewYear" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_op</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_bg_op</item>
+    </style>
+
+    <style name="Theme.BaiduNetGo.Splash.Original" parent="Theme.BaiduNetGo">
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_original</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+    </style>
+</resources>

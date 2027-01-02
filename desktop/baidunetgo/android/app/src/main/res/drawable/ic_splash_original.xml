@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain (non-adaptive) VectorDrawable for the Android 12+ system splash screen.
+  Not an <adaptive-icon>: windowSplashScreenAnimatedIcon with an adaptive icon
+  draws a different path (foreground-only handling when activity icon is used,
+  or ImmobileIconDrawable without system card when explicitly set). With a plain
+  vector and windowSplashScreenIconBackgroundColor set, AOSP draws a system
+  MaskBackgroundDrawable card in that colour behind our foreground.
+
+  AOSP android-15.0.0_r1 SplashscreenContentDrawer / SplashscreenIconDrawableFactory:
+    - starting_surface_icon_size = 160dp (mIconSize), starting_surface_default_icon_size
+      = 108dp (mDefaultIconSize). In SplashViewBuilder.build(), because mSplashScreenIcon
+      != null and mIconBgColor is neither TRANSPARENT nor mThemeColor (all 5 Splash
+      themes set iconBackgroundColor different from windowSplashScreenBackground),
+      mFinalIconSize *= mNoBackgroundScale is SKIPPED and mFinalIconSize stays 160dp.
+      splash_icon_no_background_scale_factor is 1.2 in libs/WindowManager/Shell
+      res/values/dimen.xml (would inflate the card to 192dp if triggered).
+    - makeIconDrawable(..., legacy=false): drawBackground = true, so background[1] =
+      MaskBackgroundDrawable(iconBgColor) sized mFinalIconSize = 160dp (clipped by
+      config_icon_mask, squircle ~8% corner radius on 100 units), and foreground[0] =
+      ImmobileIconDrawable(AdaptiveForegroundDrawable(vector), 108dp, 160dp).
+    - AdaptiveForegroundDrawable.updateLayerBounds: DEFAULT_VIEW_PORT_SCALE =
+      1/(1+2*0.25) = 2/3, inset = int(bounds/(2/3*2)) = int(bounds*0.75), outRect
+      half-width = inset, full width = 2*int(srcIconSizePx*0.75).
+      On 160dp mFinalIconSize (vector pre-drawn into a 108dp bitmap, then drawn
+      scaled by 160/108 into the 160dp icon frame): at 480dpi srcIconSizePx = 324px,
+      DEFAULT_VIEW_PORT_SCALE*2 = 4/3 in float32 is 1.3333334 -> 324/1.3333334 =
+      242.99998 -> int = 242 -> outRect width = 484px -> drawn at 484 * (480/324) =
+      717.04px inside the 480px (160dp) frame = 239.01dp. Effective vector canvas
+      width on screen is ~239-240dp (~1.495 * 160dp).
+    - With viewport 108, 1 vector unit = 239.01 / 108 = 2.213dp on screen.
+      Group scale 0.80 maps our 60-unit-wide cloud (x 24..84, y ~30..78 in 108 layer
+      coordinates, same as mipmap ic_launcher_*_fg.png) to 60 * 0.80 * 2.213 = ~106dp
+      wide (~66% of the 160dp card), centred at pivot (53.87, 54) -> screen centre.
+      No rounded rect is drawn in the vector itself, so no double tile or overflow.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original 24x24 cloud+arrow art scaled into the same ~108-unit inner box as the rings. -->
+    <group android:scaleX="0.80" android:scaleY="0.80" android:pivotX="54" android:pivotY="54">
+        <group android:scaleX="4.2" android:scaleY="4.2">
+            <path android:fillColor="#FFFFFF" android:pathData="M11.86,9.04 C11.86,10.97 10.29,12.54 8.36,12.54 C6.43,12.54 4.86,10.97 4.86,9.04 C4.86,7.11 6.43,5.54 8.36,5.54 C10.29,5.54 11.86,7.11 11.86,9.04 Z" />
+            <path android:fillColor="#FFFFFF" android:pathData="M21.29,6.08 C21.29,8.61 19.24,10.66 16.71,10.66 C14.18,10.66 12.13,8.61 12.13,6.08 C12.13,3.55 14.18,1.50 16.71,1.50 C19.24,1.50 21.29,3.55 21.29,6.08 Z" />
+            <path android:fillColor="#FFFFFF" android:pathData="M4.86,9.04 H18.87 A2.15,2.15 0 0,1 21.02,11.19 V12.27 A2.15,2.15 0 0,1 18.87,14.42 H4.86 A2.15,2.15 0 0,1 2.71,12.27 V11.19 A2.15,2.15 0 0,1 4.86,9.04 Z" />
+            <!-- Same accent blue as the arrow in drawable/ic_launcher_foreground.xml:
+                 on the #FF2F6BFF original tile it stays invisible, so the splash
+                 shows the same blue tile + white cloud as the launcher icon. -->
+            <path android:fillColor="#FF2F6BFF" android:pathData="M10.52,15.50 L13.21,15.50 L13.21,18.46 L15.90,18.46 L11.86,22.50 L7.83,18.46 L10.52,18.46 Z" />
+        </group>
+    </group>
+</vector>

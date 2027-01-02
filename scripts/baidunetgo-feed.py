@@ -18,9 +18,10 @@ ignored), --tag is the release the assets are attached to, --notes is a
 markdown file with the changelog (without it the notes are synthesized from
 build-info.txt), and --platforms defaults to the two x86 targets the feed
 knows how to publish: linux/amd64 and windows/amd64 (linux-amd64 also works).
-The desktop pipeline builds both: Linux from Flutter
-(scripts/build-baidunetgo-flutter.sh --linux-only) and Windows from MyGo
-(scripts/build-baidunetgo-mygo.sh). The desktop version is VERSION.REVISION
+The desktop pipeline builds both from the Flutter project:
+scripts/build-baidunetgo-flutter.sh --linux-only on Linux and
+scripts/build-baidunetgo-flutter.sh --windows-only on a Windows host. The
+desktop version is VERSION.REVISION
 (four segments, for example 0.16.1.17), shared by both assets.
 
 The build-info.txt is written by either builder from the full
@@ -86,10 +87,10 @@ def normalize_platform(token: str) -> str:
 def is_fallback_asset(platform: str, name: str) -> bool:
     """Whether name can stand in for the platform's preferred installer."""
     if platform == "linux-amd64":
-        # The .deb mygo builds alongside the tarball; either installs the app.
+        # A .deb built alongside the tarball; either installs the app.
         return name.endswith(".deb") and ("_amd64" in name or "-amd64" in name)
     if platform == "windows-amd64":
-        # The NSIS setup exe, used when no portable zip was built.
+        # A setup exe from older builds, used when no portable zip is present.
         return name.lower().endswith(".exe") and "-amd64" in name
     return False
 

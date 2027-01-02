@@ -14,11 +14,22 @@ import com.pengstem.baidunetgo.data.VideoQuality
  * details dialog.
  */
 private val videoExtensions = setOf(
-    "mp4", "mkv", "mov", "webm", "avi", "flv", "ts", "m4v", "3gp",
+    "mp4", "mkv", "mov", "avi", "flv", "ts", "m4v", "webm", "wmv",
 )
 
 private val imageExtensions = setOf(
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "tif", "tiff", "avif", "svg",
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif",
+    "jpe", "jfif", "pjp", "tif", "tiff", "svg",
+)
+
+private val audioExtensions = setOf(
+    "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus",
+)
+
+private val textExtensions = setOf(
+    "txt", "md", "markdown", "json", "xml", "yml", "yaml", "toml", "ini",
+    "conf", "csv", "log", "go", "py", "js", "ts", "c", "h", "cc", "cpp",
+    "rs", "java", "kt", "sh", "css", "html", "htm", "svg",
 )
 
 /** The lower-case extension of [name], or "" when it has none. */
@@ -28,6 +39,22 @@ internal fun extensionOf(name: String): String =
 fun isVideoName(name: String): Boolean = extensionOf(name) in videoExtensions
 
 fun isImageName(name: String): Boolean = extensionOf(name) in imageExtensions
+
+fun isAudioName(name: String): Boolean = extensionOf(name) in audioExtensions
+
+/**
+ * Mirrors Go's `/api/preview` classification (image → pdf → video → audio →
+ * text → other): only these extensions are offered an in-app preview. Size
+ * limits are separate and do not change this format check.
+ */
+fun isPreviewableName(name: String): Boolean {
+    val extension = extensionOf(name)
+    return extension in imageExtensions ||
+        extension == "pdf" ||
+        extension in videoExtensions ||
+        extension in audioExtensions ||
+        extension in textExtensions
+}
 
 /**
  * The MIME type a viewer should be offered for [name]. Android's own table

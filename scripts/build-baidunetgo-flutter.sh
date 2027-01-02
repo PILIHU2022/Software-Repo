@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Build the BaiduNetGo Flutter desktop app (Linux bundle) and, for parity,
-# the Flutter Android APK directly from the complete source tree in
+# Build the BaiduNetGo Flutter desktop app (Linux and Windows bundles) and,
+# for parity, the Flutter Android APK directly from the complete source tree in
 # desktop/baidunetgo/.
 #
 # There is no upstream fetch, patch queue or prepared tree any more: the Go
@@ -10,41 +10,55 @@
 # tree), so the version scheme is maintained here instead of being derived from
 # a patch count.
 #
-# The UI is Flutter; the Go core runs inside the app as libbngcore.so (a
-# c-shared library built by the tree's own tools/build-bngcore-android.sh).
-# The desktop variant builds tools/build-bngcore-desktop.sh and
-# `flutter build linux`, whose CMake installs the library into the bundle.
+# The UI is Flutter; the Go core runs inside the app as a c-shared library
+# built by the tree's own tools scripts: tools/build-bngcore-desktop.sh for
+# libbngcore.so (Linux), tools/build-bngcore-windows.sh for bngcore.dll
+# (Windows, built on a Windows host), and tools/build-bngcore-android.sh for
+# libbngcore.so (Android). The desktop Flutter CMake files install the library
+# into the bundle.
 #
 # The production Android client is the Kotlin/Compose app built by
-# scripts/build-baidunetgo-kotlin.sh; CI builds only the Linux desktop bundle
-# with --linux-only. The Flutter Android build remains for local parity checks.
+# scripts/build-baidunetgo-kotlin.sh; CI builds the Linux desktop bundle with
+# --linux-only on ubuntu-24.04 and the Windows desktop bundle with
+# --windows-only on windows-latest. The Flutter Android build remains for local
+# parity checks.
 #
 # Usage:
 #   scripts/build-baidunetgo-flutter.sh [--out DIR] [--linux] [--linux-only]
+#                                      [--windows] [--windows-only]
 #                                      [--version-only]
 #
-# --out DIR       where the signed APK and build-info.txt are written
-#                 (default: dist/baidunetgo-flutter-android)
-# --linux         also build the Linux desktop bundle (after the Android APK)
-# --linux-only    build only the Linux desktop bundle (implies --linux); CI
-#                 uses this and needs no BNG_BUILD_NUMBER
-# --version-only  print the computed version fields and exit before any
-#                 toolchain/build step
+# --out DIR        where the signed APK and build-info.txt are written
+#                  (default: dist/baidunetgo-flutter-android)
+# --linux          also build the Linux desktop bundle (after the Android APK)
+# --linux-only     build only the Linux desktop bundle (implies --linux); CI
+#                  uses this and needs no BNG_BUILD_NUMBER
+# --windows        also build the Windows desktop bundle (after the Android
+#                  APK); `flutter build windows` requires a Windows host
+# --windows-only   build only the Windows desktop bundle (implies --windows);
+#                  needs no BNG_BUILD_NUMBER and must run on a Windows host
+# --linux-only and --windows-only are mutually exclusive
+# --version-only   print the computed version fields and exit before any
+#                  toolchain/build step
 #
 # What it does:
 #   1. reads desktop/baidunetgo/VERSION and desktop/baidunetgo/REVISION and
 #      computes the desktop version VERSION.REVISION and, when the Android APK
 #      is built, the Android versionCode/versionName (formula below);
 #   2. writes a valid semver version into flutter/pubspec.yaml;
-#   3. cross-compiles the Go core for arm64-v8a (and, with --linux, for the
-#      host) into the Flutter project's jniLibs;
-#   4. runs `flutter build apk --release` (or `flutter build linux`);
+#   3. cross-compiles the Go core for arm64-v8a into the Flutter project's
+#      jniLibs, or (for a desktop bundle) builds libbngcore.so / bngcore.dll;
+#   4. runs `flutter build apk --release`, `flutter build linux` and/or
+#      `flutter build windows`;
 #   5. signs the APK with apksigner and the patchwork keystore, verifies the
 #      signature and the package/version with aapt;
 #   6. copies the APK and build-info.txt into --out and prints
 #      PATCHWORK_RESULT_* lines. The Linux bundle is written to
 #      BNG_LINUX_OUT (default: dist/baidunetgo-flutter-linux) as
-#      BaiduNetGo-<version>-linux-amd64.tar.gz plus build-info.txt.
+#      BaiduNetGo-<version>-linux-amd64.tar.gz plus build-info.txt; the
+#      Windows bundle is written to BNG_WINDOWS_OUT (default:
+#      dist/baidunetgo-flutter-windows) as
+#      BaiduNetGo-<version>-windows-amd64.zip plus build-info.txt.
 #
 # Version scheme
 # --------------
@@ -52,8 +66,8 @@
 # decimal revision counter (for example 17). Both are maintained in the source
 # tree and must be bumped by hand. The two targets use separate versions:
 #
-#   desktop (Linux, and the Windows MyGo build) = MAJOR.MINOR.PATCH.REVISION
-#                                                (for example 0.16.1.17)
+#   desktop (Linux and Windows Flutter) = MAJOR.MINOR.PATCH.REVISION
+#                                         (for example 0.16.1.17)
 #   Android versionCode  = VERSION_BASE * 10000 + BUILD_SEQ
 #   Android versionName  = MAJOR.MINOR.PATCH.REVISION.BUILD_SEQ
 #
@@ -69,7 +83,8 @@
 # versionCode. The scheme is capped at VERSION_PART 2099 (0.99.9, 1.99.9 or
 # 2.9.9; 2.10.0 and up do not fit), REVISION 99 and BUILD_SEQ 9999, giving a
 # maximum of 2,099,999,999 (below Android's 2,100,000,000 limit). The desktop
-# version has no build sequence and is shared with scripts/build-baidunetgo-mygo.sh.
+# version has no build sequence and is shared by the Linux and Windows desktop
+# bundles.
 #
 # The last published Android build was 100097055 (0.10.0.97) and the last
 # published desktop version was 0.10.0.97; this script refuses to produce a
@@ -80,12 +95,13 @@
 #
 # BUILD_SEQ comes from BNG_BUILD_NUMBER (1..9999), which CI passes as
 # github.run_number for the Android build. It is only needed when the Android
-# APK is built (not with --linux-only). When it is not set locally, a per-base
-# counter in BNG_BUILD_SEQ_STATE (default .cache/baidunetgo/build-seq) is
-# incremented; it is written before the build, so a failed build still consumes
-# its sequence and the next one is larger. In CI (GITHUB_ACTIONS set) a missing
-# BNG_BUILD_NUMBER is an error for the Android build: a fresh runner has no
-# counter, and every build would otherwise get the same versionCode.
+# APK is built (not with --linux-only or --windows-only). When it is not set
+# locally, a per-base counter in BNG_BUILD_SEQ_STATE (default
+# .cache/baidunetgo/build-seq) is incremented; it is written before the build,
+# so a failed build still consumes its sequence and the next one is larger. In
+# CI (GITHUB_ACTIONS set) a missing BNG_BUILD_NUMBER is an error for the
+# Android build: a fresh runner has no counter, and every build would otherwise
+# get the same versionCode.
 #
 # Environment:
 #   FLUTTER_SDK               Flutter SDK (default: <repo>/.toolchain/flutter)
@@ -95,13 +111,15 @@
 #   PATCHWORK_STORE_PASSWORD / PATCHWORK_KEY_ALIAS / PATCHWORK_KEY_PASSWORD
 #   BNG_BUILD_NUMBER          Android 构建序号（1..9999）：同一条源码的每次
 #                             构建都必须更大，CI 传 github.run_number；不传时
-#                             用下面的本地计数器。--linux-only 不需要。公式、
-#                             上限和溢出行为见上。
+#                             用下面的本地计数器。--linux-only/--windows-only
+#                             不需要。公式、上限和溢出行为见上。
 #   BNG_BUILD_SEQ_STATE       本地计数器文件（默认 .cache/baidunetgo/build-seq）
 #   BNG_ANDROID_ABIS          Android ABI 列表（默认 arm64-v8a）
 #   BNG_LINUX_OUT             Linux 桌面包输出目录
 #                             （默认 dist/baidunetgo-flutter-linux）
-#   BNG_DESKTOP_FEED_URL      Linux 桌面包内置的默认更新 feed
+#   BNG_WINDOWS_OUT           Windows 桌面包输出目录
+#                             （默认 dist/baidunetgo-flutter-windows）
+#   BNG_DESKTOP_FEED_URL      Linux 与 Windows 桌面包内置的默认更新 feed
 #   BNG_ANDROID_FEED_URL      Android 包内置的默认更新 feed
 set -euo pipefail
 
@@ -109,8 +127,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$ROOT/desktop/baidunetgo"
 OUT="$ROOT/dist/baidunetgo-flutter-android"
 LINUX_OUT="${BNG_LINUX_OUT:-$ROOT/dist/baidunetgo-flutter-linux}"
+WINDOWS_OUT="${BNG_WINDOWS_OUT:-$ROOT/dist/baidunetgo-flutter-windows}"
 BUILD_LINUX=0
+BUILD_WINDOWS=0
 BUILD_ANDROID=1
+LINUX_ONLY=0
+WINDOWS_ONLY=0
 VERSION_ONLY=0
 
 # The update feed baked into the Go core. A feed set in the app's settings
@@ -128,12 +150,32 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --out) [[ $# -ge 2 ]] || die "--out needs a directory"; OUT="$2"; shift 2 ;;
         --linux) BUILD_LINUX=1; shift ;;
-        --linux-only) BUILD_LINUX=1; BUILD_ANDROID=0; shift ;;
+        --linux-only) LINUX_ONLY=1; shift ;;
+        --windows) BUILD_WINDOWS=1; shift ;;
+        --windows-only) WINDOWS_ONLY=1; shift ;;
         --version-only) VERSION_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown argument: $1 (try --help)" ;;
     esac
 done
+
+if (( LINUX_ONLY && WINDOWS_ONLY )); then
+    die "--linux-only and --windows-only cannot be combined: pick one desktop target per build"
+fi
+if (( LINUX_ONLY )); then
+    if (( BUILD_WINDOWS )); then
+        die "--linux-only builds only the Linux bundle; drop --windows"
+    fi
+    BUILD_LINUX=1
+    BUILD_ANDROID=0
+fi
+if (( WINDOWS_ONLY )); then
+    if (( BUILD_LINUX )); then
+        die "--windows-only builds only the Windows bundle; drop --linux"
+    fi
+    BUILD_WINDOWS=1
+    BUILD_ANDROID=0
+fi
 
 [[ -d "$WORK" ]] || die "source tree not found: $WORK"
 # The version is maintained in the source tree, not derived from a patch queue.
@@ -171,8 +213,8 @@ VERSION_BASE=$((VERSION_PART * 100 + REVISION_NUM))
 MAX_VERSION_CODE=2100000000
 BUILD_SEQ_MAX=9999
 
-# The desktop target (Linux here, Windows in build-baidunetgo-mygo.sh) carries
-# VERSION.REVISION with no build sequence. It must still sort above the last
+# The desktop targets (Linux and Windows Flutter bundles) carry
+# VERSION.REVISION with no build sequence. They must still sort above the last
 # desktop release the feed published.
 DESKTOP_VERSION="$VERSION_SOURCE.$REVISION_NUM"
 
@@ -204,7 +246,7 @@ numeric_version_gt() {
 # 5-segment Android version is always larger than the 4-segment desktop
 # version of the same source, so it cannot stand in for the desktop
 # comparison, and an Android-only build never publishes the desktop version.
-if (( BUILD_LINUX )); then
+if (( BUILD_LINUX || BUILD_WINDOWS )); then
     if ! numeric_version_gt "$DESKTOP_VERSION" "$PUBLISHED_DESKTOP_VERSION"; then
         die "desktop version $DESKTOP_VERSION is not greater than the last published desktop version $PUBLISHED_DESKTOP_VERSION (VERSION $VERSION_SOURCE, REVISION $REVISION_NUM); bump VERSION or REVISION"
     fi
@@ -221,7 +263,7 @@ echo "==> Desktop version $DESKTOP_VERSION = VERSION $VERSION_SOURCE, REVISION $
 # 计数器能保证本地严格递增，要复现某次构建就显式传 BNG_BUILD_NUMBER。
 # 本地计数器进不了 CI：干净的 runner 上文件不存在，序号会永远停在 1，所有构建
 # 拿同一个 versionCode，因此在 GITHUB_ACTIONS 里漏传 BNG_BUILD_NUMBER 直接报错。
-# --linux-only 不构建 Android，不读取也不消耗这个序号。
+# --linux-only/--windows-only 不构建 Android，不读取也不消耗这个序号。
 SEQ_STATE="${BNG_BUILD_SEQ_STATE:-$ROOT/.cache/baidunetgo/build-seq}"
 
 # 结果写进 BUILD_SEQ（不用 $(...) 取返回值）：die 要能直接结束整个脚本，
@@ -295,10 +337,27 @@ if (( VERSION_ONLY )); then
     exit 0
 fi
 
+# `flutter build windows` 只能在 Windows 上运行，所以 --windows/--windows-only
+# 在改写 pubspec 或检查工具链之前就拒绝其他主机（--version-only 不受影响）。
+if (( BUILD_WINDOWS )); then
+    HOST_OS="$(uname -s 2>/dev/null || echo unknown)"
+    case "$HOST_OS" in
+        MINGW*|MSYS*|CYGWIN*|*[Ww]indows*) ;;
+        *) die "the Windows desktop bundle needs a Windows build host: 'flutter build windows' only runs on Windows, but this host is '$HOST_OS'. Build the Go core alone with tools/build-bngcore-windows.sh (mingw-w64 cross-compile), or run this script with --windows-only on Windows" ;;
+    esac
+fi
+
 FLUTTER="$WORK/flutter"
 [[ -f "$FLUTTER/pubspec.yaml" ]] || die "no Flutter project in the source tree: $FLUTTER"
-[[ -f "$WORK/tools/build-bngcore-android.sh" ]] || die "tools/build-bngcore-android.sh missing in $WORK"
-[[ -f "$WORK/tools/build-bngcore-desktop.sh" ]] || die "tools/build-bngcore-desktop.sh missing in $WORK"
+if (( BUILD_ANDROID )); then
+    [[ -f "$WORK/tools/build-bngcore-android.sh" ]] || die "tools/build-bngcore-android.sh missing in $WORK"
+fi
+if (( BUILD_LINUX )); then
+    [[ -f "$WORK/tools/build-bngcore-desktop.sh" ]] || die "tools/build-bngcore-desktop.sh missing in $WORK"
+fi
+if (( BUILD_WINDOWS )); then
+    [[ -f "$WORK/tools/build-bngcore-windows.sh" ]] || die "tools/build-bngcore-windows.sh missing in $WORK"
+fi
 
 # pubspec 只接受 MAJOR.MINOR.PATCH+build 形式的 semver；带修订和构建序号的
 # 完整 versionName 通过 `flutter build apk --build-name` 传给 Android。
@@ -306,8 +365,9 @@ PUBSPEC="$FLUTTER/pubspec.yaml"
 if (( BUILD_ANDROID )); then
     PUBSPEC_VERSION="$VERSION_SOURCE+$NEW_CODE"
 else
-    # Linux-only builds have no Android versionCode; the revision is the build
-    # metadata. The desktop version itself reaches the app via BNG_VERSION.
+    # Desktop-only builds (--linux-only/--windows-only) have no Android
+    # versionCode; the revision is the build metadata. The desktop version
+    # itself reaches the app via BNG_VERSION.
     PUBSPEC_VERSION="$VERSION_SOURCE+$REVISION_NUM"
 fi
 tmp="$(mktemp "${PUBSPEC}.XXXXXX")"
@@ -513,4 +573,89 @@ INFO
     echo "PATCHWORK_RESULT_version_name=$DESKTOP_VERSION"
     echo "PATCHWORK_RESULT_linux_archive=$LINUX_OUT/$ARCHIVE_NAME"
     echo "PATCHWORK_RESULT_linux_bundle=$LINUX_OUT/bundle"
+fi
+
+# --- Optional Windows desktop bundle ----------------------------------------
+
+if (( BUILD_WINDOWS )); then
+    echo "==> Building the Windows desktop bundle"
+    (cd "$WORK" && BNG_UPDATE_FEED_URL="$DESKTOP_FEED_URL" bash tools/build-bngcore-windows.sh "$WORK/build")
+    (
+        cd "$FLUTTER"
+        if ! "$FLUTTER_BIN" pub get --offline; then
+            "$FLUTTER_BIN" pub get
+        fi
+        "$FLUTTER_BIN" build windows --release --dart-define=BNG_VERSION="$DESKTOP_VERSION"
+    )
+    BUNDLE="$FLUTTER/build/windows/x64/runner/Release"
+    [[ -d "$BUNDLE" ]] || die "Windows bundle not found: $BUNDLE"
+    [[ -f "$BUNDLE/baidunetgo.exe" ]] || die "baidunetgo.exe missing from the Windows bundle: $BUNDLE"
+    # The Flutter CMake installs bngcore.dll next to the executable; fall back
+    # to the freshly built copy in case a custom runner skipped the install,
+    # and carry any MinGW runtime DLLs the core needs beside it.
+    if [[ ! -f "$BUNDLE/bngcore.dll" ]]; then
+        cp "$WORK/build/bngcore.dll" "$BUNDLE/bngcore.dll"
+    fi
+    for extra in "$WORK"/build/*.dll; do
+        [[ -e "$extra" ]] || continue
+        cp -f "$extra" "$BUNDLE/"
+    done
+    [[ -f "$BUNDLE/bngcore.dll" ]] || die "bngcore.dll missing from the Windows bundle: $BUNDLE"
+    if ! grep -qaF -- "$DESKTOP_FEED_URL" "$BUNDLE/bngcore.dll"; then
+        die "the update feed '$DESKTOP_FEED_URL' is not linked into $BUNDLE/bngcore.dll: -X ignores an unknown symbol silently, so update the -X path if internal/updates moved"
+    fi
+    mkdir -p "$WINDOWS_OUT"
+    WINDOWS_OUT="$(cd "$WINDOWS_OUT" && pwd)"
+    rm -rf "$WINDOWS_OUT/bundle"
+    cp -a "$BUNDLE" "$WINDOWS_OUT/bundle"
+
+    ARCHIVE_NAME="BaiduNetGo-$DESKTOP_VERSION-windows-amd64.zip"
+    rm -f "$WINDOWS_OUT/$ARCHIVE_NAME"
+    if command -v zip >/dev/null 2>&1; then
+        (cd "$BUNDLE" && zip -qr "$WINDOWS_OUT/$ARCHIVE_NAME" .)
+    else
+        PS_BIN="$(command -v powershell.exe 2>/dev/null || command -v pwsh 2>/dev/null || true)"
+        [[ -n "$PS_BIN" ]] \
+            || die "neither zip nor PowerShell (Compress-Archive) is available to create $ARCHIVE_NAME"
+        SRC_WIN="$BUNDLE"
+        DST_WIN="$WINDOWS_OUT/$ARCHIVE_NAME"
+        if command -v cygpath >/dev/null 2>&1; then
+            SRC_WIN="$(cygpath -w "$BUNDLE")"
+            DST_WIN="$(cygpath -w "$WINDOWS_OUT/$ARCHIVE_NAME")"
+        fi
+        PS_SRC="$SRC_WIN" PS_DST="$DST_WIN" "$PS_BIN" -NoProfile -NonInteractive -Command \
+            'Compress-Archive -Path (Join-Path $env:PS_SRC "*") -DestinationPath $env:PS_DST -Force' \
+            || die "failed to write $WINDOWS_OUT/$ARCHIVE_NAME with PowerShell Compress-Archive"
+    fi
+    [[ -s "$WINDOWS_OUT/$ARCHIVE_NAME" ]] || die "failed to write $WINDOWS_OUT/$ARCHIVE_NAME"
+    ARCHIVE_SIZE="$(stat -c %s "$WINDOWS_OUT/$ARCHIVE_NAME" 2>/dev/null || stat -f %z "$WINDOWS_OUT/$ARCHIVE_NAME")"
+    ARCHIVE_SHA256="$(sha256sum "$WINDOWS_OUT/$ARCHIVE_NAME" | awk '{print $1}')"
+    cat >"$WINDOWS_OUT/build-info.txt" <<INFO
+app=baidunetgo-flutter-windows
+project=BaiduNetGo Flutter Windows desktop
+package=com.pengstem.baidunetgo
+source=desktop/baidunetgo
+source_commit=$SOURCE_COMMIT
+update_feed=$DESKTOP_FEED_URL
+version_source=$VERSION_SOURCE
+revision=$REVISION_NUM
+desktop_version=$DESKTOP_VERSION
+version_name=$DESKTOP_VERSION
+version=$DESKTOP_VERSION
+built_at=$BUILT_AT
+windows_archive=$ARCHIVE_NAME
+windows_archive_size=$ARCHIVE_SIZE
+sha256=$ARCHIVE_SHA256
+INFO
+    cat "$WINDOWS_OUT/build-info.txt"
+    echo "PATCHWORK_RESULT_app=baidunetgo-flutter-windows"
+    echo "PATCHWORK_RESULT_source=desktop/baidunetgo"
+    echo "PATCHWORK_RESULT_source_commit=$SOURCE_COMMIT"
+    echo "PATCHWORK_RESULT_version_source=$VERSION_SOURCE"
+    echo "PATCHWORK_RESULT_revision=$REVISION_NUM"
+    echo "PATCHWORK_RESULT_desktop_version=$DESKTOP_VERSION"
+    echo "PATCHWORK_RESULT_version=$DESKTOP_VERSION"
+    echo "PATCHWORK_RESULT_version_name=$DESKTOP_VERSION"
+    echo "PATCHWORK_RESULT_windows_archive=$WINDOWS_OUT/$ARCHIVE_NAME"
+    echo "PATCHWORK_RESULT_windows_bundle=$WINDOWS_OUT/bundle"
 fi

@@ -154,8 +154,14 @@ class _LoginScreenState extends State<LoginScreen>
             const SizedBox(height: BngSpace.lg),
             TabBar(
               controller: _tabs,
-              indicatorColor: c.accent,
-              labelColor: c.text,
+              indicatorColor: Colors.transparent,
+              dividerColor: Colors.transparent,
+              indicatorSize: TabBarIndicatorSize.tab,
+              indicator: BoxDecoration(
+                color: c.accent.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+              ),
+              labelColor: c.accent,
               unselectedLabelColor: c.muted,
               labelPadding: const EdgeInsets.symmetric(horizontal: 4),
               labelStyle: BngType.small.copyWith(fontWeight: FontWeight.w600),

@@ -118,6 +118,8 @@ class SettingsMapperTest {
         // effective result: folderEncrypt on, scope = the two encrypted trees.
         assertEquals(setOf(settings.folders[1].uri, settings.folders[2].uri), settings.encryptedFolders)
         assertNull("Flutter has no per-album scope array in this profile", settings.encryptedAlbums)
+        assertEquals(mapOf(7L to false, 42L to true), settings.albumEncryptOverrides)
+        assertEquals(mapOf(42L to "/我的备份/旧照片"), settings.albumDestOverrides)
     }
 
     @Test
@@ -216,6 +218,8 @@ class SettingsMapperTest {
                 "auto": false,
                 "dest": "/old",
                 "interval": 15,
+                "parallel": 6,
+                "threads": 8,
                 "encrypt": false,
                 "encrypt_mode": "passphrase",
                 "sign": false,
@@ -230,9 +234,13 @@ class SettingsMapperTest {
         val settings = AppSettings(
             dest = "/备份/手机",
             albumDest = "/照片存档",
+            albumDestOverrides = mapOf(42L to "/旧相册"),
+            albumEncryptOverrides = mapOf(7L to false, 42L to true),
             autoFolder = true,
             autoAlbum = false,
             intervalMinutes = 360,
+            backupParallel = 6,
+            backupThreads = 8,
             folderEncrypt = true,
             albumEncrypt = true,
             folders = listOf(
@@ -302,6 +310,8 @@ class SettingsMapperTest {
         assertEquals("true", backup.text("auto"))
         assertEquals("false", backup.text("auto_album"))
         assertEquals("360", backup.text("interval"))
+        assertEquals("6", backup.text("parallel"))
+        assertEquals("8", backup.text("threads"))
         assertEquals("true", backup.text("encrypt"))
         assertEquals("true", backup.text("album_encrypt_default"))
         assertEquals("both", backup.text("encrypt_mode"))
@@ -342,6 +352,64 @@ class SettingsMapperTest {
     }
 
     @Test
+    fun decodePerAlbumOverridesIgnoresBadKeysAndValues() {
+        val raw = parse(
+            """
+            {
+              "backup": {
+                "album_encrypt": {"7": "true", "8": "0", "x": true, "9": null, "10": "maybe", "11": "TRUE"},
+                "album_dest": {"42": " /我的备份/旧照片 ", "43": "", "x": "/bad", "44": null, "45": "   "}
+              }
+            }
+            """.trimIndent(),
+        )
+        val settings = SettingsMapper.decode(raw)
+        assertEquals(mapOf(7L to true, 8L to false, 11L to true), settings.albumEncryptOverrides)
+        assertEquals(mapOf(42L to "/我的备份/旧照片"), settings.albumDestOverrides)
+    }
+
+    @Test
+    fun encodeWritesPerAlbumOverridesSortedAndClearsWithJsonNull() {
+        val base = parse(
+            """
+            {
+              "backup": {
+                "album_encrypt": {"7": false, "42": true},
+                "album_dest": {"42": "/旧相册"},
+                "future_backup": "keep me"
+              }
+            }
+            """.trimIndent(),
+        )
+        val settings = AppSettings(
+            albumDestOverrides = mapOf(42L to " /b ", 7L to "/a"),
+            albumEncryptOverrides = mapOf(42L to false, 7L to true),
+        )
+        val backup = SettingsMapper.encode(settings, base).obj("backup")
+        val destMap = backup["album_dest"] as JsonObject
+        assertEquals(listOf("7", "42"), destMap.keys.toList())
+        assertEquals("/a", destMap.text("7"))
+        assertEquals("/b", destMap.text("42"))
+        val encryptMap = backup["album_encrypt"] as JsonObject
+        assertEquals(listOf("7", "42"), encryptMap.keys.toList())
+        assertEquals("true", encryptMap.text("7"))
+        assertEquals("false", encryptMap.text("42"))
+        assertEquals("keep me", backup.text("future_backup"))
+        // encode/decode trim override paths, so the round-trip compares
+        // against the normalised value rather than the raw " /b " input.
+        assertEquals(
+            settings.copy(albumDestOverrides = mapOf(7L to "/a", 42L to "/b")),
+            SettingsMapper.decode(SettingsMapper.encode(settings, base)),
+        )
+
+        val cleared = SettingsMapper.encode(AppSettings(), base).obj("backup")
+        assertTrue(cleared["album_dest"] is JsonNull)
+        assertTrue(cleared["album_encrypt"] is JsonNull)
+        assertTrue(SettingsMapper.decode(SettingsMapper.encode(AppSettings(), base)).albumDestOverrides.isEmpty())
+        assertTrue(SettingsMapper.decode(SettingsMapper.encode(AppSettings(), base)).albumEncryptOverrides.isEmpty())
+    }
+
+    @Test
     fun encodeClearsNullableKeysWithJsonNull() {
         // Go's PATCH merges backup key by key, so clearing a key must send
         // JSON null; a removed key would let the old value survive.
@@ -350,6 +418,8 @@ class SettingsMapperTest {
             {
               "backup": {
                 "album_dest_default": "/旧相册",
+                "album_dest": {"42": "/旧相册"},
+                "album_encrypt": {"42": true},
                 "selected_albums": [7, 42],
                 "encrypted_folders": ["content://tree/a"],
                 "encrypted_albums": [42],
@@ -366,7 +436,14 @@ class SettingsMapperTest {
             encryptedAlbums = null,
         )
         val backup = SettingsMapper.encode(settings, base).obj("backup")
-        for (key in listOf("album_dest_default", "selected_albums", "encrypted_folders", "encrypted_albums")) {
+        for (key in listOf(
+            "album_dest_default",
+            "album_dest",
+            "album_encrypt",
+            "selected_albums",
+            "encrypted_folders",
+            "encrypted_albums",
+        )) {
             assertTrue("$key should be JSON null to clear the old value, was ${backup[key]}", backup[key] is JsonNull)
         }
         // An empty saf_folders array is authoritative: it is not null, so a
@@ -557,6 +634,60 @@ class SettingsMapperTest {
         assertEquals(2, SettingsMapper.decode(parse("""{"parallel":-1,"parallel_upload":-2}""")).concurrency)
     }
 
+    // ---- backup parallel / threads (backup.parallel / backup.threads) ----
+
+    @Test
+    fun backupParallelAndThreadsMapBothWaysWithGoDefaultsAndCaps() {
+        // Missing keys mean the Go defaults: 2 files at once, 4 connections.
+        val defaults = SettingsMapper.decode(parse("""{"backup":{}}"""))
+        assertEquals(2, defaults.backupParallel)
+        assertEquals(4, defaults.backupThreads)
+        // They are independent of the manual-transfer keys: top-level parallel,
+        // parallel_upload and threads do not feed them.
+        assertEquals(2, AppSettings().backupParallel)
+        assertEquals(4, AppSettings().backupThreads)
+        assertEquals(2, SettingsMapper.decode(parse("""{"parallel":9,"threads":12}""")).backupParallel)
+        assertEquals(4, SettingsMapper.decode(parse("""{"parallel":9,"threads":12}""")).backupThreads)
+
+        // Explicit values round-trip, and 12 is legal: the old 4-file cap of
+        // the transfer concurrency must not clamp the backup values.
+        val raw = parse("""{"backup":{"parallel":12,"threads":16,"future_backup":"keep me"}}""")
+        val decoded = SettingsMapper.decode(raw)
+        assertEquals(12, decoded.backupParallel)
+        assertEquals(16, decoded.backupThreads)
+        val written = SettingsMapper.encode(decoded, raw).obj("backup")
+        assertEquals("12", written.text("parallel"))
+        assertEquals("16", written.text("threads"))
+        assertEquals("keep me", written.text("future_backup"))
+        assertEquals(decoded, SettingsMapper.decode(SettingsMapper.encode(decoded, raw)))
+
+        // 0 and negative values mean "follow the Go default", as Go's
+        // *OrDefault helpers do; values above 16 are capped at 16.
+        val zeros = SettingsMapper.decode(parse("""{"backup":{"parallel":0,"threads":0}}"""))
+        assertEquals(2, zeros.backupParallel)
+        assertEquals(4, zeros.backupThreads)
+        val negative = SettingsMapper.decode(parse("""{"backup":{"parallel":-4,"threads":-1}}"""))
+        assertEquals(2, negative.backupParallel)
+        assertEquals(4, negative.backupThreads)
+        val huge = SettingsMapper.decode(parse("""{"backup":{"parallel":99,"threads":120}}"""))
+        assertEquals(16, huge.backupParallel)
+        assertEquals(16, huge.backupThreads)
+
+        // Encoding clamps out-of-range values too, so a hand-built AppSettings
+        // can never write a value Go would reject or clamp differently.
+        val clamped = SettingsMapper.encode(
+            AppSettings(backupParallel = 99, backupThreads = -3),
+        ).obj("backup")
+        assertEquals("16", clamped.text("parallel"))
+        assertEquals("4", clamped.text("threads"))
+
+        // And switching back to the default writes the concrete number, not an
+        // absent key, so the PATCH replaces a previous 12 instead of keeping it.
+        val back = SettingsMapper.encode(AppSettings(), raw).obj("backup")
+        assertEquals("2", back.text("parallel"))
+        assertEquals("4", back.text("threads"))
+    }
+
     // ---- transfer / download / network / appearance / update ------------
 
     @Test
@@ -696,5 +827,48 @@ class SettingsMapperTest {
         assertFalse("a bare path is not a feed", isValidUpdateFeedUrl("example.com/feed.json"))
         assertFalse("a feed needs a host", isValidUpdateFeedUrl("https://"))
         assertFalse("spaces are not a valid URL", isValidUpdateFeedUrl("https://example.com/feed .json"))
+    }
+
+    @Test
+    fun folderDeleteRemovedRoundTripsAndIsOmittedWhenOff() {
+        val settings = AppSettings(
+            folders = listOf(
+                FolderEntry(uri = "content://tree/a", name = "相机", deleteRemoved = true),
+                FolderEntry(uri = "content://tree/b", name = "文档"),
+            ),
+        )
+
+        val encoded = SettingsMapper.encode(settings)
+        val saf = (encoded.obj("backup"))["saf_folders"] as JsonArray
+        val on = saf[0] as JsonObject
+        val off = saf[1] as JsonObject
+        // On is written as the Go field name; off is omitted like omitempty.
+        assertEquals("true", on.text("delete_removed"))
+        assertNull("false must not be written", off["delete_removed"])
+
+        val decoded = SettingsMapper.decode(encoded)
+        assertTrue(decoded.folders[0].deleteRemoved)
+        assertFalse(decoded.folders[1].deleteRemoved)
+        assertEquals(settings, decoded)
+    }
+
+    @Test
+    fun folderDeleteRemovedDecodeTreatsFalseAndMissingAsOff() {
+        val decoded = SettingsMapper.decode(
+            parse(
+                """
+                {
+                  "backup": {
+                    "saf_folders": [
+                      {"uri": "content://tree/a", "name": "相机", "delete_removed": true},
+                      {"uri": "content://tree/b", "name": "文档", "delete_removed": false},
+                      {"uri": "content://tree/c", "name": "下载"}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(listOf(true, false, false), decoded.folders.map { it.deleteRemoved })
     }
 }

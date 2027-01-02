@@ -267,4 +267,7 @@ object MageIcons {
 
     /** Mage Icons “Wifi” (`svg/stroke/Wifi.svg`). */
     @DrawableRes val Wifi: Int = R.drawable.mage_wifi
+
+    /** Mage Icons “ZoomOut” (`svg/stroke/Search.svg` lens and handle with a minus bar inside the lens). */
+    @DrawableRes val ZoomOut: Int = R.drawable.mage_zoom_out
 }

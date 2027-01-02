@@ -15,6 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _running = BackupStatus(
   running: true,
+  plan: 100,
+  remaining: 58,
   progress: BackupProgress(
     folder: '照片',
     file: '照片/IMG_001.jpg',
@@ -31,6 +33,8 @@ const _running = BackupStatus(
 const _paused = BackupStatus(
   running: false,
   paused: true,
+  plan: 100,
+  remaining: 58,
   progress: BackupProgress(
     folder: '照片',
     file: '照片/IMG_001.jpg',
@@ -113,7 +117,7 @@ void main() {
     expect(find.text('备份进行中'), findsOneWidget);
     expect(find.text('42%'), findsOneWidget);
     expect(find.textContaining('已处理 42 / 100 个文件'), findsOneWidget);
-    expect(find.textContaining('40 上传 · 2 跳过 · 0 失败'), findsOneWidget);
+    expect(find.textContaining('已上传 40 个 · 跳过 2 个 · 失败 0 个'), findsOneWidget);
 
     // 运行中：顶部有暂停和停止，没有继续，也没有「立即备份」。
     expect(find.text('暂停'), findsOneWidget);

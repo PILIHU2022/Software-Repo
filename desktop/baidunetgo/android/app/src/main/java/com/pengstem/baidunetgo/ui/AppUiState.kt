@@ -115,19 +115,28 @@ data class FilesUi(
 )
 
 /** Which write operation a [PendingFileConflict] belongs to. */
-enum class FileTransferKind { Move, Copy }
+enum class FileTransferKind { Move, Copy, Upload }
 
 /**
- * A move/copy whose destination already has same-name entries: the 覆盖 /
- * 保留两者 / 跳过 dialog is up and [AppViewModel.answerFileConflict] will run
- * the operation with the chosen Go conflict policy. Cleared by answering or
- * cancelling the dialog.
+ * A move/copy/upload whose destination already has same-name entries: the
+ * 覆盖 / 保留两者 / 跳过 dialog is up and [AppViewModel.answerFileConflict]
+ * will run the operation with the chosen Go conflict policy. Cleared by
+ * answering or cancelling the dialog.
+ *
+ * For [FileTransferKind.Upload], [paths] are the staged local paths and
+ * [uploadRoot] is the temporary staging directory to clean up (null for a SAF
+ * folder snapshot, which is persistent and must not be deleted).
  */
 data class PendingFileConflict(
     val kind: FileTransferKind,
     val paths: List<String>,
     val targetDir: String,
     val conflicts: List<String>,
+    val uploadRoot: String? = null,
+    val uploadLabel: String = "",
+    val uploadCount: Int = 0,
+    val uploadIsFolder: Boolean = false,
+    val uploadIsEmptyFile: Boolean = false,
 )
 
 /**
@@ -163,6 +172,10 @@ data class DedupUi(
     val skipped: Int = 0,
     val failed: Int = 0,
     val truncated: Boolean = false,
+    /** 当前结果来自本地缓存，右上角静默提示，手动刷新才会重新扫描网盘。 */
+    val cached: Boolean = false,
+    /** 网盘在扫描后有变动，或缓存较旧。 */
+    val stale: Boolean = false,
     val scannedDirs: Int = 0,
     val scannedFiles: Int = 0,
     val currentDir: String = "",
@@ -211,6 +224,23 @@ data class NetworkUi(
 ) {
     /** 正在走移动流量（连着且按流量计费）。 */
     val onCellular: Boolean get() = connected && metered
+}
+
+/**
+ * Whether an automatic launch backup may start for [settings] on [network].
+ * [unmetered] comes from the active network's capabilities (the same check
+ * [com.pengstem.baidunetgo.service.BackupWorker] uses); [NetworkUi.powerSave]
+ * mirrors Go's `autoBackupBlocked` power-save gate. Manual 立即备份 never calls
+ * this.
+ */
+fun openBackupAllowed(
+    settings: AppSettings,
+    network: NetworkUi,
+    unmetered: Boolean,
+): Boolean {
+    if (settings.wifiOnly && !unmetered) return false
+    if (settings.noBackupOnPowerSave && network.powerSave) return false
+    return true
 }
 
 /**

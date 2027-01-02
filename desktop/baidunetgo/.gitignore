@@ -6,6 +6,7 @@
 /flutter/.flutter-plugins-dependencies
 /flutter/android/.gradle/
 /flutter/android/local.properties
+/flutter/windows/flutter/ephemeral/
 /flutter/android/app/src/main/java/
 /android/app/src/main/jniLibs/
 /android/.gradle/

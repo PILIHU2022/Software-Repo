@@ -7,18 +7,20 @@ name: BaiduNetGo build
 # workflow_dispatch is the manual trigger.
 #
 # Targets:
-#   - desktop: Linux from Flutter (scripts/build-baidunetgo-flutter.sh
-#     --linux-only) and Windows from MyGo (scripts/build-baidunetgo-mygo.sh
-#     --installer). Both use the four-segment desktop version VERSION.REVISION
-#     (0.16.1.17). The job publishes one Release with both assets and writes
-#     desktop/baidunetgo/update.json with linux-amd64 and windows-amd64 URLs.
+#   - desktop: Linux and Windows both render with Flutter
+#     (scripts/build-baidunetgo-flutter.sh --linux-only on ubuntu-24.04 and
+#     --windows-only on windows-latest). Both use the four-segment desktop
+#     version VERSION.REVISION (0.16.1.17). The release job combines the two
+#     artifacts into one Release and writes desktop/baidunetgo/update.json with
+#     linux-amd64 and windows-amd64 URLs.
 #   - android: the Kotlin/Compose client (scripts/build-baidunetgo-kotlin.sh),
 #     which builds the Go core (libbngcore.so) into jniLibs, runs Gradle
 #     :app:assembleRelease, signs and verifies the APK. It publishes the APK to
 #     a Release, the signed F-Droid repository and fdroid/baidunetgo/update.json.
 #
 # Flutter Android is NOT built in CI. The Flutter builder still has its
-# Android parity mode for local checks, but CI uses --linux-only only.
+# Android parity mode for local checks, but CI uses --linux-only and
+# --windows-only only.
 #
 # Version scheme: desktop/baidunetgo/VERSION and REVISION are maintained in
 # the source tree. Desktop = VERSION.REVISION (4 segments). Android =
@@ -41,13 +43,13 @@ on:
     paths:
       - 'desktop/baidunetgo/**'
       - 'scripts/build-baidunetgo-flutter.sh'
-      - 'scripts/build-baidunetgo-mygo.sh'
       - 'scripts/build-baidunetgo-kotlin.sh'
       - 'scripts/baidunetgo-feed.py'
       - 'scripts/baidunetgo-android-feed.py'
       - 'scripts/test-baidunetgo-version.sh'
       - 'scripts/test-baidunetgo-feed.sh'
       - 'scripts/test-baidunetgo-android-feed.sh'
+      - 'scripts/test-baidunetgo-demygo.sh'
       - '.github/workflows/baidunetgo.yml'
   workflow_dispatch:
 
@@ -129,9 +131,13 @@ jobs:
           ./scripts/test-baidunetgo-feed.sh
           ./scripts/test-baidunetgo-android-feed.sh
 
+      - name: Verify MyGo desktop removal
+        run: ./scripts/test-baidunetgo-demygo.sh
+
       # 核心的行为由 Go 测试守住（假网盘端到端、挂载、冲突、撤销），界面由
       # widget 测试守住（返回键、长按详情、视频页控件、冲突弹窗、工具条布局）。
-      # go build ./... 还要验证 MyGo 入口（main.go/app）能编译。
+      # go build ./... 验证 cmd/... 与 internal/... 全部入口（含 bngcorelib）
+      # 都能编译，桌面端已没有 MyGo 入口。
       - name: Test the Go core
         env:
           # Workspace convention: Go build parallelism is fixed at 12 workers.
@@ -211,29 +217,27 @@ jobs:
           cd desktop/baidunetgo/android
           ./gradlew :app:testDebugUnitTest --max-workers=12
 
-  desktop:
-    name: Build desktop
+  desktop-linux:
+    name: Build Linux desktop
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
       version: ${{ steps.info.outputs.version }}
       source_commit: ${{ steps.info.outputs.source_commit }}
+      short_sha: ${{ steps.info.outputs.short_sha }}
       linux_archive: ${{ steps.info.outputs.linux_archive }}
-      windows_zip: ${{ steps.info.outputs.windows_zip }}
-      windows_setup: ${{ steps.info.outputs.windows_setup }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      - name: Install the desktop toolchain
+      - name: Install the Linux desktop toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
-            nsis zip
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -266,85 +270,57 @@ jobs:
             pub-${{ runner.os }}-
 
       # --linux-only skips the Flutter Android APK (and the Android SDK /
-      # keystore); the Android job below builds the Kotlin APK separately.
-      # The Linux bundle is BaiduNetGo-<VERSION.REVISION>-linux-amd64.tar.gz
-      # plus build-info.txt in BNG_LINUX_OUT.
+      # keystore); the android job below builds the Kotlin APK separately. The
+      # Linux bundle is BaiduNetGo-<VERSION.REVISION>-linux-amd64.tar.gz plus
+      # build-info.txt in BNG_LINUX_OUT.
       - name: Build the Linux desktop bundle
         env:
           BNG_LINUX_OUT: ${{ runner.temp }}/dist-linux
           BNG_DESKTOP_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
         run: ./scripts/build-baidunetgo-flutter.sh --linux-only
 
-      # The Windows MyGo build uses the four-segment desktop version. The
-      # builder passes -version to `go tool mygo build` and, with
-      # BNG_DESKTOP_FEED_URL, embeds the default feed in the Go core (read by
-      # the Flutter Linux client and the core API). The Windows MyGo UI checks
-      # updates through MyGo's own signed updater, which mygo.json leaves
-      # unconfigured; Windows updates are manual from the release/feed. The
-      # next step proves the -X symbol really landed in the executable (-X
-      # ignores a missing symbol silently).
-      - name: Build the Windows MyGo package
+      # Independent check that the -X symbol really landed in libbngcore.so
+      # (-X ignores a missing symbol silently).
+      - name: Verify the Linux update feed is linked
         env:
-          BAIDUNETGO_MYGO_BUILD_DIR: ${{ runner.temp }}/mygo-build
-          BNG_DESKTOP_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
-        run: ./scripts/build-baidunetgo-mygo.sh --out "$RUNNER_TEMP/dist-windows" --installer
-
-      - name: Verify the Windows update feed is linked
-        env:
-          BAIDUNETGO_MYGO_BUILD_DIR: ${{ runner.temp }}/mygo-build
           FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
         run: |
           set -euo pipefail
-          exe="$BAIDUNETGO_MYGO_BUILD_DIR/windows-amd64/BaiduNetGo.exe"
-          [[ -f "$exe" ]] || { echo "::error::Windows executable missing: $exe"; exit 1; }
-          if ! grep -qaF -- "$FEED_URL" "$exe"; then
-            echo "::error::the default update feed '$FEED_URL' is not linked into $exe"
+          lib="$RUNNER_TEMP/dist-linux/bundle/lib/libbngcore.so"
+          [[ -f "$lib" ]] || { echo "::error::Linux Go core missing: $lib"; exit 1; }
+          if ! grep -qaF -- "$FEED_URL" "$lib"; then
+            echo "::error::the default update feed '$FEED_URL' is not linked into $lib"
             exit 1
           fi
-          echo "::notice::Windows default update feed verified: $FEED_URL"
+          echo "::notice::Linux default update feed verified: $FEED_URL"
 
       - name: Read the build info
         id: info
         run: |
           set -euo pipefail
-          linux_info="$RUNNER_TEMP/dist-linux/build-info.txt"
-          win_info="$RUNNER_TEMP/dist-windows/build-info.txt"
-          [[ -f "$linux_info" ]] || { echo "::error::Linux build-info.txt missing"; exit 1; }
-          [[ -f "$win_info" ]] || { echo "::error::Windows build-info.txt missing"; exit 1; }
-          version="$(sed -n 's/^version=//p' "$linux_info" | head -n 1)"
-          source_commit="$(sed -n 's/^source_commit=//p' "$linux_info" | head -n 1)"
-          linux_archive="$(sed -n 's/^linux_archive=//p' "$linux_info" | head -n 1)"
-          windows_version="$(sed -n 's/^version=//p' "$win_info" | head -n 1)"
-          windows_zip="$(sed -n 's/^file=\([^ ]*windows-amd64\.zip\) .*/\1/p' "$win_info" | head -n 1)"
-          windows_setup="$(sed -n 's/^file=\([^ ]*-setup-[^ ]*\.exe\) .*/\1/p' "$win_info" | head -n 1)"
+          info="$RUNNER_TEMP/dist-linux/build-info.txt"
+          [[ -f "$info" ]] || { echo "::error::Linux build-info.txt missing"; exit 1; }
+          version="$(sed -n 's/^version=//p' "$info" | head -n 1)"
+          source_commit="$(sed -n 's/^source_commit=//p' "$info" | head -n 1)"
+          linux_archive="$(sed -n 's/^linux_archive=//p' "$info" | head -n 1)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::desktop version '$version' is not 4 segments"; exit 1; }
-          [[ "$version" == "$windows_version" ]] \
-            || { echo "::error::Linux version '$version' != Windows version '$windows_version'"; exit 1; }
           [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] \
             || { echo "::error::bad source_commit '$source_commit'"; exit 1; }
           [[ -n "$linux_archive" && -f "$RUNNER_TEMP/dist-linux/$linux_archive" ]] \
             || { echo "::error::Linux archive missing: '$linux_archive'"; exit 1; }
-          [[ -n "$windows_zip" && -f "$RUNNER_TEMP/dist-windows/$windows_zip" ]] \
-            || { echo "::error::Windows zip missing: '$windows_zip'"; exit 1; }
-          [[ -n "$windows_setup" && -f "$RUNNER_TEMP/dist-windows/$windows_setup" ]] \
-            || { echo "::error::Windows NSIS installer missing: '$windows_setup'"; exit 1; }
           {
             echo "version=$version"
             echo "source_commit=$source_commit"
             echo "short_sha=${source_commit:0:7}"
             echo "linux_archive=$linux_archive"
-            echo "windows_zip=$windows_zip"
-            echo "windows_setup=$windows_setup"
           } >> "$GITHUB_OUTPUT"
           {
-            echo '### BaiduNetGo desktop build'
+            echo '### BaiduNetGo Linux desktop build'
             echo ''
             echo "- source commit: \`$source_commit\`"
             echo "- version: ${version}"
             echo "- Linux archive: \`${linux_archive}\`"
-            echo "- Windows zip: \`${windows_zip}\`"
-            echo "- Windows NSIS installer: \`${windows_setup}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the Linux desktop artifact
@@ -354,6 +330,121 @@ jobs:
           path: ${{ runner.temp }}/dist-linux
           if-no-files-found: error
 
+  desktop-windows:
+    name: Build Windows desktop
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      source_commit: ${{ steps.info.outputs.source_commit }}
+      short_sha: ${{ steps.info.outputs.short_sha }}
+      windows_archive: ${{ steps.info.outputs.windows_archive }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/baidunetgo/go.mod
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            .cache/go-build
+            .cache/go-mod
+          key: go-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/go.mod', 'desktop/baidunetgo/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Cache the Flutter pub packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('desktop/baidunetgo/flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
+
+      # The Go core is a cgo c-shared library (bngcore.dll): cgo on Windows
+      # needs gcc (the hosted image ships mingw-w64), while Flutter's Windows
+      # desktop build uses the preinstalled Visual Studio C++ toolchain. zip
+      # packs the portable archive; PowerShell Compress-Archive is the fallback.
+      - name: Verify the Windows toolchain
+        run: |
+          set -euo pipefail
+          command -v gcc >/dev/null 2>&1 || { echo "::error::gcc (mingw-w64) is required to build bngcore.dll"; exit 1; }
+          command -v zip >/dev/null 2>&1 || command -v powershell.exe >/dev/null 2>&1 \
+            || { echo "::error::zip or PowerShell Compress-Archive is required"; exit 1; }
+          gcc --version
+          flutter --version
+
+      # --windows-only builds only the Windows desktop bundle (no Android SDK
+      # or keystore) and packs BaiduNetGo-<VERSION.REVISION>-windows-amd64.zip
+      # plus build-info.txt in BNG_WINDOWS_OUT.
+      - name: Build the Windows desktop bundle
+        env:
+          BNG_WINDOWS_OUT: ${{ runner.temp }}/dist-windows
+          BNG_DESKTOP_FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
+        run: ./scripts/build-baidunetgo-flutter.sh --windows-only
+
+      # Independent check that the -X symbol really landed in bngcore.dll
+      # (-X ignores a missing symbol silently).
+      - name: Verify the Windows update feed is linked
+        env:
+          FEED_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/desktop/baidunetgo/update.json
+        run: |
+          set -euo pipefail
+          dll="$RUNNER_TEMP/dist-windows/bundle/bngcore.dll"
+          [[ -f "$dll" ]] || { echo "::error::Windows Go core missing: $dll"; exit 1; }
+          if ! grep -qaF -- "$FEED_URL" "$dll"; then
+            echo "::error::the default update feed '$FEED_URL' is not linked into $dll"
+            exit 1
+          fi
+          echo "::notice::Windows default update feed verified: $FEED_URL"
+
+      - name: Read the build info
+        id: info
+        run: |
+          set -euo pipefail
+          info="$RUNNER_TEMP/dist-windows/build-info.txt"
+          [[ -f "$info" ]] || { echo "::error::Windows build-info.txt missing"; exit 1; }
+          version="$(sed -n 's/^version=//p' "$info" | head -n 1)"
+          source_commit="$(sed -n 's/^source_commit=//p' "$info" | head -n 1)"
+          windows_archive="$(sed -n 's/^windows_archive=//p' "$info" | head -n 1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::desktop version '$version' is not 4 segments"; exit 1; }
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::bad source_commit '$source_commit'"; exit 1; }
+          [[ -n "$windows_archive" && -f "$RUNNER_TEMP/dist-windows/$windows_archive" ]] \
+            || { echo "::error::Windows zip missing: '$windows_archive'"; exit 1; }
+          {
+            echo "version=$version"
+            echo "source_commit=$source_commit"
+            echo "short_sha=${source_commit:0:7}"
+            echo "windows_archive=$windows_archive"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo '### BaiduNetGo Windows desktop build'
+            echo ''
+            echo "- source commit: \`$source_commit\`"
+            echo "- version: ${version}"
+            echo "- Windows zip: \`${windows_archive}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload the Windows desktop artifact
         uses: actions/upload-artifact@v7
         with:
@@ -361,14 +452,67 @@ jobs:
           path: ${{ runner.temp }}/dist-windows
           if-no-files-found: error
 
-      # One directory for the release and the feed: both desktop assets, the
-      # Windows installer, and the two build-info files (the feed reads
-      # build-info.txt; build-info-windows.txt is metadata only).
+  desktop-release:
+    name: Publish desktop release
+    needs:
+      - desktop-linux
+      - desktop-windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Download the Linux desktop artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: baidunetgo-linux-${{ needs.desktop-linux.outputs.short_sha }}
+          path: ${{ runner.temp }}/dist-linux
+
+      - name: Download the Windows desktop artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: baidunetgo-windows-${{ needs.desktop-windows.outputs.short_sha }}
+          path: ${{ runner.temp }}/dist-windows
+
+      # Both legs must come from the same source commit and desktop version;
+      # otherwise the two archives could not share one release or feed entry.
+      - name: Verify the desktop artifacts
+        env:
+          LINUX_VERSION: ${{ needs.desktop-linux.outputs.version }}
+          WINDOWS_VERSION: ${{ needs.desktop-windows.outputs.version }}
+          LINUX_COMMIT: ${{ needs.desktop-linux.outputs.source_commit }}
+          WINDOWS_COMMIT: ${{ needs.desktop-windows.outputs.source_commit }}
+          LINUX_ARCHIVE: ${{ needs.desktop-linux.outputs.linux_archive }}
+          WINDOWS_ARCHIVE: ${{ needs.desktop-windows.outputs.windows_archive }}
+        run: |
+          set -euo pipefail
+          [[ "$LINUX_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::Linux desktop version '$LINUX_VERSION' is not 4 segments"; exit 1; }
+          [[ "$LINUX_VERSION" == "$WINDOWS_VERSION" ]] \
+            || { echo "::error::Linux version '$LINUX_VERSION' != Windows version '$WINDOWS_VERSION'"; exit 1; }
+          [[ "$LINUX_COMMIT" == "$WINDOWS_COMMIT" ]] \
+            || { echo "::error::Linux commit '$LINUX_COMMIT' != Windows commit '$WINDOWS_COMMIT'"; exit 1; }
+          [[ "$LINUX_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::bad source commit '$LINUX_COMMIT'"; exit 1; }
+          [[ -n "$LINUX_ARCHIVE" && -f "$RUNNER_TEMP/dist-linux/$LINUX_ARCHIVE" ]] \
+            || { echo "::error::Linux archive missing: '$LINUX_ARCHIVE'"; exit 1; }
+          [[ -n "$WINDOWS_ARCHIVE" && -f "$RUNNER_TEMP/dist-windows/$WINDOWS_ARCHIVE" ]] \
+            || { echo "::error::Windows zip missing: '$WINDOWS_ARCHIVE'"; exit 1; }
+          [[ -f "$RUNNER_TEMP/dist-linux/build-info.txt" ]] \
+            || { echo "::error::Linux build-info.txt missing"; exit 1; }
+          [[ -f "$RUNNER_TEMP/dist-windows/build-info.txt" ]] \
+            || { echo "::error::Windows build-info.txt missing"; exit 1; }
+
+      # One directory for the release and the feed: both desktop archives and
+      # the two build-info files (the feed reads build-info.txt;
+      # build-info-windows.txt is metadata only).
       - name: Stage the desktop release assets
         env:
-          LINUX_ARCHIVE: ${{ steps.info.outputs.linux_archive }}
-          WINDOWS_ZIP: ${{ steps.info.outputs.windows_zip }}
-          WINDOWS_SETUP: ${{ steps.info.outputs.windows_setup }}
+          LINUX_ARCHIVE: ${{ needs.desktop-linux.outputs.linux_archive }}
+          WINDOWS_ARCHIVE: ${{ needs.desktop-windows.outputs.windows_archive }}
         run: |
           set -euo pipefail
           stage="$RUNNER_TEMP/dist-desktop"
@@ -376,8 +520,7 @@ jobs:
           mkdir -p "$stage"
           cp "$RUNNER_TEMP/dist-linux/$LINUX_ARCHIVE" "$stage/"
           cp "$RUNNER_TEMP/dist-linux/build-info.txt" "$stage/build-info.txt"
-          cp "$RUNNER_TEMP/dist-windows/$WINDOWS_ZIP" "$stage/"
-          cp "$RUNNER_TEMP/dist-windows/$WINDOWS_SETUP" "$stage/"
+          cp "$RUNNER_TEMP/dist-windows/$WINDOWS_ARCHIVE" "$stage/"
           cp "$RUNNER_TEMP/dist-windows/build-info.txt" "$stage/build-info-windows.txt"
           ls -la "$stage"
 
@@ -386,17 +529,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          VERSION: ${{ steps.info.outputs.version }}
-          SHORT_SHA: ${{ steps.info.outputs.short_sha }}
+          VERSION: ${{ needs.desktop-linux.outputs.version }}
+          SHORT_SHA: ${{ needs.desktop-linux.outputs.short_sha }}
+          LINUX_ARCHIVE: ${{ needs.desktop-linux.outputs.linux_archive }}
+          WINDOWS_ARCHIVE: ${{ needs.desktop-windows.outputs.windows_archive }}
         run: |
           set -euo pipefail
-          [[ -n "$VERSION" ]] || { echo "::error::no version in build-info.txt"; exit 1; }
+          [[ -n "$VERSION" ]] || { echo "::error::no desktop version from the build jobs"; exit 1; }
           TAG="baidunetgo-desktop-${VERSION}-${SHORT_SHA}"
           NOTES="$RUNNER_TEMP/desktop-notes.md"
           {
-            echo "社区修复版（Linux Flutter + Windows MyGo 桌面，完整源码），协议层使用 baidupcs，版本 ${VERSION}，源码提交 ${SHORT_SHA}。"
+            echo "社区修复版（Linux Flutter + Windows Flutter 桌面，完整源码），协议层使用 baidupcs，版本 ${VERSION}，源码提交 ${SHORT_SHA}。"
             echo ''
-            echo "包含 Linux amd64 tar.gz、Windows amd64 便携 zip 与 NSIS 安装包。"
+            echo "包含 Linux amd64 tar.gz（${LINUX_ARCHIVE}）与 Windows amd64 便携 zip（${WINDOWS_ARCHIVE}）。"
           } > "$NOTES"
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
@@ -423,7 +568,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ steps.publish.outputs.tag }}
-          VERSION: ${{ steps.info.outputs.version }}
+          VERSION: ${{ needs.desktop-linux.outputs.version }}
         run: |
           set -euo pipefail
           [[ -n "$TAG" ]] || { echo "::error::no release tag from the publish step"; exit 1; }

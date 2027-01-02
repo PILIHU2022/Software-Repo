@@ -231,6 +231,49 @@ func TestInstallToReadOnlyDir(t *testing.T) {
 	}
 }
 
+func TestInstallToUpdatesBundleSiblings(t *testing.T) {
+	dir, exe := installedApp(t)
+	oldLib := filepath.Join(dir, "lib", "libbngcore.so")
+	keepLib := filepath.Join(dir, "lib", "unrelated.so")
+	asset := filepath.Join(dir, "data", "flutter_assets", "AssetManifest.json")
+	for _, f := range []string{oldLib, keepLib, asset} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "BaiduNetGo-9.9.9-linux-amd64.tar.gz")
+	writeTarGz(t, archive, map[string]string{
+		"bundle/baidunetgo":                             fakeBinary,
+		"bundle/lib/libbngcore.so":                      "new-core",
+		"bundle/lib/unrelated.so":                       "new-unrelated",
+		"bundle/data/flutter_assets/AssetManifest.json": "new-asset",
+		"bundle/readme.txt":                             "untouched-top-level-file",
+	})
+	if _, err := installTo(archive, exe); err != nil {
+		t.Fatalf("installTo: %v", err)
+	}
+	checkInstalled(t, dir, exe)
+	for path, want := range map[string]string{
+		oldLib:  "new-core",
+		keepLib: "new-unrelated",
+		asset:   "new-asset",
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %q (%v), want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "readme.txt")); !os.IsNotExist(err) {
+		t.Errorf("top-level non-lib/data file must not be copied into the app directory: %v", err)
+	}
+	if left := tempFiles(t, filepath.Join(dir, "lib"), ".bng-part-"); len(left) > 0 {
+		t.Errorf("temporary bundle files left behind: %q", left)
+	}
+}
+
 // TestCanInstallOn checks which platforms may install in place.
 func TestCanInstallOn(t *testing.T) {
 	for goos, want := range map[string]bool{

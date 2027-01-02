@@ -230,13 +230,27 @@ private fun AutoBackupStatusCard(
         else -> "尚未运行备份"
     }
     val statusDetail = when {
-        running != null -> "${AppFormat.percent(running.percent)} · " +
-            stringResource(
-                R.string.backup_progress_counts,
-                running.uploaded,
-                running.skipped,
-                running.failed,
+        running != null -> buildList {
+            add(AppFormat.percent(running.percent))
+            // Aggregate upload speed of the run's uploading files, when Go (or
+            // the per-file fallback) reports one.
+            if (running.bytesPerSecond > 0L) {
+                add(
+                    stringResource(
+                        R.string.backup_upload_speed,
+                        AppFormat.speed(running.bytesPerSecond),
+                    ),
+                )
+            }
+            add(
+                stringResource(
+                    R.string.backup_progress_counts,
+                    running.uploaded,
+                    running.skipped,
+                    running.failed,
+                ),
             )
+        }.joinToString(" · ")
         latestResult != null -> stringResource(
             R.string.backup_progress_counts,
             latestResult.uploaded,

@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +78,7 @@ fun UpdateDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     // 去下载 prefers the direct APK link; a feed without one still offers the
     // F-Droid page.
     val downloadUrl = info.apkUrl.ifBlank { info.fdroidUrl }
@@ -103,10 +105,10 @@ fun UpdateDialog(
 
             !installer.canRequestInstalls() -> {
                 statusIsError = true
-                statusMessage = context.getString(R.string.update_need_permission)
+                statusMessage = resources.getString(R.string.update_need_permission)
                 Toast.makeText(context, R.string.update_need_permission, Toast.LENGTH_LONG).show()
                 if (!installer.openPermissionSettings()) {
-                    statusMessage = context.getString(R.string.update_permission_settings_unavailable)
+                    statusMessage = resources.getString(R.string.update_permission_settings_unavailable)
                 }
             }
 
@@ -123,10 +125,10 @@ fun UpdateDialog(
                         // Permission revoked while downloading: guide to settings;
                         // the user can tap 下载并安装 again when they come back.
                         statusIsError = true
-                        statusMessage = context.getString(R.string.update_need_permission)
+                        statusMessage = resources.getString(R.string.update_need_permission)
                         Toast.makeText(context, R.string.update_need_permission, Toast.LENGTH_LONG).show()
                         if (!installer.openPermissionSettings()) {
-                            statusMessage = context.getString(R.string.update_permission_settings_unavailable)
+                            statusMessage = resources.getString(R.string.update_permission_settings_unavailable)
                         }
                         return@launch
                     }
@@ -136,7 +138,7 @@ fun UpdateDialog(
                         // Invalid APK / installer failure: keep the browser fallback.
                         runCatching { file.delete() }
                         statusIsError = true
-                        statusMessage = context.getString(R.string.update_install_failed_browser)
+                        statusMessage = resources.getString(R.string.update_install_failed_browser)
                         openUrl(context, downloadUrl)
                     }
                 } catch (e: CancellationException) {
@@ -144,7 +146,7 @@ fun UpdateDialog(
                 } catch (e: Exception) {
                     // Download failed: tell the user and open the browser fallback.
                     statusIsError = true
-                    statusMessage = context.getString(R.string.update_download_failed)
+                    statusMessage = resources.getString(R.string.update_download_failed)
                     Toast.makeText(context, R.string.update_download_failed, Toast.LENGTH_LONG).show()
                     openUrl(context, downloadUrl)
                 } finally {

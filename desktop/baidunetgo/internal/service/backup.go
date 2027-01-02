@@ -27,13 +27,17 @@ import (
 
 // Files the backup engine and its keys live in, in the data directory.
 const (
-	backupStateName      = "backup-state.json"
-	backupTempPrefix     = ".backup-state-"
-	backupKeyFile        = "backup-key.enc"
-	backupKeyFallback    = "backup-key.key"
-	backupKeyName        = "backup-key"
-	backupRecipientsFile = "backup-recipients.asc"
-	backupSignerFile     = "backup-signer.asc"
+	backupStateName  = "backup-state.json"
+	backupTempPrefix = ".backup-state-"
+	// backupConflictCacheName keeps the conflict question a manual run is
+	// waiting on beside the state file, so the local cache of pending conflicts
+	// survives until the question is answered or the run ends.
+	backupConflictCacheName = "backup-conflicts.json"
+	backupKeyFile           = "backup-key.enc"
+	backupKeyFallback       = "backup-key.key"
+	backupKeyName           = "backup-key"
+	backupRecipientsFile    = "backup-recipients.asc"
+	backupSignerFile        = "backup-signer.asc"
 	// backupKeysPlaceholder stands in for the passphrase of a run that
 	// encrypts to recipient keys only; the EncryptStream ignores it.
 	backupKeysPlaceholder = "recipient-keys"
@@ -44,6 +48,10 @@ const (
 
 // errNoBackupPass says no passphrase is saved.
 var errNoBackupPass = errors.New("backup: no saved passphrase")
+
+// runBackup is the engine entry point. It is a variable so tests can inspect
+// the config and the adapter a run was started with; nothing else replaces it.
+var runBackup = backup.Run
 
 // backupSecret is what backup-key.enc holds.
 type backupSecret struct {
@@ -88,6 +96,7 @@ type backupState struct {
 	uploaded   int
 	skipped    int
 	failed     int
+	deleted    int
 	bytes      int64
 	// planned is how many files the run's walk found once it finished, and
 	// canceled how many files the user dropped from the run: the status reads
@@ -133,6 +142,7 @@ type backupStateFile struct {
 	Uploaded        int                       `json:"uploaded,omitempty"`
 	Skipped         int                       `json:"skipped,omitempty"`
 	Failed          int                       `json:"failed,omitempty"`
+	Deleted         int                       `json:"deleted,omitempty"`
 	Bytes           int64                     `json:"bytes,omitempty"`
 	LastError       string                    `json:"last_error,omitempty"`
 	Errors          []string                  `json:"errors,omitempty"`
@@ -147,11 +157,31 @@ type backupFolderAt struct {
 	At    time.Time `json:"at"`
 }
 
-// backupClient adapts the netdisk client to the engine's Client.
+// backupConflictCache is what backup-conflicts.json holds: the conflict
+// question a manual run is waiting on, as the DTO the JSON API and the
+// events carry, with the run id the answer goes with and when it was saved.
+// It exists only while the question is open; it is removed as soon as the
+// user answers or the run ends, and an orphan left by an earlier process is
+// removed when the state loads, because its answer channel died with it.
+type backupConflictCache struct {
+	RunID     uint64     `json:"runId"`
+	SavedAt   time.Time  `json:"savedAt"`
+	Conflicts []Conflict `json:"conflicts"`
+}
+
+// backupClient adapts the netdisk client to the engine's Client. threads is
+// backup.threads, the connections one file's upload uses; it is separate from
+// Config.Parallel, which is how many files the engine compares and uploads at
+// once.
 type backupClient struct {
 	c        *baidu.Client
 	parallel int
+	threads  int
 }
+
+// backupClient also carries uploads on from the engine's checkpoints, so a
+// stopped file is sent from the parts the netdisk already has.
+var _ backup.ResumableUploader = backupClient{}
 
 // List returns the entries of a netdisk directory.
 func (b backupClient) List(ctx context.Context, dir string) ([]backup.RemoteFile, error) {
@@ -176,7 +206,72 @@ func (b backupClient) Mkdir(ctx context.Context, dir string) error {
 
 // Upload sends a local file to a netdisk path, overwriting it.
 func (b backupClient) Upload(ctx context.Context, local, remote string, progress func(done, total int64)) error {
-	return b.c.Upload(ctx, local, remote, b.parallel, progress, nil, nil)
+	return b.c.Upload(ctx, local, remote, b.uploadThreads(), progress, nil, nil)
+}
+
+// uploadThreads is how many connections one file's upload uses: backup.threads,
+// clamped to 1..backup.MaxThreads, and backup.DefaultThreads when unset. It
+// never borrows Config.Parallel, the number of files running at once.
+func (b backupClient) uploadThreads() int {
+	switch {
+	case b.threads <= 0:
+		return backup.DefaultThreads
+	case b.threads > backup.MaxThreads:
+		return backup.MaxThreads
+	default:
+		return b.threads
+	}
+}
+
+// UploadResumable sends a local file to a netdisk path, going on from the
+// engine's checkpoint when from is not nil and telling note how far the upload
+// got, so the engine can keep a checkpoint of its own.
+func (b backupClient) UploadResumable(ctx context.Context, local, remote string, from *backup.UploadState, progress func(done, total int64), note func(backup.UploadState)) error {
+	var state *baidu.UploadState
+	if from != nil {
+		state = uploadStateFromEngine(*from)
+	}
+	var wrapped func(baidu.UploadState)
+	if note != nil {
+		wrapped = func(s baidu.UploadState) {
+			note(uploadStateToEngine(s))
+		}
+	}
+	return b.c.Upload(ctx, local, remote, b.uploadThreads(), progress, state, wrapped)
+}
+
+// uploadStateFromEngine converts an upload checkpoint of the engine into the
+// netdisk client's, copying the slices so neither side can change the other's.
+func uploadStateFromEngine(st backup.UploadState) *baidu.UploadState {
+	return &baidu.UploadState{
+		Size:   st.Size,
+		Mtime:  st.Mtime,
+		MD5:    st.MD5,
+		Slice:  st.Slice,
+		CRC32:  st.CRC32,
+		Blocks: append([]string(nil), st.Blocks...),
+		ID:     st.ID,
+		Parts:  append([]string(nil), st.Parts...),
+	}
+}
+
+// uploadStateToEngine is the other direction.
+func uploadStateToEngine(st baidu.UploadState) backup.UploadState {
+	return backup.UploadState{
+		Size:   st.Size,
+		Mtime:  st.Mtime,
+		MD5:    st.MD5,
+		Slice:  st.Slice,
+		CRC32:  st.CRC32,
+		Blocks: append([]string(nil), st.Blocks...),
+		ID:     st.ID,
+		Parts:  append([]string(nil), st.Parts...),
+	}
+}
+
+// Delete removes netdisk files, which a folder with DeleteRemoved asks for.
+func (b backupClient) Delete(ctx context.Context, paths []string) error {
+	return b.c.Delete(ctx, paths)
 }
 
 // backupDir is where backups keep what outlasts the app; "" writes nothing
@@ -194,6 +289,73 @@ func (s *Service) backupStatePath() string {
 		return filepath.Join(d, backupStateName)
 	}
 	return ""
+}
+
+// conflictCachePath is where the pending conflict question is cached, beside
+// the state file; "" when the run keeps nothing on disk (the fake netdisk).
+func (s *Service) conflictCachePath() string {
+	d := s.backupDir()
+	if d == "" {
+		return ""
+	}
+	return filepath.Join(d, backupConflictCacheName)
+}
+
+// saveConflictCacheLocked writes the open conflict question to its cache file
+// atomically (a temporary file in the same directory, then a rename). The
+// caller holds b.mu. A failure only means the question is not cached on disk;
+// the run still asks through the event and the status, so it is logged and
+// ignored rather than failing the backup.
+func (s *Service) saveConflictCacheLocked(runID uint64, dtos []Conflict) {
+	p := s.conflictCachePath()
+	if p == "" {
+		return
+	}
+	data, err := json.MarshalIndent(backupConflictCache{RunID: runID, SavedAt: time.Now(), Conflicts: dtos}, "", "  ")
+	if err != nil {
+		log.Printf("service: save conflict cache: %v", err)
+		return
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		log.Printf("service: save conflict cache: %v", err)
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".backup-conflicts-*.tmp")
+	if err != nil {
+		log.Printf("service: save conflict cache: %v", err)
+		return
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		log.Printf("service: save conflict cache: %v", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(name)
+		log.Printf("service: save conflict cache: %v", err)
+		return
+	}
+	if err := os.Rename(name, p); err != nil {
+		os.Remove(name)
+		log.Printf("service: save conflict cache: %v", err)
+	}
+}
+
+// removeConflictCacheLocked removes the local conflict cache. The caller holds
+// b.mu. A file that is already gone is fine; any other failure is logged and
+// ignored so a cache problem never stops a backup from finishing.
+func (s *Service) removeConflictCacheLocked() {
+	p := s.conflictCachePath()
+	if p == "" {
+		return
+	}
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("service: remove conflict cache: %v", err)
+	}
 }
 
 // BackupProgress is the run's latest report.
@@ -233,6 +395,11 @@ type BackupStatus struct {
 	Paused   bool           `json:"paused"`
 	Progress BackupProgress `json:"progress"`
 	Files    []BackupFile   `json:"files,omitempty"`
+	// Speed is the combined upload speed of the files the run is uploading
+	// right now, in bytes per second: the sum of the Speed of the uploading
+	// rows in Files. It is 0 when nothing is being sent (scanning, comparing or
+	// waiting for an answer, and when the run is paused or over).
+	Speed float64 `json:"speed"`
 	// Phase, Note and PhaseSeconds are what the run is doing right now, said
 	// in words, and how long it has been at it: a run that reads the netdisk,
 	// hashes a big folder or waits for an answer otherwise looks stuck.
@@ -243,19 +410,37 @@ type BackupStatus struct {
 	Uploaded     int    `json:"uploaded"`
 	Skipped      int    `json:"skipped"`
 	Failed       int    `json:"failed"`
+	// Deleted is how many netdisk files the last run removed because their
+	// local file was gone in a folder with DeleteRemoved on.
+	Deleted int `json:"deleted"`
 	// Bytes is how many local bytes the last run uploaded (the plaintext size,
 	// not the encrypted copy), for the transfer history.
 	Bytes int64 `json:"bytes"`
+	// UploadSpeed is how fast the files uploading right now are moving
+	// together, in bytes per second: the sum of the speeds of the files
+	// whose bytes moved in the last couple of seconds. It is 0 unless a run
+	// is uploading (a paused run sends nothing).
+	UploadSpeed float64 `json:"uploadSpeed"`
 	// Plan is how many files the run's walk found, 0 until the walk has
-	// finished; Remaining is how many of them the run has not finished yet, a
-	// paused file counting as still to come and a canceled one as done. The 传输
-	// page shows it as 剩余 N 项.
+	// finished; from then on it is the fixed size of the run, so a percentage
+	// computed from Plan and Remaining starts at 0 and only grows. Remaining is
+	// how many of them the run has not finished yet (uploaded, skipped, failed
+	// and canceled files are done), a paused file counting as still to come and
+	// a canceled one as done. The 传输 page shows it as 剩余 N 项.
 	Plan      int      `json:"plan"`
 	Remaining int      `json:"remaining"`
 	LastError string   `json:"lastError,omitempty"`
 	Errors    []string `json:"errors,omitempty"`
 	Conflicts int      `json:"conflicts,omitempty"`
-	NextRun   string   `json:"nextRun,omitempty"`
+	// PendingConflicts and ConflictRunID are the conflict question a manual
+	// run is waiting on right now: they are present only while the run is
+	// suspended asking the user what to do about files another device changed.
+	// A page that reopens or comes back from the background reads them from
+	// the status (and the SSE backup event) instead of having missed the
+	// question. ConflictRunID is the run id the answer goes with.
+	PendingConflicts []Conflict `json:"pendingConflicts,omitempty"`
+	ConflictRunID    uint64     `json:"conflictRunId,omitempty"`
+	NextRun          string     `json:"nextRun,omitempty"`
 	// AutoBlocked says why automatic runs are being skipped right now:
 	// "mobile" (metered network and wifi_only on) or "power-save" (power
 	// saving mode and no_backup_on_power_save on). "" means they may run, or
@@ -285,18 +470,20 @@ func (s *Service) BackupStatus() BackupStatus {
 	b.mu.Lock()
 	s.loadBackupStateLocked()
 	s.loadBackupKeysLocked()
+	now := time.Now()
 	out := BackupStatus{
 		Running:      b.running,
 		Paused:       b.paused,
 		Progress:     progressDTO(b.progress),
-		Files:        b.inflight.snapshot(time.Now()),
+		Files:        b.inflight.snapshot(now),
 		Phase:        b.phase,
 		Note:         b.phaseNote,
-		PhaseSeconds: b.phaseSeconds(time.Now()),
+		PhaseSeconds: b.phaseSeconds(now),
 		LastRun:      timestamp(b.lastRun),
 		Uploaded:     b.uploaded,
 		Skipped:      b.skipped,
 		Failed:       b.failed,
+		Deleted:      b.deleted,
 		Bytes:        b.bytes,
 		LastError:    b.lastErr,
 		Errors:       append([]string(nil), b.errs...),
@@ -305,12 +492,28 @@ func (s *Service) BackupStatus() BackupStatus {
 		PassSet:      b.passSet,
 		Recipients:   keyInfos(b.recipients),
 	}
+	// Aggregate the speed of the files that are sending bytes right now. The
+	// rows that are hashing, skipped, failed, paused or canceled send nothing,
+	// so they do not add to it. Publish it under both `speed` (Flutter/Kotlin)
+	// and `uploadSpeed` for clients reading the newer key.
+	if b.running && !b.paused {
+		speed := b.inflight.uploadSpeed(now)
+		if speed <= 0 {
+			for _, f := range out.Files {
+				if f.State == backupFileUploading {
+					speed += f.Speed
+				}
+			}
+		}
+		out.Speed = speed
+		out.UploadSpeed = speed
+	}
 	// The plan is what the run's walk found, and what is left of it is everything
 	// the plan counted that the run has not finished: a file it uploaded, skipped
 	// or failed is done, a canceled one is done for this run, and a paused one is
 	// still to come, so it counts as remaining.
 	uploaded, skipped, failed := b.progress.Uploaded, b.progress.Skipped, b.progress.Failed
-	if !b.running {
+	if !b.running && !b.paused {
 		uploaded, skipped, failed = b.uploaded, b.skipped, b.failed
 	}
 	out.Plan = b.planned
@@ -324,6 +527,15 @@ func (s *Service) BackupStatus() BackupStatus {
 	if b.signer != nil {
 		k := keyInfo(b.signer)
 		out.Signer = &k
+	}
+	// A conflict question the run is waiting on is carried in the status too,
+	// so a page that reopens or returns from the background can show it again
+	// without having caught the event. An orphan cache file from an earlier
+	// process is not shown: loadBackupStateLocked removes it because there is no
+	// answer channel left to send a decision to.
+	if b.answer != nil && len(b.conflicts) > 0 {
+		out.PendingConflicts = conflictDTOs(b.conflicts)
+		out.ConflictRunID = b.runID
 	}
 	b.mu.Unlock()
 	return out
@@ -385,6 +597,12 @@ func (s *Service) loadBackupStateLocked() {
 	}
 	b.loaded = true
 	b.st = backup.NewState()
+	// A conflict cache left by an earlier process cannot be answered any more:
+	// the channel its question waited on died with that process. Remove it
+	// instead of letting a stale question look pending.
+	if b.answer == nil {
+		s.removeConflictCacheLocked()
+	}
 	p := s.backupStatePath()
 	if p == "" {
 		return
@@ -408,10 +626,20 @@ func (s *Service) loadBackupStateLocked() {
 		if f.State.Decisions != nil {
 			st.Decisions = f.State.Decisions
 		}
+		if f.State.Whitelist != nil {
+			st.Whitelist = f.State.Whitelist
+		}
+		if f.State.Uploads != nil {
+			st.Uploads = f.State.Uploads
+		}
+		if f.State.LocalMD5 != nil {
+			st.LocalMD5 = f.State.LocalMD5
+		}
 		b.st = st
 	}
 	b.lastRun = f.LastRun
 	b.uploaded, b.skipped, b.failed = f.Uploaded, f.Skipped, f.Failed
+	b.deleted = f.Deleted
 	b.bytes = f.Bytes
 	b.lastErr = f.LastError
 	b.errs = f.Errors
@@ -426,29 +654,50 @@ func (s *Service) saveBackupStateLocked() {
 		return
 	}
 	b := &s.backup
-	f := backupStateFile{
+	writeBackupStateFile(p, backupStateFile{
 		State:           *b.st,
 		LastRun:         b.lastRun,
 		Uploaded:        b.uploaded,
 		Skipped:         b.skipped,
 		Failed:          b.failed,
+		Deleted:         b.deleted,
 		Bytes:           b.bytes,
 		LastError:       b.lastErr,
 		Errors:          b.errs,
 		Conflicts:       b.conflictCount,
 		ConflictSkipped: b.conflictSkipped,
-	}
+	})
+}
+
+// writeBackupStateFile writes backup-state.json atomically: the file goes to a
+// temporary file beside the target and is renamed over it, so a crash never
+// leaves a half-written state behind.
+func writeBackupStateFile(p string, f backupStateFile) {
 	f.State.Version = backup.StateVersion
 	data, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := filepath.Join(filepath.Dir(p), backupTempPrefix+fmt.Sprint(os.Getpid()))
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(p), backupTempPrefix+"*.tmp")
+	if err != nil {
 		log.Printf("service: save backup state: %v", err)
 		return
 	}
-	if err := os.Rename(tmp, p); err != nil {
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err == nil {
+		err = tmp.Chmod(0o600)
+	}
+	cerr := tmp.Close()
+	if err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmpName)
+		log.Printf("service: save backup state: %v", err)
+		return
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		os.Remove(tmpName)
 		log.Printf("service: save backup state: %v", err)
 	}
 }
@@ -517,8 +766,7 @@ func (s *Service) StartBackupBackground(folders []backup.Folder) (BackupStatus, 
 
 // ResumeBackup carries a paused run on: a fresh run over the configured
 // folders, which the engine's state lets skip everything the stopped run
-// already uploaded. Only the file in flight when the pause came is sent
-// again.
+// already uploaded and resume unfinished uploads from their checkpoints.
 func (s *Service) ResumeBackup() (BackupStatus, error) {
 	if err := s.startBackup(nil, true, false); err != nil {
 		return s.BackupStatus(), err
@@ -527,8 +775,9 @@ func (s *Service) ResumeBackup() (BackupStatus, error) {
 }
 
 // PauseBackup stops the run under way without losing the pause: every file
-// it already uploaded stays recorded, so ResumeBackup picks up from there.
-// It is an error to pause when no run is going on.
+// it already uploaded stays recorded and unfinished uploads keep their
+// checkpoints, so ResumeBackup picks up from there. It is an error to pause
+// when no run is going on.
 func (s *Service) PauseBackup() (BackupStatus, error) {
 	b := &s.backup
 	b.mu.Lock()
@@ -547,6 +796,7 @@ func (s *Service) PauseBackup() (BackupStatus, error) {
 	b.phase, b.phaseNote, b.phaseAt = "", "", time.Time{}
 	b.conflicts = nil
 	b.answer = nil
+	s.removeConflictCacheLocked()
 	// No automatic run is due while it stays paused.
 	if b.scheduler != nil {
 		b.scheduler.Stop()
@@ -562,28 +812,27 @@ func (s *Service) PauseBackup() (BackupStatus, error) {
 }
 
 // startBackup does the work of StartBackup, StartBackupBackground and
-// ResumeBackup: resume says the call carries a paused run on, which makes a
-// winding-down run be waited out and clears the pause flag; background says
-// the run is automatic, so it resolves conflicts without asking the UI.
+// ResumeBackup: resume says the call carries a paused run on and clears the
+// pause flag; background says the run is automatic, so it resolves conflicts
+// without asking the UI.
 func (s *Service) startBackup(folders []backup.Folder, resume, background bool) error {
 	c, err := s.client()
 	if err != nil {
 		return err
 	}
 	b := &s.backup
-	// A paused run's goroutine may still be winding down after its context
-	// was canceled. It is waited out before a new run starts: both walk the
-	// engine's state, and the state file would be written twice at once.
-	if resume {
-		b.mu.Lock()
-		running, prev := b.running, b.done
-		b.mu.Unlock()
-		if running {
-			return errors.New("备份正在进行")
-		}
-		if prev != nil {
-			<-prev
-		}
+	// A paused or stopped run's goroutine may still be winding down after its
+	// context was canceled. It is waited out before a new run starts: both
+	// walk the engine's state, and the state file would be written twice at
+	// once. A run still going stays an error, not a wait.
+	b.mu.Lock()
+	running, prev := b.running, b.done
+	b.mu.Unlock()
+	if running {
+		return errors.New("备份正在进行")
+	}
+	if prev != nil {
+		<-prev
 	}
 	b.mu.Lock()
 	s.loadBackupStateLocked()
@@ -648,7 +897,8 @@ func (s *Service) startBackup(folders []backup.Folder, resume, background bool) 
 		Dest:     set.BackupDest(),
 		Folders:  append([]backup.Folder(nil), folders...),
 		Encrypt:  set.Backup.Encrypt,
-		Parallel: set.UploadOrDefault(),
+		Parallel: set.BackupParallelOrDefault(),
+		Threads:  set.BackupThreadsOrDefault(),
 	}
 	pass := b.pass
 	if mode == BackupModeKeys {
@@ -678,6 +928,7 @@ func (s *Service) startBackup(folders []backup.Folder, resume, background bool) 
 	b.progress = backup.Progress{}
 	b.inflight.reset()
 	b.planned, b.canceled = 0, 0
+	b.deleted = 0
 	b.phase, b.phaseNote, b.phaseAt = "", "", time.Time{}
 	b.runID++
 	runID := b.runID
@@ -689,6 +940,7 @@ func (s *Service) startBackup(folders []backup.Folder, resume, background bool) 
 	// The conflicts question belongs to this run.
 	b.conflicts = nil
 	b.answer = nil
+	s.removeConflictCacheLocked()
 	st := b.st
 	b.mu.Unlock()
 
@@ -700,7 +952,46 @@ func (s *Service) startBackup(folders []backup.Folder, resume, background bool) 
 		}
 	}
 
-	cl := backupClient{c: c, parallel: cfg.Parallel}
+	// Keep a checkpoint of the engine's state on disk while the run goes on,
+	// so a run the system kills (a phone reclaiming memory, a crash) can go
+	// on from the parts already uploaded. The engine hands over a clone of
+	// its state and never calls this while holding its own lock, so the write
+	// never touches the state the run is walking. b.st must not be replaced
+	// here: the run keeps walking it, and finishRunLocked writes it once the
+	// run has ended. Only the run counters are read under b.mu; serialization
+	// and file IO happen outside b.mu under persistMu so disk writes never
+	// block the UI or pause/cancel handlers. finishRunLocked writes after the
+	// engine has stopped calling this callback, so the final state wins.
+	var persistMu sync.Mutex
+	cfg.OnCheckpoint = func(snap *backup.State) {
+		if snap == nil {
+			return
+		}
+		p := s.backupStatePath()
+		if p == "" {
+			return
+		}
+		persistMu.Lock()
+		defer persistMu.Unlock()
+		b.mu.Lock()
+		f := backupStateFile{
+			State:           *snap,
+			LastRun:         b.lastRun,
+			Uploaded:        b.uploaded,
+			Skipped:         b.skipped,
+			Failed:          b.failed,
+			Deleted:         b.deleted,
+			Bytes:           b.bytes,
+			LastError:       b.lastErr,
+			Errors:          b.errs,
+			Conflicts:       b.conflictCount,
+			ConflictSkipped: b.conflictSkipped,
+		}
+		b.mu.Unlock()
+		writeBackupStateFile(p, f)
+	}
+
+	cl := backupClient{c: c, parallel: cfg.Parallel, threads: cfg.Threads}
 	go func() {
 		defer close(done)
 		report := func(p backup.Progress) {
@@ -723,7 +1014,7 @@ func (s *Service) startBackup(folders []backup.Folder, resume, background bool) 
 			}
 		}
 		startSet := s.Settings()
-		res, err := backup.Run(ctx, cl, cfg, st, pass, report)
+		res, err := runBackup(ctx, cl, cfg, st, pass, report)
 		b.mu.Lock()
 		paused := s.finishRunLocked(res, err)
 		b.mu.Unlock()
@@ -760,6 +1051,7 @@ func (s *Service) finishRunLocked(res backup.Result, err error) (paused bool) {
 	paused = b.paused
 	b.lastRun = time.Now()
 	b.uploaded, b.skipped, b.failed = res.Uploaded, res.Skipped, res.Failed
+	b.deleted = res.Deleted
 	b.bytes = res.Bytes
 	b.canceled = res.Canceled
 	b.conflictCount, b.conflictSkipped = res.Conflicts, res.ConflictSkipped
@@ -775,6 +1067,7 @@ func (s *Service) finishRunLocked(res backup.Result, err error) (paused bool) {
 	}
 	b.conflicts = nil
 	b.answer = nil
+	s.removeConflictCacheLocked()
 	// The files still moving are gone, and the ones that ended — skipped, failed,
 	// canceled — stay for their usual window, so a canceled file of a run that
 	// ended right after it is still on the page.
@@ -818,17 +1111,20 @@ func (s *Service) askConflicts(ctx context.Context, runID uint64, cs []backup.Co
 	}
 	b.conflicts = cs
 	b.answer = ch
-	dtos := make([]Conflict, 0, len(cs))
-	for _, c := range cs {
-		dtos = append(dtos, Conflict{
-			Local: c.Local, Remote: c.Remote, Rel: c.Rel, Folder: c.Folder,
-			LocalSize: c.LocalSize, RemoteSize: c.RemoteSize,
-			LocalMod: now(c.LocalModTime), RemoteMod: now(c.RemoteModTime),
-			LocalMD5: c.LocalMD5, RemoteMD5: c.RemoteMD5, Encrypted: c.Encrypted,
-		})
-	}
+	dtos := conflictDTOs(cs)
+	// Keep the open question beside the state file while the user is deciding,
+	// so the local cache of pending conflicts outlives a page switch and is
+	// removed the moment it is answered or the run ends. Written under b.mu so
+	// an answer cannot delete it before it is written.
+	s.saveConflictCacheLocked(runID, dtos)
 	b.mu.Unlock()
-	s.publish("backup-conflicts", map[string]any{"runId": runID, "conflicts": dtos})
+	// Publish the run's status as well as the conflict event, so a client that
+	// only watches the "backup" events still sees the pending conflicts (and the
+	// run id to answer with) without polling.
+	if s.hub != nil {
+		s.publish("backup", s.BackupStatus())
+		s.publish("backup-conflicts", map[string]any{"runId": runID, "conflicts": dtos})
+	}
 	select {
 	case acts := <-ch:
 		if len(acts) != len(cs) {
@@ -838,6 +1134,23 @@ func (s *Service) askConflicts(ctx context.Context, runID uint64, cs []backup.Co
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// conflictDTOs converts the engine's conflicts to the DTO the JSON API, the
+// events and the local conflict cache carry, including both sides' creation
+// times (empty when the platform cannot say).
+func conflictDTOs(cs []backup.Conflict) []Conflict {
+	out := make([]Conflict, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, Conflict{
+			Folder: c.Folder, Local: c.Local, Rel: c.Rel, Remote: c.Remote,
+			LocalSize: c.LocalSize, RemoteSize: c.RemoteSize,
+			LocalMod: now(c.LocalModTime), RemoteMod: now(c.RemoteModTime),
+			LocalCreated: now(c.LocalCreated), RemoteCreated: now(c.RemoteCreated),
+			LocalMD5: c.LocalMD5, RemoteMD5: c.RemoteMD5, Encrypted: c.Encrypted,
+		})
+	}
+	return out
 }
 
 // Conflict is one file whose netdisk copy is not the app's last upload.
@@ -850,6 +1163,12 @@ type Conflict struct {
 	RemoteSize int64  `json:"remoteSize"`
 	LocalMod   string `json:"localMod,omitempty"`
 	RemoteMod  string `json:"remoteMod,omitempty"`
+	// LocalCreated and RemoteCreated are when each side was created, in
+	// RFC3339, empty when the platform or the netdisk does not say. They let
+	// the conflict page describe the two files fully, the way the desktop app
+	// does, without reading the local file again.
+	LocalCreated  string `json:"localCreated,omitempty"`
+	RemoteCreated string `json:"remoteCreated,omitempty"`
 	// The two MD5s let the UI say when the copies are in fact identical: an
 	// encrypted run's RemoteMD5 is the ciphertext's, so it cannot match the
 	// plaintext's, and Encrypted tells the UI not to claim otherwise.
@@ -882,7 +1201,15 @@ func (s *Service) ResolveBackupConflicts(runID uint64, decisions []int) error {
 	}
 	ch := b.answer
 	b.answer = nil
+	b.conflicts = nil
+	// The question is answered: nothing is waiting on the local cache any more.
+	s.removeConflictCacheLocked()
 	b.mu.Unlock()
+	// Tell status watchers the question is no longer pending. The engine's next
+	// reports follow once it acts on the answer.
+	if s.hub != nil {
+		s.publish("backup", s.BackupStatus())
+	}
 	select {
 	case ch <- acts:
 		return nil
@@ -891,15 +1218,35 @@ func (s *Service) ResolveBackupConflicts(runID uint64, decisions []int) error {
 	}
 }
 
-// CancelBackup stops the run under way.
+// CancelBackup stops the run under way, or ends a run that was paused: the
+// pause flag is cleared too, so 开始 starts a fresh run instead of being
+// refused with 备份已暂停.
 func (s *Service) CancelBackup() {
 	b := &s.backup
 	b.mu.Lock()
 	cancel := b.cancelFn
 	b.cancelFn = nil
+	wasPaused := b.paused
+	b.paused = false
+	if wasPaused && !b.running {
+		// A paused run has no goroutine left to wind down: stopping it drops
+		// what only 继续 would have used, and its automatic run with it.
+		b.ctrl = nil
+		b.answer = nil
+		b.inflight.reset()
+		b.phase, b.phaseNote, b.phaseAt = "", "", time.Time{}
+		if b.scheduler != nil {
+			b.scheduler.Stop()
+			b.scheduler = nil
+			b.nextRun = time.Time{}
+		}
+	}
 	b.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if wasPaused {
+		s.publish("backup", s.BackupStatus())
 	}
 }
 
@@ -917,15 +1264,18 @@ const (
 // beside it: its upload is stopped, or never starts, every other file keeps
 // uploading, and the file stays in the list as 已暂停, counting as remaining,
 // until it is resumed or canceled. It is an error when no run is going on, or
-// when the run has no such file (it is over with it, or it was canceled).
+// when the run has no such file (it is over with it, or it was canceled), or
+// when the file failed: a failed file can only be continued or canceled.
 func (s *Service) PauseBackupFile(remote string) (BackupStatus, error) {
 	return s.backupFileControl(remote, filePause)
 }
 
-// ResumeBackupFile sends a paused file of the run under way again, the 继续
-// button beside it. The backup client resumes no parts, so that file starts over
-// from the beginning; everything the run uploaded before stays uploaded. It is
-// an error when no run is going on, or when the file is not one the run has.
+// ResumeBackupFile sends a file of the run under way again, the 继续上传 button
+// beside it: a paused file goes on from the parts the netdisk already has when
+// the client supports resuming, so the parts it sent before are not thrown
+// away, and a failed or canceled file is uploaded again at once in the same
+// run. It is an error when no run is going on, or when the file is not one the
+// run has.
 func (s *Service) ResumeBackupFile(remote string) (BackupStatus, error) {
 	return s.backupFileControl(remote, fileResume)
 }
@@ -933,8 +1283,9 @@ func (s *Service) ResumeBackupFile(remote string) (BackupStatus, error) {
 // CancelBackupFile drops one file from the run under way, the 取消上传 button
 // beside it: it is not uploaded and not counted as a failure, and it is left out
 // of the engine's state, so the next run tries it again. The rest of the run
-// goes on. It is an error when no run is going on, or when the run has no such
-// file.
+// goes on. A file that already failed is taken out of the run's failures the
+// same way. It is an error when no run is going on, or when the run has no
+// such file.
 func (s *Service) CancelBackupFile(remote string) (BackupStatus, error) {
 	return s.backupFileControl(remote, fileCancel)
 }
@@ -960,7 +1311,8 @@ func (s *Service) backupFileControl(remote string, action fileControl) (BackupSt
 		b.mu.Unlock()
 		return s.BackupStatus(), errors.New("这次备份里没有这个文件")
 	}
-	if err := fileActionAllowed(file.State, action); err != nil {
+	state := file.State
+	if err := fileActionAllowed(state, action); err != nil {
 		b.mu.Unlock()
 		return s.BackupStatus(), err
 	}
@@ -971,7 +1323,13 @@ func (s *Service) backupFileControl(remote string, action fileControl) (BackupSt
 	case filePause:
 		err = ctrl.Pause(remote)
 	case fileResume:
-		err = ctrl.Resume(remote)
+		if state == backupFileFailed || state == backupFileCanceled {
+			// The file is over as far as the workers are concerned: 继续上传
+			// puts it back into the run and uploads it again at once.
+			err = ctrl.Retry(remote)
+		} else {
+			err = ctrl.Resume(remote)
+		}
 	default:
 		err = ctrl.Cancel(remote)
 	}
@@ -980,10 +1338,33 @@ func (s *Service) backupFileControl(remote string, action fileControl) (BackupSt
 	}
 	b.mu.Lock()
 	if b.inflight.apply(remote, action, time.Now()) {
-		// The file is done for this run from now on: it is out of what remains.
-		// The run's own report of the cancel carries the same count, so this only
-		// makes the reply already right.
-		b.canceled++
+		// The run's own report of the button has not arrived yet, so the reply
+		// takes the counters where the run is about to put them: a file that
+		// failed is no failure any more once it is continued or canceled, a
+		// canceled one is back among the files still to come once it is
+		// continued, and a canceled file is done for this run from now on.
+		switch action {
+		case fileCancel:
+			if state == backupFileFailed {
+				if b.progress.Failed > 0 {
+					b.progress.Failed--
+				}
+			}
+			if state != backupFileCanceled {
+				b.canceled++
+			}
+		case fileResume:
+			switch state {
+			case backupFileFailed:
+				if b.progress.Failed > 0 {
+					b.progress.Failed--
+				}
+			case backupFileCanceled:
+				if b.canceled > 0 {
+					b.canceled--
+				}
+			}
+		}
 	}
 	b.mu.Unlock()
 	s.publish("backup", s.BackupStatus())
@@ -991,17 +1372,24 @@ func (s *Service) backupFileControl(remote string, action fileControl) (BackupSt
 }
 
 // fileActionAllowed says whether a file in the given state can be paused,
-// resumed or canceled: the files still moving and the paused ones can, the ones
-// already over for this run cannot, and a canceled file is only canceled again.
+// resumed or canceled: the files still moving and the paused ones can do all
+// three, a failed or canceled file can be continued (uploaded again in this
+// run) and canceled, and a file the run finished with — skipped — has no
+// button left.
 func fileActionAllowed(state string, action fileControl) error {
 	switch state {
-	case backupFileSkipped, backupFileFailed:
+	case backupFileSkipped:
 		return errors.New("这个文件这次已经传完了")
-	case backupFileCanceled:
-		if action == fileCancel {
-			return nil
+	case backupFileFailed:
+		if action == filePause {
+			return errors.New("这个文件上传失败，只能继续上传或取消上传")
 		}
-		return errors.New("这个文件已取消上传")
+		return nil
+	case backupFileCanceled:
+		if action == filePause {
+			return errors.New("这个文件已取消上传")
+		}
+		return nil
 	}
 	return nil
 }
@@ -1501,7 +1889,8 @@ type BackupFile struct {
 	// "failed", "paused" or "canceled"; Note says it in words, with the reason
 	// for a failure. A paused file is still part of the run and counts as
 	// remaining; a canceled one was dropped from this run and stays in the list
-	// for the usual finished-file window.
+	// for the usual finished-file window; a failed one stays first of all with
+	// its reason until the user continues or cancels it, or the next run starts.
 	State string `json:"state,omitempty"`
 	Note  string `json:"note,omitempty"`
 }
@@ -1521,14 +1910,20 @@ type inflightFile struct {
 	bf   BackupFile
 	at   time.Time // when Done last moved, for the speed
 	seen time.Time // when the file was last reported at all
+	// baseline marks the next uploading report as the point the speed is
+	// measured from rather than bytes to count as a speed: a file that just
+	// began uploading, or was just resumed, brings the parts an earlier try
+	// already sent, which are not speed of this try.
+	baseline bool
 	// ended is when the file finished as skipped or failed: it stays in the
 	// list for a while after that, so that the page has time to show it.
 	ended time.Time
 }
 
-// inflightStaleAfter is how long a file that finished as skipped or failed
+// inflightStaleAfter is how long a file that finished as skipped or canceled
 // stays in the list: long enough for the 传输 page to show it, short enough
-// that it does not pile up.
+// that it does not pile up. A failed file has no such window: it waits for the
+// user's 继续上传 or 取消上传.
 const inflightStaleAfter = 60 * time.Second
 
 // inflightActiveStaleAfter drops a file still in progress that nothing has
@@ -1574,7 +1969,9 @@ func (f *backupInFlight) reset() { f.files = nil }
 
 // note folds one progress report in. A report whose Done reached Total means
 // that file is uploaded, so it leaves the list at once; one that says the file
-// was skipped or failed stays for inflightStaleAfter, so the page can show it.
+// was skipped or canceled stays for inflightStaleAfter, so the page can show
+// it, and one that says it failed stays until the user acts on it or the run
+// ends.
 func (f *backupInFlight) note(p backup.Progress, now time.Time) {
 	state, note, ended := backupFileState(p)
 	if p.Remote == "" {
@@ -1588,17 +1985,32 @@ func (f *backupInFlight) note(p backup.Progress, now time.Time) {
 	}
 	rec := f.files[p.Remote]
 	if rec == nil {
-		rec = &inflightFile{bf: BackupFile{Folder: p.Folder, File: p.File, Remote: p.Remote}, at: now}
+		rec = &inflightFile{bf: BackupFile{Folder: p.Folder, File: p.File, Remote: p.Remote}, at: now, baseline: true}
 		f.files[p.Remote] = rec
 	}
-	if dt := now.Sub(rec.at).Seconds(); dt >= 0.2 && p.Done > rec.bf.Done {
-		inst := float64(p.Done-rec.bf.Done) / dt
-		if rec.bf.Speed <= 0 {
-			rec.bf.Speed = inst
-		} else {
-			rec.bf.Speed = 0.5*rec.bf.Speed + 0.5*inst
+	prevState, prevDone := rec.bf.State, rec.bf.Done
+	if state == backupFileUploading {
+		switch {
+		case rec.baseline || prevState != backupFileUploading || p.Done < prevDone:
+			// Entering the upload, or going back over bytes: this report is
+			// the baseline the next one is measured from, not a speed.
+			rec.at, rec.baseline = now, false
+			rec.bf.Speed = 0
+		default:
+			if dt := now.Sub(rec.at).Seconds(); dt >= 0.2 && p.Done > prevDone {
+				inst := float64(p.Done-prevDone) / dt
+				if rec.bf.Speed <= 0 {
+					rec.bf.Speed = inst
+				} else {
+					rec.bf.Speed = 0.5*rec.bf.Speed + 0.5*inst
+				}
+				rec.at = now
+			}
 		}
-		rec.at = now
+	} else {
+		// Only an uploading file moves: every other state shows no speed.
+		rec.bf.Speed = 0
+		rec.baseline = true
 	}
 	rec.seen = now
 	rec.bf.Done, rec.bf.Total, rec.bf.Encrypted = p.Done, p.Total, p.Encrypted
@@ -1636,42 +2048,57 @@ func (f *backupInFlight) file(remote string) (BackupFile, bool) {
 
 // apply sets what one of the per-file buttons did to a file, so that the reply
 // to the button press already shows it instead of waiting for the run's own
-// report — a paused file may never report again. It answers whether this call
-// counted the file as canceled, which it does only if the run had not reported
-// the cancel already.
-func (f *backupInFlight) apply(remote string, action fileControl, now time.Time) (canceled bool) {
+// report — a paused file may never report again. It answers whether it changed
+// the row: the run's own report may have arrived first, and then the row (and
+// the run's counters) are already where the button puts them.
+func (f *backupInFlight) apply(remote string, action fileControl, now time.Time) (changed bool) {
 	rec := f.files[remote]
 	if rec == nil {
 		return false
 	}
 	switch action {
 	case filePause:
-		rec.bf.State, rec.bf.Note = backupFilePaused, "已暂停"
-		rec.ended = time.Time{}
-	case fileResume:
-		if rec.bf.State != backupFilePaused {
-			// Not paused any more (a second click on a slow connection, say):
-			// the file is already going on, so there is nothing to reset.
+		if rec.bf.State == backupFilePaused {
 			break
 		}
-		// Resuming starts that file over, so the bytes of the stopped upload are
-		// gone: the row shows the file queued again rather than at the old
-		// position.
+		rec.bf.State, rec.bf.Note = backupFilePaused, "已暂停"
+		rec.bf.Speed = 0
+		rec.baseline = true
+		rec.ended = time.Time{}
+		changed = true
+	case fileResume:
+		if rec.bf.State != backupFilePaused && rec.bf.State != backupFileFailed &&
+			rec.bf.State != backupFileCanceled {
+			// Not a state 继续上传 acts on: the file is already going on (a
+			// second click on a slow connection, say) or still hashing its
+			// way to the upload, so there is nothing to reset.
+			break
+		}
+		// Resuming, retrying a failed file or continuing a canceled one starts
+		// that file over, so the bytes of the stopped upload are gone: the row
+		// shows the file queued again rather than at the old position.
 		rec.bf.Done, rec.bf.Speed = 0, 0
+		rec.baseline = true
 		rec.bf.State, rec.bf.Note = backupFileUploading, "正在上传"
 		rec.ended = time.Time{}
+		changed = true
 	default:
-		canceled = rec.bf.State != backupFileCanceled
+		if rec.bf.State == backupFileCanceled {
+			break
+		}
 		rec.bf.State, rec.bf.Note = backupFileCanceled, "已取消上传"
+		rec.bf.Speed = 0
+		rec.baseline = true
 		rec.ended = now
+		changed = true
 	}
 	rec.at, rec.seen = now, now
-	return canceled
+	return changed
 }
 
 // finish ends the list for a run that is over: the files still moving go, and
-// the ones that ended — skipped, failed, canceled — stay for their usual window,
-// so a canceled file of a run that ended right after it is still on the page.
+// the ones that ended stay — skipped and canceled for their usual window, and
+// failed for the user to read until the next run resets the list.
 func (f *backupInFlight) finish() {
 	for key, rec := range f.files {
 		if rec.ended.IsZero() {
@@ -1715,9 +2142,27 @@ func firstNote(note, fallback string) string {
 	return fallback
 }
 
-// snapshot lists the files of the run: the ones still moving first, by
-// netdisk path, then the ones that ended (skipped or failed), the most recent
-// first. Stale entries are dropped on the way.
+// uploadSpeed is how fast the files uploading right now are moving together,
+// in bytes per second. A file whose reports or bytes went quiet is left out:
+// its speed would otherwise linger on the progress bar after a stall.
+func (f *backupInFlight) uploadSpeed(now time.Time) float64 {
+	var total float64
+	for _, rec := range f.files {
+		if rec.bf.State != backupFileUploading || rec.bf.Speed <= 0 {
+			continue
+		}
+		if now.Sub(rec.seen) > 2*time.Second || now.Sub(rec.at) > 3*time.Second {
+			continue
+		}
+		total += rec.bf.Speed
+	}
+	return total
+}
+
+// snapshot lists the files of the run: the failed ones first, by netdisk path,
+// then the ones still moving by netdisk path, then the ones that ended
+// (skipped or canceled), the most recent first. Stale entries are dropped on
+// the way; a failed one is not, because it waits for the user's answer.
 func (f *backupInFlight) snapshot(now time.Time) []BackupFile {
 	if len(f.files) == 0 {
 		return nil
@@ -1725,6 +2170,9 @@ func (f *backupInFlight) snapshot(now time.Time) []BackupFile {
 	recs := make([]*inflightFile, 0, len(f.files))
 	for key, rec := range f.files {
 		switch {
+		case rec.bf.State == backupFileFailed:
+			// A failed file stays visible with its reason until the user
+			// continues or cancels it, or the next run starts.
 		case rec.ended.IsZero() && rec.bf.State == backupFilePaused:
 			// A paused file is reported once and then stays quiet for as long as
 			// the pause lasts, so the stale window does not apply to it: it is
@@ -1740,6 +2188,10 @@ func (f *backupInFlight) snapshot(now time.Time) []BackupFile {
 	}
 	sort.Slice(recs, func(i, j int) bool {
 		ri, rj := recs[i], recs[j]
+		fi, fj := ri.bf.State == backupFileFailed, rj.bf.State == backupFileFailed
+		if fi != fj {
+			return fi
+		}
 		if ri.ended.IsZero() != rj.ended.IsZero() {
 			return ri.ended.IsZero()
 		}
@@ -1753,7 +2205,13 @@ func (f *backupInFlight) snapshot(now time.Time) []BackupFile {
 	})
 	out := make([]BackupFile, len(recs))
 	for i, rec := range recs {
-		out[i] = rec.bf
+		bf := rec.bf
+		// A file that has gone quiet shows no speed: the row would otherwise
+		// keep the last speed it had long after its bytes stopped moving.
+		if bf.State == backupFileUploading && (now.Sub(rec.seen) > 2*time.Second || now.Sub(rec.at) > 3*time.Second) {
+			bf.Speed = 0
+		}
+		out[i] = bf
 	}
 	return out
 }

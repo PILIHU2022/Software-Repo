@@ -157,6 +157,9 @@
     <string name="files_uploading">正在上传 %1$s</string>
     <string name="files_upload_done">已上传「%1$s」</string>
     <string name="files_upload_failed">上传失败：%1$s</string>
+    <string name="files_conflict_title_upload">上传：目标已有同名项</string>
+    <string name="files_upload_skipped">已跳过同名文件</string>
+    <string name="files_open_after_download">下载后使用其他应用打开</string>
 
     <!-- 文件多选（长按拖拽选择）+ 操作子菜单（只读） -->
     <string name="files_selection_count">已选 %1$d 项</string>
@@ -173,6 +176,7 @@
     <string name="dedup_scope_whole">整个网盘（/）</string>
     <string name="dedup_start">开始扫描</string>
     <string name="dedup_rescan">重新扫描</string>
+    <string name="dedup_cached_hint">当前使用缓存</string>
     <string name="dedup_idle_title">还没有扫描</string>
     <string name="dedup_idle_hint">点击开始扫描，在整个网盘里查找内容相同的文件。</string>
     <string name="dedup_cancel">取消</string>
@@ -218,6 +222,9 @@
     <string name="backup_dest_title">备份到</string>
     <string name="backup_dest_hint">/备份</string>
     <string name="backup_dest_invalid">网盘路径需要以 / 开头</string>
+    <string name="backup_dest_root_invalid">请选择网盘根目录下的子文件夹</string>
+    <string name="backup_dest_pick">选择网盘文件夹…</string>
+    <string name="backup_dest_pick_title">选择备份路径</string>
 
     <!-- 备份目标：一个文件夹 / 相册备份都可以有自己的网盘父目录，
          未设置时跟随上面的「备份到」 -->
@@ -227,6 +234,8 @@
     <string name="backup_folder_dest_title">「%1$s」备份到</string>
     <string name="backup_folder_dest_hint">整个「%1$s」文件夹会直接放进这个文件夹里；目标里已有同名且内容相同的文件会按 MD5 校验后跳过，不会重复上传。</string>
     <string name="backup_folder_dest_follow">跟随「备份到」</string>
+    <string name="backup_folder_delete_removed">同步删除云端文件</string>
+    <string name="backup_folder_delete_removed_desc">本地删除的文件会一并从云端删除（先与本地备份记录比对，仅删除本应用上传且云端未变化的文件）</string>
     <string name="backup_album_dest">备份到</string>
     <string name="backup_album_dest_desc">相册备份的目标文件夹，每个相册在它下面按相册名建一个文件夹</string>
     <string name="backup_album_dest_hint">每个相册会按相册名建一个文件夹放进这里；目标里已有同名且内容相同的文件会按 MD5 校验后跳过，不会重复上传。</string>
@@ -235,10 +244,18 @@
     <string name="backup_interval_desc">文件夹与相册共用，最小 15 分钟</string>
     <string name="interval_manual">仅手动</string>
     <string name="interval_15m">15 分钟</string>
+    <string name="interval_30m">30 分钟</string>
     <string name="interval_1h">1 小时</string>
     <string name="interval_6h">6 小时</string>
     <string name="interval_24h">24 小时</string>
     <string name="backup_interval_manual_hint">当前为仅手动：自动备份开关不会创建定时任务，请用「立即备份」。</string>
+    <string name="backup_parallel">备份并发数</string>
+    <string name="backup_parallel_desc">同时比对和上传的文件数，文件夹与相册备份共用</string>
+    <string name="backup_parallel_value">%1$d 个文件</string>
+    <string name="backup_threads">备份线程数</string>
+    <string name="backup_threads_desc">单个文件上传的分片线程数，文件夹与相册备份共用</string>
+    <string name="backup_threads_value">%1$d 线程</string>
+    <string name="backup_upload_speed">上传速度 %1$s</string>
     <string name="backup_encrypt">加密备份</string>
     <string name="backup_encrypt_desc">上传前用 OpenPGP（RFC 9580）加密为 .gpg 文件，可用 sq 或兼容工具解密，旧 .gpg 文件仍可用 gpg 解开</string>
     <string name="backup_passphrase">加密密码</string>
@@ -255,6 +272,11 @@
     <string name="passphrase_too_short">密码至少需要 8 个字符</string>
     <string name="passphrase_mismatch">两次输入的密码不一致</string>
     <string name="passphrase_saved">加密密码已保存</string>
+    <string name="passphrase_cleared">已清除加密密码</string>
+    <string name="passphrase_clear">清除密码</string>
+    <string name="passphrase_clear_confirm_title">清除加密密码</string>
+    <string name="passphrase_clear_confirm_message">清除后，已加密的备份文件不会删除，但自动备份将无法继续加密，直到重新设置密码或密钥。</string>
+    <string name="passphrase_clear_confirm_action">清除</string>
     <string name="passphrase_change_warning">更改密码后，用旧密码加密的网盘文件无法用新密码解密；需要重新上传才能统一。</string>
     <string name="encrypt_mode">加密方式</string>
     <string name="encrypt_mode_desc">选择 .gpg 文件的加密方式：密码、收件人密钥或两者</string>
@@ -347,7 +369,7 @@
     <string name="backup_cancel">取消备份</string>
     <string name="backup_running">正在备份</string>
     <string name="backup_current_file">当前文件：%1$s</string>
-    <string name="backup_progress_counts">上传 %1$d · 跳过 %2$d · 失败 %3$d</string>
+    <string name="backup_progress_counts">已上传 %1$d 个 · 跳过 %2$d 个 · 失败 %3$d 个</string>
     <string name="backup_last_result">上次结果</string>
     <string name="backup_result_summary">上传 %1$d 个文件 · 跳过 %2$d · 失败 %3$d · %4$s</string>
     <string name="backup_error_details">错误详情</string>
@@ -364,7 +386,7 @@
 
     <!-- 备份冲突 dialog：云端已有同名但内容不同的文件，逐项选择覆盖/跳过 -->
     <string name="conflict_title">备份冲突</string>
-    <string name="conflict_message">云端已有 %1$d 个同名但内容不同的文件。覆盖会上传本机版本，跳过会保留云端版本。</string>
+    <string name="conflict_message">云端已有 %1$d 个同名文件，请逐个选择处理方式（标记「MD5 相同」的文件内容完全一致，可直接跳过）。</string>
     <string name="conflict_count">已选覆盖 %1$d · 跳过 %2$d</string>
     <string name="conflict_overwrite">覆盖</string>
     <string name="conflict_skip">跳过</string>
@@ -372,9 +394,18 @@
     <string name="conflict_skip_all">全部跳过</string>
     <string name="conflict_start">开始上传</string>
     <string name="conflict_cancel_run">取消（停止本次备份）</string>
-    <string name="conflict_local_line">本机 %1$s · 修改 %2$s · 创建 %3$s · MD5 %4$s</string>
-    <string name="conflict_remote_line">云端 %1$s · 修改 %2$s · 创建 %3$s · MD5 %4$s</string>
-    <string name="conflict_encrypted">加密备份：云端为 OpenPGP（.gpg）密文，大小与 MD5 均为密文值</string>
+    <string name="conflict_size_line">本机 %1$s · 云端 %2$s</string>
+    <string name="conflict_local_modified">本机修改 %1$s</string>
+    <string name="conflict_remote_modified">云端修改 %1$s</string>
+    <string name="conflict_local_created">本机创建 %1$s</string>
+    <string name="conflict_remote_created">云端创建 %1$s</string>
+    <string name="conflict_local_md5_label">本机 MD5</string>
+    <string name="conflict_remote_md5_label">云端 MD5</string>
+    <string name="conflict_md5_unspecified">未提供</string>
+    <string name="conflict_md5_same">MD5 相同</string>
+    <string name="conflict_md5_same_hint">内容 MD5 一致；因云端副本非本应用上传记录或元数据不同而提示确认，可直接选择跳过</string>
+    <string name="conflict_remote_md5_missing">云端未返回 MD5，无法核对内容是否一致</string>
+    <string name="conflict_encrypted">加密备份：云端为密文 .gpg，下方 MD5 是密文校验值，与明文 MD5 不同属正常现象</string>
 
     <!-- 相册备份 screen -->
     <string name="album_auto">自动备份相册</string>
@@ -414,6 +445,20 @@
     <string name="album_run_started">相册备份已开始，可离开应用</string>
     <string name="album_done">相册备份完成：上传 %1$d · 跳过 %2$d · 失败 %3$d</string>
     <string name="album_select_hint">默认不选；在「选择相册」里勾选后才会备份，上传位置为 /备份/相册/相册名。</string>
+    <string name="album_options_title">相册备份设置</string>
+    <string name="album_options_encrypt">加密方式</string>
+    <string name="album_options_follow_global">跟随全局</string>
+    <string name="album_options_encrypt_on_short">加密</string>
+    <string name="album_options_encrypt_off_short">不加密</string>
+    <string name="album_options_encrypt_on">此相册加密备份</string>
+    <string name="album_options_encrypt_off">此相册常规备份</string>
+    <string name="album_options_encrypt_follow_on">跟随全局：加密备份</string>
+    <string name="album_options_encrypt_follow_off">跟随全局：常规备份</string>
+    <string name="album_options_encrypt_warning">全局加密未开启；单独加密前，需要先在「加密相册」里设置密码或导入公钥。</string>
+    <string name="album_options_dest">上传路径</string>
+    <string name="album_options_dest_follow">跟随全局：%1$s</string>
+    <string name="album_options_pick_dest">选择网盘文件夹…</string>
+    <string name="album_options_pick_dest_title">选择上传路径</string>
 
     <!-- 传输 screen -->
     <string name="transfer_running">正在上传</string>
@@ -422,14 +467,26 @@
     <string name="transfer_history">最近完成</string>
     <string name="transfer_source_folder">文件夹</string>
     <string name="transfer_source_album">相册</string>
-    <string name="transfer_speed">%1$s/s</string>
     <string name="transfer_done">已完成</string>
     <string name="transfer_failed">失败</string>
     <string name="transfer_cancelled">已取消</string>
-    <string name="transfer_summary">上传 %1$d · 跳过 %2$d · 失败 %3$d</string>
+    <string name="transfer_summary">已上传 %1$d 个 · 跳过 %2$d 个 · 失败 %3$d 个</string>
     <string name="transfer_clear_done">清除已完成</string>
     <string name="transfer_cleared">已清除完成记录</string>
     <string name="transfer_cancelled_toast">任务已取消</string>
+    <string name="transfer_file_missing">文件已不存在，可能已被移动或删除</string>
+    <string name="transfer_file_open_failed">无法用其他应用打开此文件</string>
+    <string name="preview_text_empty">（空文件）</string>
+    <string name="preview_text_edit">编辑</string>
+    <string name="preview_text_save">保存</string>
+    <string name="preview_text_saving">正在保存…</string>
+    <string name="preview_text_saved">已保存</string>
+    <string name="preview_text_save_failed">保存失败：%1$s</string>
+    <string name="preview_text_cancel">取消</string>
+    <string name="preview_text_discard_title">放弃修改？</string>
+    <string name="preview_text_discard_message">还有未保存的修改，关闭后这些修改会丢失。</string>
+    <string name="preview_text_discard_confirm">放弃修改</string>
+    <string name="preview_text_keep_editing">继续编辑</string>
 
     <!-- 设置 screen -->
     <string name="settings_account">账号</string>
@@ -460,6 +517,7 @@
     <string name="settings_launcher_icon_desc">更换桌面上的应用图标样式</string>
     <string name="launcher_icon_title">启动图标</string>
     <string name="launcher_icon_changed">启动图标已更换（部分桌面可能需要重新添加图标）</string>
+    <string name="icon_save_failed">未能写入启动图标设置，重启后可能恢复原图标</string>
     <string name="icon_classic">百度网盘（经典）</string>
     <string name="icon_international">百度网盘（国际版）</string>
     <string name="icon_svip">SVIP 金色</string>

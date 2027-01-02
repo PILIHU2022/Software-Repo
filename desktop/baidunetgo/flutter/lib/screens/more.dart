@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../design/pickers.dart';
+import '../design/motion.dart';
 import '../design/tokens.dart';
 import '../design/widgets.dart';
 import 'share_open.dart';
@@ -260,7 +261,7 @@ class _MoreScreenState extends State<MoreScreen> {
           ),
         ),
         Expanded(
-          child: ListView.builder(
+          child: ListView.separated(
             padding: const EdgeInsets.fromLTRB(
               BngSpace.lg,
               BngSpace.sm,
@@ -268,6 +269,11 @@ class _MoreScreenState extends State<MoreScreen> {
               140,
             ),
             itemCount: items.length,
+            separatorBuilder: (_, __) => const BngListDivider(
+              height: 10,
+              indent: 8,
+              endIndent: 8,
+            ),
             itemBuilder: (context, i) {
               final it = items[i];
               return Padding(
@@ -357,7 +363,7 @@ class _MoreScreenState extends State<MoreScreen> {
                     onPressed: store.refreshOfflines,
                   ),
                 )
-              : ListView.builder(
+              : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(
                     BngSpace.lg,
                     0,
@@ -365,6 +371,11 @@ class _MoreScreenState extends State<MoreScreen> {
                     140,
                   ),
                   itemCount: items.length,
+                  separatorBuilder: (_, __) => const BngListDivider(
+                    height: 10,
+                    indent: 8,
+                    endIndent: 8,
+                  ),
                   itemBuilder: (context, i) {
                     final t = items[i];
                     return Padding(

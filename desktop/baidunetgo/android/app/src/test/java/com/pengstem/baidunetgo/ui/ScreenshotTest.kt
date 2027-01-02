@@ -707,6 +707,7 @@ class ScreenshotTest {
     fun folderDestDialogLight() = dialog("folder-dest-dialog-light", dark = false) {
         DestDialog(
             initial = "/备份/我的手机备份/文档归档",
+            listFolders = { emptyList() },
             title = context.getString(R.string.backup_folder_dest_title, "文档"),
             hint = context.getString(R.string.backup_folder_dest_hint, "文档"),
             onSave = {},
@@ -724,6 +725,7 @@ class ScreenshotTest {
     fun albumDestDialogLight() = dialog("album-dest-dialog-light", dark = false) {
         DestDialog(
             initial = "/备份/我的手机备份/照片",
+            listFolders = { emptyList() },
             title = context.getString(R.string.backup_album_dest),
             hint = context.getString(R.string.backup_album_dest_hint),
             onSave = {},

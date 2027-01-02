@@ -48,7 +48,7 @@
 #     VERSION_BASE = VERSION_PART * 100 + REVISION        (REVISION 0..99)
 #     versionCode  = VERSION_BASE * 10000 + BUILD_SEQ     (BUILD_SEQ 1..9999)
 #     versionName  = MAJOR.MINOR.PATCH.REVISION.BUILD_SEQ
-#   Desktop (Linux Flutter, Windows MyGo):
+#   Desktop (Linux and Windows Flutter):
 #     version      = MAJOR.MINOR.PATCH.REVISION          (no build sequence)
 #
 # Android and desktop versions differ by design: the Android package needs a

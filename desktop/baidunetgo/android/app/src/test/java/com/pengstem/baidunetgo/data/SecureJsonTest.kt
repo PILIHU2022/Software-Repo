@@ -20,6 +20,8 @@ class SecureJsonTest {
             autoFolder = true,
             autoAlbum = false,
             intervalMinutes = 60,
+            backupParallel = 6,
+            backupThreads = 8,
             folderEncrypt = true,
             albumEncrypt = true,
             folders = listOf(
@@ -126,6 +128,23 @@ class SecureJsonTest {
         assertEquals("/d", decoded.dest)
         assertEquals(4, decoded.concurrency)
         assertEquals(ThemeMode.System, decoded.theme)
+    }
+
+    @Test
+    fun settingsClampsBackupParallelAndThreads() {
+        // 0 / negative follow the Go default (2 and 4); above 16 is capped.
+        val decoded = SecureJson.decodeSettings(
+            """{"dest":"/d","backupParallel":99,"backupThreads":0,"unknown":1}""",
+        )
+        assertEquals(16, decoded.backupParallel)
+        assertEquals(4, decoded.backupThreads)
+        assertEquals(2, SecureJson.decodeSettings("""{"backupParallel":-2}""").backupParallel)
+        assertEquals(3, SecureJson.decodeSettings("""{"backupThreads":3}""").backupThreads)
+        // Encoding normalises too, so a hand-built value cannot be persisted
+        // outside Go's accepted range.
+        val encoded = SecureJson.encodeSettings(AppSettings(backupParallel = 99, backupThreads = -1))
+        assertTrue(encoded.contains("\"backupParallel\":16"))
+        assertTrue(encoded.contains("\"backupThreads\":4"))
     }
 
     @Test

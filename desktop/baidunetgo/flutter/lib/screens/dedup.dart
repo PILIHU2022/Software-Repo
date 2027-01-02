@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/store.dart';
+import '../design/motion.dart';
 import '../design/tokens.dart';
 import '../design/widgets.dart';
+import 'file_preview.dart';
 
 class DedupScreen extends StatefulWidget {
   const DedupScreen({super.key, required this.store});
@@ -41,13 +43,20 @@ class _DedupScreenState extends State<DedupScreen> {
                 children: [
                   Text('查重', style: BngType.display.copyWith(color: c.text)),
                   const Spacer(),
+                  if (dedup.cached && !dedup.running) ...[
+                    Text(
+                      '当前使用缓存',
+                      style: BngType.tiny.copyWith(color: c.muted),
+                    ),
+                    const SizedBox(width: BngSpace.sm),
+                  ],
                   if (dedup.running)
                     BngButton('停止扫描',
                         filled: false,
                         icon: Icons.stop_rounded,
                         onPressed: store.cancelDedup)
                   else
-                    BngButton('重新扫描',
+                    BngButton(dedup.cached ? '手动刷新' : '重新扫描',
                         icon: Icons.search_rounded,
                         onPressed: () => store.scanDedup('/')),
                 ],
@@ -243,7 +252,11 @@ class _DedupScreenState extends State<DedupScreen> {
             ),
             if (!collapsed) ...[
               const SizedBox(height: BngSpace.xs),
-              for (final f in g.files) _fileRow(f, g),
+              for (var i = 0; i < g.files.length; i++) ...[
+                if (i > 0)
+                  const BngListDivider(indent: 56, endIndent: 8, height: 1),
+                _fileRow(g.files[i], g),
+              ],
             ],
           ],
         ),
@@ -253,47 +266,56 @@ class _DedupScreenState extends State<DedupScreen> {
 
   Widget _fileRow(BngFile f, DedupGroup g) {
     final chosen = store.dedupChosen.contains(f.path);
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Material(
-        color: chosen ? c.danger.withValues(alpha: 0.08) : Colors.transparent,
-        borderRadius: BorderRadius.circular(BngSpace.radiusSm),
-        child: InkWell(
+    return BngPressable(
+      scale: 0.99,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTap: () {
+          previewFile(context, store, f);
+        },
+        child: Material(
+          color: chosen ? c.danger.withValues(alpha: 0.08) : Colors.transparent,
           borderRadius: BorderRadius.circular(BngSpace.radiusSm),
-          onTap: () => store.toggleDedupChosen(f.path),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-            child: Row(
-              children: [
-                Icon(
-                  chosen ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
-                  size: 18,
-                  color: chosen ? c.danger : c.muted,
-                ),
-                const SizedBox(width: BngSpace.sm),
-                FileLeading(file: f, size: 30, thumbnail: false),
-                const SizedBox(width: BngSpace.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(f.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: BngType.small.copyWith(color: c.text)),
-                      Text(f.path,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: BngType.tiny.copyWith(color: c.muted)),
-                    ],
+          child: InkWell(
+            borderRadius: BorderRadius.circular(BngSpace.radiusSm),
+            onTap: () => store.toggleDedupChosen(f.path),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    chosen ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+                    size: 18,
+                    color: chosen ? c.danger : c.muted,
                   ),
-                ),
-                Text(store.formatTime(f.mtime),
-                    style: BngType.tiny.copyWith(color: c.muted)),
-              ],
+                  const SizedBox(width: BngSpace.sm),
+                  FileLeading(file: f, size: 30, thumbnail: false),
+                  const SizedBox(width: BngSpace.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(f.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: BngType.small.copyWith(color: c.text)),
+                        Text(f.path,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: BngType.tiny.copyWith(color: c.muted)),
+                      ],
+                    ),
+                  ),
+                  Text(store.formatTime(f.mtime),
+                      style: BngType.tiny.copyWith(color: c.muted)),
+                ],
+              ),
             ),
           ),
         ),
+      ),
       ),
     );
   }

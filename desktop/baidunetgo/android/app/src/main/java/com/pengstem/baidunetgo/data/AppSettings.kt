@@ -27,8 +27,18 @@ enum class EncryptMode { Passphrase, Keys, Both }
  * (`/备份/照片`), the tree's own name being created inside it; `null` means the
  * tree follows the global [AppSettings.dest], so a later change of 备份到 still
  * carries it along.
+ *
+ * [deleteRemoved] 开启后，本地删除的文件在备份时会同步从云端删除；具体删除
+ * 由 Go 核心先比对本地备份状态数据库（backup-state.json）与云端列表后执行，
+ * 只删除本应用上传且云端未发生变化的文件。
  */
-data class FolderEntry(val uri: String, val name: String, val dir: String? = null)
+data class FolderEntry(
+    val uri: String,
+    val name: String,
+    val dir: String? = null,
+    /** 开启后本地删除的文件同步从云端删除，由 Go 核心比对本地备份状态数据库执行。 */
+    val deleteRemoved: Boolean = false,
+)
 
 /**
  * Immutable app settings. They are persisted in the Go core's `settings.json`
@@ -46,11 +56,35 @@ data class AppSettings(
      * so a chosen directory replaces 相册 rather than nesting a second one.
      */
     val albumDest: String? = null,
+    /**
+     * Per-album destination overrides, keyed by MediaStore bucket id. A missing
+     * bucket follows [albumDest] / `<dest>/相册`, as before.
+     */
+    val albumDestOverrides: Map<Long, String> = emptyMap(),
     val autoFolder: Boolean = false,
     val autoAlbum: Boolean = true,
     val intervalMinutes: Int = 0,
+    /**
+     * 备份并发数: how many files one Go backup run compares and uploads at the
+     * same time (`backup.parallel` in settings.json; 1..16, default 2).
+     * Independent of [concurrency], which caps manual transfer tasks.
+     */
+    val backupParallel: Int = DEFAULT_BACKUP_PARALLEL,
+    /**
+     * 备份线程数: connections one backup file upload opens — the `parallel`
+     * argument of `baidu.Client.Upload` (`backup.threads` in settings.json;
+     * 1..16, default 4). Independent of [threads] (download connections) and
+     * [upload] (manual upload connections).
+     */
+    val backupThreads: Int = DEFAULT_BACKUP_THREADS,
     val folderEncrypt: Boolean = false,
     val albumEncrypt: Boolean = false,
+    /**
+     * Per-album encryption overrides, keyed by MediaStore bucket id. An
+     * explicit value wins over the global [albumEncrypt] / scope; a missing
+     * bucket keeps the existing global + scope behaviour.
+     */
+    val albumEncryptOverrides: Map<Long, Boolean> = emptyMap(),
     val folders: List<FolderEntry> = emptyList(),
     val wifiOnly: Boolean = true,
     val concurrency: Int = 2,
@@ -134,8 +168,36 @@ data class AppSettings(
 ) {
     companion object {
         const val DEFAULT_DEST = "/备份"
+        const val DEFAULT_BACKUP_PARALLEL = 2
+        const val MAX_BACKUP_PARALLEL = 16
+        const val DEFAULT_BACKUP_THREADS = 4
+        const val MAX_BACKUP_THREADS = 16
     }
 }
+
+/**
+ * Normalises a stored 备份并发数: a missing/0/negative value follows the Go
+ * default (2), anything above the 16-file cap is clamped to it. The Go core
+ * applies the same `*OrDefault` + `MaxParallel` rules, so both sides agree on
+ * what a hand-edited settings.json means.
+ */
+internal fun normalizeBackupParallel(value: Int): Int =
+    if (value <= 0) {
+        AppSettings.DEFAULT_BACKUP_PARALLEL
+    } else {
+        value.coerceAtMost(AppSettings.MAX_BACKUP_PARALLEL)
+    }
+
+/**
+ * Normalises a stored 备份线程数: 0/negative follows the Go default (4) and
+ * values above 16 are capped, mirroring [normalizeBackupParallel].
+ */
+internal fun normalizeBackupThreads(value: Int): Int =
+    if (value <= 0) {
+        AppSettings.DEFAULT_BACKUP_THREADS
+    } else {
+        value.coerceAtMost(AppSettings.MAX_BACKUP_THREADS)
+    }
 
 /**
  * Whether the SAF tree at [uri] is encrypted by this configuration: encryption
@@ -152,7 +214,8 @@ fun AppSettings.encryptsFolder(uri: String): Boolean =
  * that is not selected is never backed up, so its scope bit does not matter.
  */
 fun AppSettings.encryptsAlbum(bucketId: Long): Boolean =
-    albumEncrypt && (encryptedAlbums?.contains(bucketId) ?: true)
+    albumEncryptOverrides[bucketId]
+        ?: (albumEncrypt && (encryptedAlbums?.contains(bucketId) ?: true))
 
 /**
  * Whether at least one configured tree would actually be encrypted, i.e.
@@ -169,7 +232,7 @@ fun AppSettings.anyFolderEncrypted(): Boolean =
  * on.
  */
 fun AppSettings.anyAlbumEncrypted(): Boolean =
-    albumEncrypt && selectedAlbums.any { encryptedAlbums?.contains(it) ?: true }
+    selectedAlbums.any { encryptsAlbum(it) }
 
 /**
  * The netdisk parent directory the tree behind [entry] is uploaded into: the
@@ -187,6 +250,14 @@ fun AppSettings.folderDestination(entry: FolderEntry): String = entry.dir ?: des
  * than nesting a second one, and nothing has to move for existing users.
  */
 fun AppSettings.albumDestination(): String = albumDest ?: joinDest(dest, "相册")
+
+/**
+ * The netdisk parent directory for [bucketId]: its own override when set,
+ * else [albumDestination]. The default `<dest>/相册` layout is deliberately
+ * unchanged for installs that never set a per-album target.
+ */
+fun AppSettings.albumDestination(bucketId: Long): String =
+    albumDestOverrides[bucketId]?.trim()?.takeIf { it.isNotBlank() } ?: albumDestination()
 
 /**
  * `parent/child` with exactly one slash between the parts and a leading slash,
@@ -261,6 +332,8 @@ internal object SecureJson {
         put("autoFolder", settings.autoFolder)
         put("autoAlbum", settings.autoAlbum)
         put("intervalMinutes", settings.intervalMinutes)
+        put("backupParallel", normalizeBackupParallel(settings.backupParallel))
+        put("backupThreads", normalizeBackupThreads(settings.backupThreads))
         put("folderEncrypt", settings.folderEncrypt)
         put("albumEncrypt", settings.albumEncrypt)
         // The per-item scopes are written only when the user narrowed them: an
@@ -289,6 +362,8 @@ internal object SecureJson {
                     // Only a tree with its own parent directory carries one; an
                     // absent key means it follows 备份到, as older documents do.
                     folder.dir?.let { put("dir", it) }
+                    // 同步删除云端文件 is written only when on, like Go's omitempty.
+                    if (folder.deleteRemoved) put("deleteRemoved", true)
                 }
             }
         }
@@ -308,6 +383,8 @@ internal object SecureJson {
                     uri = uri,
                     name = item["name"]?.jsonPrimitive?.contentOrNullSafe() ?: "文件夹",
                     dir = item["dir"]?.jsonPrimitive?.contentOrNullSafe()?.takeIf { it.isNotBlank() },
+                    deleteRemoved = item["deleteRemoved"]?.jsonPrimitive?.contentOrNullSafe()
+                        ?.toBooleanStrictOrNull() ?: false,
                 )
             }.orEmpty()
             // The legacy opt-out album key is ignored by ignoreUnknownKeys.
@@ -329,6 +406,12 @@ internal object SecureJson {
                 autoFolder = obj["autoFolder"]?.jsonPrimitive?.contentOrNullSafe()?.toBooleanStrictOrNull() ?: false,
                 autoAlbum = obj["autoAlbum"]?.jsonPrimitive?.contentOrNullSafe()?.toBooleanStrictOrNull() ?: true,
                 intervalMinutes = obj["intervalMinutes"]?.jsonPrimitive?.contentOrNullSafe()?.toIntOrNull() ?: 0,
+                backupParallel = normalizeBackupParallel(
+                    obj["backupParallel"]?.jsonPrimitive?.contentOrNullSafe()?.toIntOrNull() ?: 0,
+                ),
+                backupThreads = normalizeBackupThreads(
+                    obj["backupThreads"]?.jsonPrimitive?.contentOrNullSafe()?.toIntOrNull() ?: 0,
+                ),
                 folderEncrypt = obj["folderEncrypt"]?.jsonPrimitive?.contentOrNullSafe()?.toBooleanStrictOrNull() ?: false,
                 albumEncrypt = obj["albumEncrypt"]?.jsonPrimitive?.contentOrNullSafe()?.toBooleanStrictOrNull() ?: false,
                 folders = folders,

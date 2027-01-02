@@ -32,6 +32,12 @@ class BaiduNetGoApplication : Application() {
         super.onCreate()
         container = AppContainer(this, startGoCore())
         BackupNotifications.ensureChannel(this)
+        // Old versions posted notifications with ColorOS's replaced smallIcon
+        // and a right-hand largeIcon; a result notification survives an
+        // in-place upgrade and would keep showing the old art. The ongoing
+        // foreground notification (if a service is still attached to it) is
+        // left alone and refreshed by its service.
+        BackupNotifications.clearStaleNotifications(this, includeProgress = false)
         configureImageLoader()
     }
 

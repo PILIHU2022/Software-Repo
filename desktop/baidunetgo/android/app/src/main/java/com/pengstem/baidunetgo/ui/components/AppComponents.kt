@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Snackbar
@@ -100,10 +103,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.pengstem.baidunetgo.R
 import com.pengstem.baidunetgo.data.LastResult
+import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.data.RunKind
 import com.pengstem.baidunetgo.data.RunSnapshot
 import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.icons.MageIcons
+import com.pengstem.baidunetgo.ui.screens.NetdiskDirPickerDialog
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
 import kotlinx.coroutines.delay
 
@@ -712,7 +717,7 @@ fun SegmentedRadioGroup(
  * [onDismissRequest] runs. The layout is kept at its final size the whole time
  * (scale/alpha are a `graphicsLayer` transform), so the dialog never reflows.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ExpressiveDialog(
     onDismissRequest: () -> Unit,
@@ -815,10 +820,13 @@ fun ExpressiveDialog(
                         }
                     }
                     Spacer(Modifier.height(24.dp))
-                    Row(
+                    // The action buttons wrap onto a second row when the dialog
+                    // is too narrow for both (the 备份冲突 buttons are long
+                    // Chinese labels), instead of squeezing or clipping them.
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         dismissButton?.invoke()
                         confirmButton()
@@ -906,6 +914,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     destructive: Boolean = false,
+    dismissLabel: String? = null,
 ) {
     ExpressiveDialog(
         onDismissRequest = onDismiss,
@@ -930,24 +939,29 @@ fun ConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = onDismiss) {
+                Text(dismissLabel ?: stringResource(R.string.action_cancel))
+            }
         },
     )
 }
 
 /**
- * Netdisk destination editor with validation (must start with `/`).
+ * Netdisk destination picker with validation (must start with `/`).
  *
- * Used both for the global 备份到 and for a single backup folder's own parent
- * directory, so the wording is overridable: [title], [hint] (the supporting
- * line under a valid path), [confirmLabel] and [followLabel] all fall back to
- * the global 备份到 strings. [onFollow] adds a 跟随… button under the field, for
- * putting a per-item directory back to following the global one; pass it only
- * when the item actually has its own directory to drop.
+ * The path is read-only: it can only be changed through the netdisk folder
+ * picker ([NetdiskDirPickerDialog]), never typed in by hand. Used both for the
+ * global 备份到 and for a single backup folder's own parent directory, so the
+ * wording is overridable: [title], [hint] (the supporting line under the path),
+ * [confirmLabel] and [followLabel] all fall back to the global 备份到 strings.
+ * [onFollow] adds a 跟随… button, for putting a per-item directory back to
+ * following the global one; pass it only when the item actually has its own
+ * directory to drop.
  */
 @Composable
 fun DestDialog(
     initial: String,
+    listFolders: suspend (String) -> List<RemoteFile>,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
     title: String? = null,
@@ -955,13 +969,22 @@ fun DestDialog(
     confirmLabel: String? = null,
     followLabel: String? = null,
     onFollow: (() -> Unit)? = null,
+    listEntries: (suspend (String) -> List<RemoteFile>)? = null,
 ) {
     var value by rememberSaveable { mutableStateOf(initial) }
+    var showPicker by rememberSaveable { mutableStateOf(false) }
     val valid = AppFormat.isValidDest(value)
     // Resolved up front so every fallback is an ordinary string here rather than
     // a conditional resource lookup inside a dialog slot.
     val titleText = title ?: stringResource(R.string.backup_dest_title)
     val hintText = hint ?: stringResource(R.string.backup_dest_notice)
+    // The folder picker can land on the netdisk root, which no backup can use:
+    // say that plainly instead of the generic "must start with /" error.
+    val invalidText = if (value == "/") {
+        stringResource(R.string.backup_dest_root_invalid)
+    } else {
+        stringResource(R.string.backup_dest_invalid)
+    }
     val confirmText = confirmLabel ?: stringResource(R.string.action_save)
     // The 跟随… row needs both halves (a label and what to save), so it appears
     // only when the caller passes both. Reading them through `let` gives the
@@ -973,23 +996,68 @@ fun DestDialog(
         title = { Text(titleText) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.backup_dest)) },
-                    placeholder = { Text(stringResource(R.string.backup_dest_hint)) },
-                    isError = !valid,
-                    supportingText = {
-                        Text(
-                            if (valid) {
-                                hintText
+                // 当前选择的目标路径（只读），点击下面的按钮用目录选择器更改
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(MageIcons.Folder),
+                            contentDescription = null,
+                            tint = if (valid) {
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                stringResource(R.string.backup_dest_invalid)
+                                MaterialTheme.colorScheme.error
                             },
+                            modifier = Modifier.size(20.dp),
                         )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.backup_dest),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (valid) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (valid) hintText else invalidText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (valid) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
                     },
                 )
+                OutlinedButton(
+                    onClick = { showPicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        painter = painterResource(MageIcons.FolderOpen),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.backup_dest_pick))
+                }
                 followAction?.let { action ->
                     followText?.let { label ->
                         TextButton(
@@ -1020,6 +1088,19 @@ fun DestDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
+    if (showPicker) {
+        NetdiskDirPickerDialog(
+            title = stringResource(R.string.backup_dest_pick_title),
+            initialPath = value.ifBlank { initial },
+            listFolders = listFolders,
+            listEntries = listEntries,
+            onConfirm = { picked ->
+                value = picked
+                showPicker = false
+            },
+            onDismiss = { showPicker = false },
+        )
+    }
 }
 
 /**
@@ -1032,10 +1113,12 @@ fun PassphraseDialog(
     onSave: (CharArray) -> Unit,
     onDismiss: () -> Unit,
     warning: String? = null,
+    onClear: (() -> Unit)? = null,
 ) {
     var password by rememberSaveable { mutableStateOf("") }
     var confirmation by rememberSaveable { mutableStateOf("") }
     var visible by rememberSaveable { mutableStateOf(false) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     val tooShort = password.isNotEmpty() && password.length < MIN_PASSPHRASE
     val mismatch = confirmation.isNotEmpty() && password != confirmation
     val valid = password.length >= MIN_PASSPHRASE && password == confirmation
@@ -1098,6 +1181,17 @@ fun PassphraseDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+                if (onClear != null) {
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passphrase_clear),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1118,6 +1212,25 @@ fun PassphraseDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
+
+    // Composed after the passphrase dialog so the confirmation window stays
+    // on top instead of being covered by the dialog that opened it.
+    if (confirmClear) {
+        ConfirmDialog(
+            title = stringResource(R.string.passphrase_clear_confirm_title),
+            message = stringResource(R.string.passphrase_clear_confirm_message),
+            confirmLabel = stringResource(R.string.passphrase_clear_confirm_action),
+            destructive = true,
+            onConfirm = {
+                confirmClear = false
+                password = ""
+                confirmation = ""
+                onClear?.invoke()
+                onDismiss()
+            },
+            onDismiss = { confirmClear = false },
+        )
+    }
 }
 
 /** Interval picker: manual only, then 15 min … 24 h, as a segmented radio list. */
@@ -1242,7 +1355,13 @@ fun RunProgressCard(
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = if (snapshot.bytesPerSecond > 0L) {
-                        stringResource(R.string.transfer_speed, AppFormat.bytes(snapshot.bytesPerSecond))
+                        // Aggregate upload speed of every file the run is
+                        // uploading (see BackupRunner.emitProgress), not one
+                        // file's share, so parallel uploads add up.
+                        stringResource(
+                            R.string.backup_upload_speed,
+                            AppFormat.speed(snapshot.bytesPerSecond),
+                        )
                     } else {
                         "—"
                     },
@@ -1413,6 +1532,7 @@ const val MIN_PASSPHRASE = 8
 private val INTERVAL_OPTIONS = listOf(
     0 to R.string.interval_manual,
     15 to R.string.interval_15m,
+    30 to R.string.interval_30m,
     60 to R.string.interval_1h,
     360 to R.string.interval_6h,
     1440 to R.string.interval_24h,

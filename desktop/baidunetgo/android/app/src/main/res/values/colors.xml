@@ -2,12 +2,20 @@
 <resources>
     <!-- Accent blue taken from the desktop app. -->
     <color name="ic_launcher_background">#FF2F6BFF</color>
-    <!-- Adaptive-icon backgrounds of the 启动图标 variants: solid colors that
-         match each art's edge (the fg bitmaps are full-bleed squares, so these
-         only ever show through the mask corner slivers). -->
+    <!-- Adaptive-icon backgrounds of the 启动图标 variants. The foreground
+         bitmaps hold only the art (cloud, badge, sparkles), so these colours
+         are the tile itself and show through the art's cut-outs, the same way
+         the official icons' white/dark backgrounds do. -->
     <color name="ic_launcher_bg_classic">#FFFFFFFF</color>
     <color name="ic_launcher_bg_intl">#FFF7FBFF</color>
     <color name="ic_launcher_bg_svip">#FF0A0130</color>
     <color name="ic_launcher_bg_op">#FFFFF5F7</color>
+    <!-- Accent colour of each 启动图标 in the notification shade: tints the
+         small icon and the action glyph through NotificationCompat.setColor.
+         原版云朵 uses ic_launcher_background above. -->
+    <color name="ic_stat_color_classic">#FF2F6BFF</color>
+    <color name="ic_stat_color_intl">#FF1E8BFF</color>
+    <color name="ic_stat_color_svip">#FFC08A2E</color>
+    <color name="ic_stat_color_op">#FFFF3B5B</color>
     <color name="window_background">#FFFDFBFF</color>
 </resources>

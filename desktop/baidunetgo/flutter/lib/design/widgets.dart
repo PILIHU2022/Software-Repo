@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../core/store.dart';
+import 'motion.dart';
 import 'tokens.dart';
 
 BngColors get c => bngTheme.colors;
@@ -176,6 +177,8 @@ class FileRow extends StatelessWidget {
     required this.selected,
     required this.store,
     this.selectionMode = false,
+    this.showDivider = false,
+    this.dividerIndent = 16,
     this.onTap,
     this.onDoubleTap,
     this.onLongPress,
@@ -186,6 +189,8 @@ class FileRow extends StatelessWidget {
   final bool selected;
   final AppStore store;
   final bool selectionMode;
+  final bool showDivider;
+  final double dividerIndent;
   final VoidCallback? onTap;
   final VoidCallback? onDoubleTap;
   final VoidCallback? onLongPress;
@@ -196,69 +201,90 @@ class FileRow extends StatelessWidget {
     final subtitle = file.isDir
         ? '文件夹'
         : '${store.formatSize(file.size)} · ${store.formatTime(file.mtime)}';
-    return Padding(
+    final rowContent = Padding(
       padding: const EdgeInsets.symmetric(horizontal: BngSpace.sm, vertical: 2),
-      child: Material(
-        color: selected ? c.accent.withValues(alpha: 0.16) : Colors.transparent,
-        borderRadius: BorderRadius.circular(BngSpace.radiusMd),
-        child: InkWell(
+      child: AnimatedContainer(
+        duration: BngMotion.fade,
+        curve: BngMotion.curve,
+        decoration: BoxDecoration(
+          color: selected
+              ? c.accent.withValues(alpha: 0.16)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(BngSpace.radiusMd),
-          onTap: onTap,
-          onDoubleTap: onDoubleTap,
-          onLongPress: onLongPress,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: BngSpace.md,
-              vertical: 10,
-            ),
-            child: Row(
-              children: [
-                if (selectionMode)
-                  Padding(
-                    padding: const EdgeInsets.only(right: BngSpace.sm),
-                    child: Icon(
-                      selected
-                          ? Icons.check_circle_rounded
-                          : Icons.radio_button_unchecked,
-                      size: 20,
-                      color: selected ? c.accent : c.muted,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(BngSpace.radiusMd),
+            onTap: onTap,
+            onDoubleTap: onDoubleTap,
+            onLongPress: onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: BngSpace.md,
+                vertical: 10,
+              ),
+              child: Row(
+                children: [
+                  if (selectionMode)
+                    Padding(
+                      padding: const EdgeInsets.only(right: BngSpace.sm),
+                      child: Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked,
+                        size: 20,
+                        color: selected ? c.accent : c.muted,
+                      ),
+                    ),
+                  FileLeading(file: file),
+                  const SizedBox(width: BngSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          file.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: BngType.body.copyWith(
+                            color: c.text,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: BngType.tiny.copyWith(color: c.muted),
+                        ),
+                      ],
                     ),
                   ),
-                FileLeading(file: file),
-                const SizedBox(width: BngSpace.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        file.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: BngType.body.copyWith(
-                          color: c.text,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: BngType.tiny.copyWith(color: c.muted),
-                      ),
-                    ],
-                  ),
-                ),
-                if (trailing != null) ...[
-                  const SizedBox(width: BngSpace.sm),
-                  trailing!,
+                  if (trailing != null) ...[
+                    const SizedBox(width: BngSpace.sm),
+                    trailing!,
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
+    );
+    if (!showDivider) return rowContent;
+    return Stack(
+      children: [
+        rowContent,
+        Positioned(
+          left: dividerIndent,
+          right: dividerIndent,
+          bottom: 0,
+          child: const BngListDivider(),
+        ),
+      ],
     );
   }
 }
@@ -282,54 +308,73 @@ class FileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: selected ? c.accent.withValues(alpha: 0.16) : c.surface,
-      borderRadius: BorderRadius.circular(BngSpace.radiusLg),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(BngSpace.radiusLg),
-        onTap: onTap,
-        onDoubleTap: onDoubleTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.all(BngSpace.sm),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Center(
-                  child: file.isDir
-                      ? Icon(
-                          Icons.folder_rounded,
-                          size: 56,
-                          color: fileColor(file),
-                        )
-                      : file.thumb.isNotEmpty
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.network(
-                            file.thumb,
-                            fit: BoxFit.cover,
-                            width: double.infinity,
-                            height: double.infinity,
-                            errorBuilder: (_, __, ___) => Icon(
+    return BngPressable(
+      scale: 0.96,
+      child: AnimatedContainer(
+        duration: BngMotion.fade,
+        curve: BngMotion.curve,
+        decoration: BoxDecoration(
+          color: selected ? c.accent.withValues(alpha: 0.16) : c.surface,
+          borderRadius: BorderRadius.circular(BngSpace.radiusLg),
+          border: Border.all(
+            color: selected
+                ? c.accent.withValues(alpha: 0.45)
+                : c.outline.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(BngSpace.radiusLg),
+            onTap: onTap,
+            onDoubleTap: onDoubleTap,
+            onLongPress: onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.all(BngSpace.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: file.isDir
+                          ? Icon(
+                              Icons.folder_rounded,
+                              size: 56,
+                              color: fileColor(file),
+                            )
+                          : file.thumb.isNotEmpty
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(
+                                file.thumb,
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: double.infinity,
+                                errorBuilder: (_, __, ___) => Icon(
+                                  fileIcon(file),
+                                  size: 48,
+                                  color: fileColor(file),
+                                ),
+                              ),
+                            )
+                          : Icon(
                               fileIcon(file),
                               size: 48,
                               color: fileColor(file),
                             ),
-                          ),
-                        )
-                      : Icon(fileIcon(file), size: 48, color: fileColor(file)),
-                ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    file.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: BngType.tiny.copyWith(color: c.text),
+                  ),
+                ],
               ),
-              const SizedBox(height: 6),
-              Text(
-                file.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: BngType.tiny.copyWith(color: c.text),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -383,18 +428,22 @@ class BngButton extends StatelessWidget {
           ),
       ],
     );
-    return Material(
-      color: filled ? bg : bg.withValues(alpha: 0.14),
-      borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-      child: InkWell(
+    return BngPressable(
+      enabled: !busy && onPressed != null,
+      scale: 0.97,
+      child: Material(
+        color: filled ? bg : bg.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-        onTap: busy ? null : onPressed,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 10 : BngSpace.lg,
-            vertical: compact ? 8 : 10,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+          onTap: busy ? null : onPressed,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : BngSpace.lg,
+              vertical: compact ? 8 : 10,
+            ),
+            child: child,
           ),
-          child: child,
         ),
       ),
     );
@@ -420,18 +469,29 @@ class BngIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final button = Material(
-      color: selected ? c.accent.withValues(alpha: 0.16) : c.surfaceHigh,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Icon(
-            icon,
-            size: 19,
-            color: color ?? (selected ? c.accent : c.muted),
+    final button = BngPressable(
+      enabled: onPressed != null,
+      scale: 0.94,
+      child: AnimatedContainer(
+        duration: BngMotion.fade,
+        curve: BngMotion.curve,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected ? c.accent.withValues(alpha: 0.16) : c.surfaceHigh,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onPressed,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Icon(
+                icon,
+                size: 19,
+                color: color ?? (selected ? c.accent : c.muted),
+              ),
+            ),
           ),
         ),
       ),
@@ -468,30 +528,75 @@ class BngSegmented extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (var i = 0; i < labels.length; i++)
-            GestureDetector(
+            _BngSegmentChip(
+              label: labels[i],
+              selected: i == index,
+              compact: compact,
               onTap: () => onChanged(i),
-              child: AnimatedContainer(
-                duration: BngMotion.fade,
-                curve: BngMotion.curve,
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 12 : 18,
-                  vertical: compact ? 6 : 8,
-                ),
-                decoration: BoxDecoration(
-                  color: i == index ? c.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-                ),
-                child: Text(
-                  labels[i],
-                  style: BngType.small.copyWith(
-                    fontSize: compact ? 12 : 13,
-                    fontWeight: FontWeight.w600,
-                    color: i == index ? c.onAccent : c.muted,
-                  ),
-                ),
-              ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _BngSegmentChip extends StatefulWidget {
+  const _BngSegmentChip({
+    required this.label,
+    required this.selected,
+    required this.compact,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool compact;
+  final VoidCallback onTap;
+
+  @override
+  State<_BngSegmentChip> createState() => _BngSegmentChipState();
+}
+
+class _BngSegmentChipState extends State<_BngSegmentChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted = widget.selected || _hovered;
+    final bg = widget.selected
+        ? c.accent
+        : highlighted
+        ? c.surfaceHigher
+        : Colors.transparent;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: BngPressable(
+          scale: 0.96,
+          child: AnimatedContainer(
+            duration: BngMotion.fade,
+            curve: BngMotion.curve,
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.compact ? 12 : 18,
+              vertical: widget.compact ? 6 : 8,
+            ),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+            ),
+            child: Text(
+              widget.label,
+              style: BngType.small.copyWith(
+                fontSize: widget.compact ? 12 : 13,
+                fontWeight: FontWeight.w600,
+                color: widget.selected ? c.onAccent : c.muted,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -718,11 +823,16 @@ class BngProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(height),
-      child: LinearProgressIndicator(
-        value: value.clamp(0, 1),
-        minHeight: height,
-        backgroundColor: c.surfaceHigher,
-        valueColor: AlwaysStoppedAnimation(color ?? c.accent),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: value.clamp(0, 1).toDouble()),
+        duration: BngMotion.panel,
+        curve: BngMotion.curve,
+        builder: (context, animated, _) => LinearProgressIndicator(
+          value: animated,
+          minHeight: height,
+          backgroundColor: c.surfaceHigher,
+          valueColor: AlwaysStoppedAnimation(color ?? c.accent),
+        ),
       ),
     );
   }
@@ -826,9 +936,9 @@ class PreviewLoadingBanner extends StatelessWidget {
   String? _bytesText() {
     if (done <= 0 && total <= 0) return null;
     if (total > 0) {
-      return '已获取 ${formatBytesText(done)} / ${formatBytesText(total)}';
+      return '已缓存 ${formatBytesText(done)} / ${formatBytesText(total)}';
     }
-    return '已获取 ${formatBytesText(done)}';
+    return '已缓存 ${formatBytesText(done)}';
   }
 
   String get _semanticsLabel {
@@ -837,7 +947,7 @@ class PreviewLoadingBanner extends StatelessWidget {
     if (p != null) parts.add('${(p.clamp(0, 1) * 100).round()}%');
     final bytes = _bytesText();
     if (bytes != null) parts.add(bytes);
-    if (speed > 0) parts.add('速度 ${formatSpeedText(speed)}');
+    if (speed > 0) parts.add('下载速度 ${formatSpeedText(speed)}');
     return parts.join('，');
   }
 
@@ -938,7 +1048,7 @@ class PreviewLoadingBanner extends StatelessWidget {
                     const Spacer(),
                   if (speed > 0)
                     Text(
-                      formatSpeedText(speed),
+                      '下载速度 ${formatSpeedText(speed)}',
                       style: BngType.tiny.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
@@ -1180,6 +1290,15 @@ class ToastHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        return _buildToasts(context);
+      },
+    );
+  }
+
+  Widget _buildToasts(BuildContext context) {
     final toasts = store.toasts;
     if (toasts.isEmpty) return const SizedBox.shrink();
     // 手机上底部导航浮在页面上，提示条要抬到它上面，否则会挡住点击。
@@ -1194,34 +1313,37 @@ class ToastHost extends StatelessWidget {
           children: [
             for (final t in toasts)
               Padding(
+                key: ValueKey('toast-${t.id}'),
                 padding: const EdgeInsets.only(top: 6),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: BngSpace.lg,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: switch (t.level) {
-                      'error' => c.danger.withValues(alpha: 0.92),
-                      'done' => c.success.withValues(alpha: 0.92),
-                      'warning' => c.warning.withValues(alpha: 0.92),
-                      _ => c.surfaceHigher,
-                    },
-                    borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.2),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
+                child: _BngToastEntrance(
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: BngSpace.lg,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: switch (t.level) {
+                        'error' => c.danger.withValues(alpha: 0.92),
+                        'done' => c.success.withValues(alpha: 0.92),
+                        'warning' => c.warning.withValues(alpha: 0.92),
+                        _ => c.surfaceHigher,
+                      },
+                      borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.2),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      t.text,
+                      style: BngType.small.copyWith(
+                        color: t.level == 'info' ? c.text : Colors.white,
+                        fontWeight: FontWeight.w500,
                       ),
-                    ],
-                  ),
-                  child: Text(
-                    t.text,
-                    style: BngType.small.copyWith(
-                      color: t.level == 'info' ? c.text : Colors.white,
-                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
@@ -1229,6 +1351,27 @@ class ToastHost extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Toast 入场：只做轻微上浮（不做 Opacity 0 遮罩，不延迟移除），因此
+/// `dismissToasts()` 后一帧 toast 文案就彻底离开组件树。
+class _BngToastEntrance extends StatelessWidget {
+  const _BngToastEntrance({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (bngAnimationsDisabled(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: BngMotion.fade,
+      curve: BngMotion.curveDecelerate,
+      child: child,
+      builder: (context, value, child) =>
+          Transform.translate(offset: Offset(0, 8 * (1 - value)), child: child),
     );
   }
 }
@@ -1275,16 +1418,57 @@ Future<String?> showBngPrompt(
   String initial = '',
   String label = '确定',
 }) async {
-  final controller = TextEditingController(text: initial);
   final result = await showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
+    builder: (context) => _BngPromptDialog(
+      title: title,
+      hint: hint,
+      initial: initial,
+      label: label,
+    ),
+  );
+  return (result == null || result.trim().isEmpty) ? null : result.trim();
+}
+
+/// [showBngPrompt] 的对话框内容。控制器由 State 持有，路由退场动画结束后
+/// 才随 State 一起释放，避免在退场重建时继续使用已 dispose 的控制器。
+class _BngPromptDialog extends StatefulWidget {
+  const _BngPromptDialog({
+    required this.title,
+    required this.hint,
+    required this.initial,
+    required this.label,
+  });
+
+  final String title;
+  final String hint;
+  final String initial;
+  final String label;
+
+  @override
+  State<_BngPromptDialog> createState() => _BngPromptDialogState();
+}
+
+class _BngPromptDialogState extends State<_BngPromptDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
       content: TextField(
-        controller: controller,
+        controller: _controller,
         autofocus: true,
         decoration: InputDecoration(
-          hintText: hint,
+          hintText: widget.hint,
           filled: true,
           fillColor: c.surfaceHigher,
           border: OutlineInputBorder(
@@ -1300,14 +1484,12 @@ Future<String?> showBngPrompt(
           child: Text('取消', style: TextStyle(color: c.muted)),
         ),
         TextButton(
-          onPressed: () => Navigator.of(context).pop(controller.text),
-          child: Text(label, style: TextStyle(color: c.accent)),
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: Text(widget.label, style: TextStyle(color: c.accent)),
         ),
       ],
-    ),
-  );
-  controller.dispose();
-  return (result == null || result.trim().isEmpty) ? null : result.trim();
+    );
+  }
 }
 
 /// 悬浮的多选操作条。

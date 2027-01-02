@@ -26,7 +26,7 @@ func TestUniqueName(t *testing.T) {
 func TestSettingsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	in := Settings{Threads: 8, Parallel: 3, ParallelDownload: 5, ParallelUpload: 4, Upload: 2, AccentColor: "#abcdef"}
-	in.Backup = BackupSettings{Auto: true, Interval: 60, Encrypt: true, EncryptMode: BackupModeBoth}
+	in.Backup = BackupSettings{Auto: true, Interval: 60, Encrypt: true, EncryptMode: BackupModeBoth, Parallel: 6, Threads: 2}
 	in.Backup.Folders = append(in.Backup.Folders, backup.Folder{Local: filepath.Join(dir, "docs")})
 	in.Backup.AlbumEncrypt = map[string]bool{"42": false, "43": true}
 	in.Backup.AlbumDest = map[string]string{"42": "/备份/相册", "43": "/备份/旧照片"}
@@ -38,7 +38,8 @@ func TestSettingsRoundTrip(t *testing.T) {
 		got.Upload != 2 || got.AccentColor != "#abcdef" {
 		t.Errorf("settings round trip = %+v", got)
 	}
-	if !got.Backup.Auto || got.Backup.Interval != 60 || !got.Backup.Encrypt || got.Backup.EncryptMode != BackupModeBoth {
+	if !got.Backup.Auto || got.Backup.Interval != 60 || !got.Backup.Encrypt || got.Backup.EncryptMode != BackupModeBoth ||
+		got.Backup.Parallel != 6 || got.Backup.Threads != 2 {
 		t.Errorf("backup settings round trip = %+v", got.Backup)
 	}
 	if len(got.Backup.Folders) != 1 || got.Backup.Folders[0].Local != filepath.Join(dir, "docs") {

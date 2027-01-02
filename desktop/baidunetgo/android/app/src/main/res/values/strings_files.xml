@@ -70,9 +70,12 @@
     <!-- target-folder picker -->
     <string name="files_dir_picker_empty">这里没有子文件夹</string>
     <string name="files_dir_picker_up">上一级</string>
-    <string name="files_dir_picker_confirm">选择此文件夹</string>
-    <string name="files_dir_picker_hint">选择当前文件夹，或进入子文件夹后再确认。</string>
+    <string name="files_dir_picker_confirm">使用此文件夹</string>
+    <string name="files_dir_picker_hint">点击文件夹进入浏览，文件仅作参考；右上角「使用此文件夹」选择当前目录</string>
     <string name="files_dir_picker_retry">重试</string>
+    <string name="files_dir_picker_close">关闭</string>
+    <string name="files_dir_picker_filter">筛选当前文件夹</string>
+    <string name="files_dir_picker_filter_empty">没有匹配的内容</string>
 
     <!-- multi-select action sheet -->
     <string name="files_selection_sheet_hint_actions">操作会直接作用于网盘；删除的项目会进入回收站，可以撤销。</string>

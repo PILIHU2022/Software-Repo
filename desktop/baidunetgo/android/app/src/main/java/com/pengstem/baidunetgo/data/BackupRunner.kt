@@ -15,6 +15,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -41,6 +42,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * run so no `backup-conflicts` event is missed, answers conflict batches via
  * the caller's resolver, polls `GET /api/backup` for progress, and maps the
  * final status to the app's [TransferRecord] / [BackupStatus] display caches.
+ * All selected folders or albums of one invocation are submitted in a single
+ * Go run; the engine works through them in order, uploading the files of one
+ * tree concurrently before starting the next tree.
  *
  * A foreground run (`runFolder` / `runAlbum`) passes the resolver from
  * [ConflictBridge]; a scheduled run (`runBackground`) starts the Go run with
@@ -98,8 +102,13 @@ class BackupRunner(
      *
      * As in [runFolder], encryption is per album
      * ([AppSettings.encryptsAlbum]) and the destination is
-     * [AppSettings.albumDestination]; conflicts and cancellation follow the same
-     * rules.
+     * [AppSettings.albumDestination] for each album; conflicts and cancellation
+     * follow the same rules.
+     *
+     * All selected albums are submitted in one Go backup run; the engine
+     * processes the albums in order, uploading one album's files concurrently
+     * before starting the next album. The notification keeps the fixed
+     * 相册备份 title and never rotates the album name.
      */
     suspend fun runAlbum(
         settings: AppSettings,
@@ -243,6 +252,8 @@ class BackupRunner(
                     // switch", while the Kotlin scope also covers per-tree
                     // opt-outs (an empty scope means nothing is encrypted).
                     encrypt = settings.encryptsFolder(stagedFolder.entry.uri),
+                    // 相册不带这个开关，只有文件夹备份会同步删除云端文件。
+                    deleteRemoved = stagedFolder.entry.deleteRemoved,
                 ),
             )
         }
@@ -271,10 +282,10 @@ class BackupRunner(
                 folder = BackupFolder(
                     local = local,
                     remote = safeRemoteSegment(album.displayName, "未命名相册"),
-                    // `<dest>/相册` unless 相册备份 has its own destination; the
-                    // album makes a `<album name>` folder inside it, matching
-                    // the Kotlin UI and Flutter.
-                    dest = settings.albumDestination(),
+                    // The album's own override, else `<dest>/相册` unless 相册备份
+                    // has its own destination; the album makes a `<album name>`
+                    // folder inside it, matching the Kotlin UI and Flutter.
+                    dest = settings.albumDestination(album.bucketId),
                     encrypt = settings.encryptsAlbum(album.bucketId),
                 ),
             )
@@ -314,9 +325,16 @@ class BackupRunner(
     ): TransferRecord = coroutineScope {
         val items = prepared.items
         val tracker = RunItemTracker(items)
+        // One monotonic overall percentage per run: SSE events and the polling
+        // loop can report the same run out of order, and the plan may still be
+        // settled; the bar must never move backwards while the run is going.
+        val progressGate = BackupProgressGate()
         val sseError = AtomicReference<Throwable?>(null)
         val cancelledByConflict = AtomicBoolean(false)
         val conflictError = AtomicReference<Throwable?>(null)
+        // Run id of the conflict question this run was asked (0 until one
+        // arrives): scopes the end-of-run cache cleanup to this run only.
+        val conflictRunId = AtomicLong(0L)
         val collecting = AtomicBoolean(false)
         val ready = CompletableDeferred<Unit>()
         // `backup` SSE events and the polling loop both update the snapshot,
@@ -328,7 +346,7 @@ class BackupRunner(
                 val now = System.nanoTime()
                 if (lastEmitNanos != 0L && now - lastEmitNanos < PROGRESS_INTERVAL_NANOS) return
                 lastEmitNanos = now
-                emitProgress(kind, items, tracker, status, onProgress)
+                emitProgress(kind, items, tracker, progressGate, status, onProgress)
             }
         }
 
@@ -360,6 +378,7 @@ class BackupRunner(
                                     resolveConflicts = resolveConflicts,
                                     cancelledByConflict = cancelledByConflict,
                                     conflictError = conflictError,
+                                    conflictRunId = conflictRunId,
                                 )
                             }
                         }
@@ -453,6 +472,12 @@ class BackupRunner(
         } finally {
             collecting.set(false)
             eventsJob.cancel()
+            // Backstop: the conflict question and its disk cache never outlive
+            // the run that asked it. Scoped to this run's id: a run that never
+            // asked (or failed to start) must not drop another run's question.
+            // A waiting resolve was already released by cancelling eventsJob;
+            // answer/cancel and the timeout clear the cache first.
+            conflictRunId.get().takeIf { it > 0L }?.let { container.conflicts.finishRun(it) }
         }
     }
 
@@ -471,9 +496,16 @@ class BackupRunner(
         resolveConflicts: (suspend (List<BackupConflict>) -> List<ConflictAction>?)?,
         cancelledByConflict: AtomicBoolean,
         conflictError: AtomicReference<Throwable?>,
+        conflictRunId: AtomicLong,
     ) {
         val conflicts = event.conflicts.map { it.toBackupConflict() }
         if (conflicts.isEmpty()) return
+        if (event.runId > 0L) conflictRunId.set(event.runId)
+        if (resolveConflicts != null) {
+            // The resolver lambda carries only the conflicts; hand it the run id
+            // so ConflictBridge caches the batch against the right run.
+            container.conflicts.noteRun(event.runId)
+        }
         val actions: List<ConflictAction>? = if (resolveConflicts == null) {
             null
         } else {
@@ -516,6 +548,7 @@ class BackupRunner(
     ): TransferRecord? {
         val items = prepared.items
         val tracker = RunItemTracker(items)
+        val progressGate = BackupProgressGate()
         val started = try {
             api.runBackupFolders(items.map { it.folder }, background = true)
         } catch (e: CancellationException) {
@@ -531,14 +564,14 @@ class BackupRunner(
             return finishRun(kind, items, started, tracker)
         }
         tracker.observe(started)
-        emitProgress(kind, items, tracker, started, onProgress)
+        emitProgress(kind, items, tracker, progressGate, started, onProgress)
         var status = started
         try {
             while (status.running) {
                 delay(POLL_INTERVAL_MS)
                 status = pollBackupStatus(api)
                 tracker.observe(status)
-                emitProgress(kind, items, tracker, status, onProgress)
+                emitProgress(kind, items, tracker, progressGate, status, onProgress)
             }
             if (status.paused) return null
             return finishRun(kind, items, status, tracker)
@@ -678,14 +711,19 @@ class BackupRunner(
     /**
      * Emits the current run as a [RunSnapshot] for the service/notification:
      * the label follows `progress.folder` (the folder Go is on), the file,
-     * bytes and speed come from `progress` and Go's `files` list, and the
-     * counters are the run's current progress counters. The Go run is one
-     * segment in this UI, so step is 1 / 1.
+     * bytes come from `progress` and Go's `files` list, the speed is the run's
+     * aggregate upload speed ([backupUploadSpeed]), and the counters are the
+     * run's current progress counters. [RunSnapshot.percent] is the run's
+     * overall progress ([backupOverallFraction] through [BackupProgressGate]),
+     * not the current file's; [RunSnapshot.done] / [RunSnapshot.total] stay the
+     * current file's bytes. The Go run is one segment in this UI, so step is
+     * 1 / 1.
      */
     private fun emitProgress(
         kind: RunKind,
         items: List<RunItem>,
         tracker: RunItemTracker,
+        gate: BackupProgressGate,
         status: GoBackupStatus,
         onProgress: (RunSnapshot) -> Unit,
     ) {
@@ -694,7 +732,7 @@ class BackupRunner(
         val file = progress.file.ifBlank { currentFile?.file.orEmpty() }
         val done = if (progress.total > 0) progress.done else currentFile?.done ?: 0L
         val total = if (progress.total > 0) progress.total else currentFile?.total ?: 0L
-        val percent = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+        val percent = gate.percent(status)
         val label = tracker.currentIndex()?.let { items.getOrNull(it)?.label }
             ?: items.singleOrNull()?.label
             ?: context.getString(
@@ -714,7 +752,10 @@ class BackupRunner(
                 uploaded = uploaded,
                 skipped = skipped,
                 failed = failed,
-                bytesPerSecond = currentFile?.speed?.toLong()?.coerceAtLeast(0L) ?: 0L,
+                // Aggregate of every uploading file, not just the current
+                // one: the progress card and notification show the run's
+                // whole upload bandwidth.
+                bytesPerSecond = backupUploadSpeed(status),
                 stepIndex = 1,
                 stepCount = 1,
             ),

@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -297,6 +298,7 @@ private fun SharesPane(
     openShareOnStart: Boolean = false,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var pendingCancel by remember { mutableStateOf<ShareItem?>(null) }
@@ -309,11 +311,11 @@ private fun SharesPane(
             try {
                 api.cancelShares(listOf(item.id))
                 state.refresh()
-                onMessage(context.getString(R.string.more_share_cancelled))
+                onMessage(resources.getString(R.string.more_share_cancelled))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onMessage(context.getString(R.string.more_action_failed, apiErrorText(context, e)))
+                onMessage(resources.getString(R.string.more_action_failed, apiErrorText(context, e)))
             } finally {
                 busy = false
             }
@@ -323,16 +325,16 @@ private fun SharesPane(
     fun copyShare(item: ShareItem) {
         val text = shareLinkText(item.link)
         if (text.isEmpty()) {
-            onMessage(context.getString(R.string.more_share_no_copy))
+            onMessage(resources.getString(R.string.more_share_no_copy))
             return
         }
         val copied = copyLinkToClipboard(
             context = context,
-            label = context.getString(R.string.more_share_copy_label),
+            label = resources.getString(R.string.more_share_copy_label),
             text = text,
         )
         onMessage(
-            context.getString(
+            resources.getString(
                 if (copied) R.string.more_share_link_copied else R.string.more_copy_failed,
             ),
         )
@@ -447,7 +449,7 @@ private fun SharesPane(
             onSaved = { saved, dir ->
                 showOpen = false
                 state.refresh()
-                onMessage(context.getString(R.string.more_share_saved, saved, dir))
+                onMessage(resources.getString(R.string.more_share_saved, saved, dir))
             },
         )
     }
@@ -574,6 +576,7 @@ private fun RecyclePane(
     onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var pendingPurge by remember { mutableStateOf<RecycledItem?>(null) }
@@ -590,7 +593,7 @@ private fun RecyclePane(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onMessage(context.getString(R.string.more_action_failed, apiErrorText(context, e)))
+                onMessage(resources.getString(R.string.more_action_failed, apiErrorText(context, e)))
             } finally {
                 busy = false
             }
@@ -683,7 +686,7 @@ private fun RecyclePane(
                             item = item,
                             enabled = !busy,
                             onRestore = {
-                                runAction(context.getString(R.string.more_recycle_restored)) {
+                                runAction(resources.getString(R.string.more_recycle_restored)) {
                                     api.restoreRecycle(listOf(item.id))
                                 }
                             },
@@ -701,7 +704,7 @@ private fun RecyclePane(
             message = stringResource(R.string.more_recycle_purge_message),
             confirmLabel = stringResource(R.string.more_recycle_purge),
             onConfirm = {
-                runAction(context.getString(R.string.more_recycle_purged)) {
+                runAction(resources.getString(R.string.more_recycle_purged)) {
                     api.purgeRecycle(listOf(item.id))
                 }
             },
@@ -716,7 +719,7 @@ private fun RecyclePane(
             message = stringResource(R.string.more_recycle_empty_confirm_message),
             confirmLabel = stringResource(R.string.more_recycle_empty_action),
             onConfirm = {
-                runAction(context.getString(R.string.more_recycle_emptied)) {
+                runAction(resources.getString(R.string.more_recycle_emptied)) {
                     api.emptyRecycle()
                 }
             },
@@ -803,6 +806,7 @@ private fun OfflinePane(
     onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<OfflineTask?>(null) }
@@ -819,7 +823,7 @@ private fun OfflinePane(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onMessage(context.getString(R.string.more_action_failed, apiErrorText(context, e)))
+                onMessage(resources.getString(R.string.more_action_failed, apiErrorText(context, e)))
             } finally {
                 busy = false
             }
@@ -918,7 +922,7 @@ private fun OfflinePane(
                             task = task,
                             enabled = !busy,
                             onCancel = {
-                                runAction(context.getString(R.string.more_offline_cancelled)) {
+                                runAction(resources.getString(R.string.more_offline_cancelled)) {
                                     api.cancelOffline(task.id)
                                 }
                             },
@@ -936,7 +940,7 @@ private fun OfflinePane(
             message = stringResource(R.string.more_offline_delete_message),
             confirmLabel = stringResource(R.string.more_offline_delete),
             onConfirm = {
-                runAction(context.getString(R.string.more_offline_deleted)) {
+                runAction(resources.getString(R.string.more_offline_deleted)) {
                     api.deleteOffline(task.id)
                 }
             },
@@ -952,7 +956,7 @@ private fun OfflinePane(
             onAdded = {
                 showNew = false
                 state.refresh()
-                onMessage(context.getString(R.string.more_offline_added))
+                onMessage(resources.getString(R.string.more_offline_added))
             },
         )
     }
@@ -1062,6 +1066,7 @@ private fun NewOfflineDialog(
     onAdded: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var source by rememberSaveable { mutableStateOf("") }
     var dir by rememberSaveable { mutableStateOf("/") }
@@ -1073,7 +1078,7 @@ private fun NewOfflineDialog(
         if (adding) return
         val trimmed = source.trim()
         if (trimmed.isEmpty()) {
-            error = context.getString(R.string.more_offline_source_required)
+            error = resources.getString(R.string.more_offline_source_required)
             return
         }
         val target = normalizeRemoteDir(dir)
