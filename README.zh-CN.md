@@ -57,7 +57,7 @@
 | Fcitx5 for Android | [fcitx5-android/fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)（`master`） | `a2734138` | 20 | `0.1.3-patchwork`（11217，arm64-v8a） |
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `73e4b6f` | 4 | `3.31-patchwork`（26012808，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `7ecb66f` | 9 | `2026.12.0-patchwork`（25822，arm64-v8a） |
-| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 4 | `1.106.8-t0b1472be1-gb3a643b92`（299795372，arm64-v8a） |
+| Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 6 | `1.106.8-t0b1472be1-g0cd653125`（299812653，arm64-v8a） |
 | BaiduNetGo（桌面） | *仓库内* —— 源码在 [`desktop/baidunetgo/`](desktop/baidunetgo/)（无上游；GPL-3.0；Go 核心 + Flutter Linux / Windows） | — | — | `0.16.1` / REVISION `17` —— 桌面版本 `0.16.1.17`；Linux 与 Windows 桌面（均为 Flutter） |
 | BaiduNetGo（Android） | *仓库内* —— 同一源码树，Kotlin/Compose 界面（`com.pengstem.baidunetgo`；Flutter Android 保留作对等参照） | — | — | `0.16.1` / REVISION `17` —— 初始 `versionCode` 161170001，`versionName` `0.16.1.17.<seq>`；Kotlin APK（已接入 Go 核心；真机已验证读取与主要写入类操作，完整备份运行 / 转存 / 离线下载 / 应用内更新尚未 live 验证） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
