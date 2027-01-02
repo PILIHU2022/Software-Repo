@@ -6,6 +6,8 @@
 
 ### 变更
 
+- GPG 签名密钥支持多密钥管理：Go 核心在多私钥文件 `backup-signers.asc` 中保存签名私钥，支持用户设置名称、信任状态与当前签名密钥选择；Android 与 Flutter 桌面可导入或生成多把密钥、重命名、设为不信任与删除，备份签名不会使用不信任的密钥。
+- 移除厂商图标实验，并为备份与传输进度条使用更柔和的轨道和填充颜色，保持上传/下载与错误状态色可辨。
 - 清理 MyGo 依赖与工作区残留：`go.mod` 与 `go.sum` 彻底移除 `github.com/egoist/mygo`（含 `tool` 指令与模块校验和）并清理多余空行，删除唯一调用方为旧 MyGo `main.go` 的 `internal/fontconfig` 包，并扩充 `scripts/test-baidunetgo-demygo.sh` 静态检查。
 - 桌面端界面渲染统一为 Flutter：移除 MyGo 界面、`app/`、`main.go`、`mygo.json` 与 `scripts/build-baidunetgo-mygo.sh`，Windows 桌面改为 Flutter（`bngcore.dll` + 便携 zip）并与 Linux 共用 `VERSION.REVISION` 桌面 feed；从 Android Compose 迁移工具箱组织方式、文件搜索类型筛选、新建文本文件与自动优化测速到 Flutter，布局改为宽屏侧栏、多列网格与主从面板。
 - 备份进度改为整体进度：Android 的备份进度卡片、通知进度条与 Flutter 桌面端的备份进度卡片都以 Go 核心的 `plan` / `remaining` 计算整轮进度（`(plan - remaining) / plan`），不再按当前单文件的 `done / total` 字节比例显示；遍历未完成或老核心没有 `plan` 时仍回退到已处理文件数 / 已发现文件数。
