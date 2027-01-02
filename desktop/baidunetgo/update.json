@@ -1,8 +1,8 @@
 {
-  "notes": "社区修复版（Linux Flutter + Windows Flutter 桌面，完整源码），协议层使用 baidupcs，版本 0.16.1.17，源码提交 df4be1e。\n\n包含 Linux amd64 tar.gz（BaiduNetGo-0.16.1.17-linux-amd64.tar.gz）与 Windows amd64 便携 zip（BaiduNetGo-0.16.1.17-windows-amd64.zip）。",
+  "notes": "社区修复版（Linux Flutter + Windows Flutter 桌面，完整源码），协议层使用 baidupcs，版本 0.16.1.17，源码提交 69307a0。\n\n包含 Linux amd64 tar.gz（BaiduNetGo-0.16.1.17-linux-amd64.tar.gz）与 Windows amd64 便携 zip（BaiduNetGo-0.16.1.17-windows-amd64.zip）。",
   "url": {
-    "linux-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.16.1.17-df4be1e/BaiduNetGo-0.16.1.17-linux-amd64.tar.gz",
-    "windows-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.16.1.17-df4be1e/BaiduNetGo-0.16.1.17-windows-amd64.zip"
+    "linux-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.16.1.17-69307a0/BaiduNetGo-0.16.1.17-linux-amd64.tar.gz",
+    "windows-amd64": "https://github.com/PILIHU2022/Software-Repo/releases/download/baidunetgo-desktop-0.16.1.17-69307a0/BaiduNetGo-0.16.1.17-windows-amd64.zip"
   },
   "version": "0.16.1.17"
 }
