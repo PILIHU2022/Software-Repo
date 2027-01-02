@@ -50,9 +50,11 @@ API="${ANDROID_API:-26}"
 export CGO_CFLAGS="${CGO_CFLAGS:+$CGO_CFLAGS }-I$SYSROOT/usr/include"
 
 # 默认更新 feed：构建脚本传入；为空时保持原行为（只检查用户设置的 feed）。
-# 对齐：NDK r28 的 Android 链接器默认把 LOAD 段按 16 KB 对齐（readelf -l 可见
-# align 0x4000）；这里保持 -ldflags 只放 -s -w / -X，不额外塞 extldflags。
-LDFLAGS="-s -w"
+# 对齐：Android 15+ 的 16 KB 页设备要求所有 LOAD 段按 16 KB 对齐。不要依赖
+# 默认值：宿主机的 ANDROID_NDK_HOME 可能指向旧 NDK（例如 CI 镜像预置的 r27
+# 默认只按 4 KB 对齐），Go 也不保证继承 NDK 的默认页大小。显式让外部链接器
+# （NDK 的 clang/lld）按 16 KB 对齐；构建后可用 readelf -l 确认 LOAD align=0x4000。
+LDFLAGS="-s -w -linkmode=external -extldflags=-Wl,-z,max-page-size=16384"
 if [[ -n "${BNG_UPDATE_FEED_URL:-}" ]]; then
     LDFLAGS="$LDFLAGS -X github.com/PILIHU2022/Software-Repo/desktop/baidunetgo/internal/updates.defaultFeed=$BNG_UPDATE_FEED_URL"
 fi

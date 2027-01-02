@@ -708,6 +708,20 @@ jobs:
             echo "Stable channel failed; retrying with --channel=3 (preview packages)"
             sdkmanager --channel=3 --install "${packages[@]}"
           fi
+          # The hosted ubuntu-24.04 image exports ANDROID_NDK_HOME for its
+          # preinstalled NDK 27, which would override the NDK 28 the build
+          # scripts pin and link libbngcore.so with 4 KB LOAD alignment.
+          ndk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/ndk/28.0.13004108"
+          if [[ ! -d "$ndk" ]]; then
+            echo "::error::NDK 28.0.13004108 not found at $ndk after sdkmanager"
+            exit 1
+          fi
+          echo "Pinned ANDROID_NDK_HOME=$ndk"
+          {
+            echo "ANDROID_NDK=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+            echo "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
