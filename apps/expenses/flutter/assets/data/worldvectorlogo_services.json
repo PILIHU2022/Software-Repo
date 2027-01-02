@@ -1,0 +1,1334 @@
+[
+  {
+    "id": "wvl_12306",
+    "key": "12306",
+    "nameZh": "铁路12306",
+    "nameEn": "12306",
+    "categoryId": 11,
+    "color": "#1BB5E8",
+    "aliases": [
+      "12306",
+      "铁路12306",
+      "火车票"
+    ],
+    "iconAsset": "assets/services/vendor/12306.svg",
+    "sourceSlug": "12306",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/12306.svg"
+  },
+  {
+    "id": "wvl_acer",
+    "key": "acer",
+    "nameZh": "宏碁",
+    "nameEn": "Acer",
+    "categoryId": 23,
+    "color": "#83B81A",
+    "aliases": [
+      "宏碁",
+      "acer"
+    ],
+    "iconAsset": "assets/services/vendor/acer.svg",
+    "sourceSlug": "acer",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/acer.svg"
+  },
+  {
+    "id": "wvl_adidas",
+    "key": "adidas",
+    "nameZh": "adidas",
+    "nameEn": "adidas",
+    "categoryId": 19,
+    "color": "#000000",
+    "aliases": [
+      "adidas",
+      "阿迪达斯"
+    ],
+    "iconAsset": "assets/services/vendor/adidas.svg",
+    "sourceSlug": "adidas",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/adidas.svg"
+  },
+  {
+    "id": "wvl_adobe",
+    "key": "adobe",
+    "nameZh": "Adobe",
+    "nameEn": "Adobe",
+    "categoryId": 20,
+    "color": "#FA0F00",
+    "aliases": [
+      "adobe",
+      "photoshop",
+      "creative cloud"
+    ],
+    "iconAsset": "assets/services/vendor/adobe.svg",
+    "sourceSlug": "adobe",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/adobe.svg"
+  },
+  {
+    "id": "wvl_airbnb",
+    "key": "airbnb",
+    "nameZh": "Airbnb",
+    "nameEn": "Airbnb",
+    "categoryId": 11,
+    "color": "#FF5A5F",
+    "aliases": [
+      "airbnb",
+      "爱彼迎"
+    ],
+    "iconAsset": "assets/services/vendor/airbnb.svg",
+    "sourceSlug": "airbnb",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/airbnb.svg"
+  },
+  {
+    "id": "wvl_alibaba",
+    "key": "alibaba",
+    "nameZh": "阿里巴巴",
+    "nameEn": "Alibaba",
+    "categoryId": 0,
+    "color": "#FF6A00",
+    "aliases": [
+      "阿里巴巴",
+      "alibaba",
+      "阿里"
+    ],
+    "iconAsset": "assets/services/vendor/alibaba.svg",
+    "sourceSlug": "alibaba",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/alibaba.svg"
+  },
+  {
+    "id": "wvl_alipay",
+    "key": "alipay",
+    "nameZh": "支付宝",
+    "nameEn": "Alipay",
+    "categoryId": 7,
+    "color": "#1677FF",
+    "aliases": [
+      "支付宝",
+      "alipay",
+      "zhifubao"
+    ],
+    "iconAsset": "assets/services/vendor/alipay.svg",
+    "sourceSlug": "alipay-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/alipay-logo.svg"
+  },
+  {
+    "id": "wvl_apple",
+    "key": "apple",
+    "nameZh": "Apple / 苹果",
+    "nameEn": "Apple",
+    "categoryId": 0,
+    "color": "#555555",
+    "aliases": [
+      "苹果",
+      "apple",
+      "iphone",
+      "macbook",
+      "mac"
+    ],
+    "iconAsset": "assets/services/vendor/apple.svg",
+    "sourceSlug": "apple-1",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/apple-1.svg"
+  },
+  {
+    "id": "wvl_apple-music",
+    "key": "apple-music",
+    "nameZh": "Apple Music",
+    "nameEn": "Apple Music",
+    "categoryId": 9,
+    "color": "#FA243C",
+    "aliases": [
+      "apple music"
+    ],
+    "iconAsset": "assets/services/vendor/apple-music.svg",
+    "sourceSlug": "apple-music",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/apple-music.svg"
+  },
+  {
+    "id": "wvl_apple-one",
+    "key": "apple-one",
+    "nameZh": "Apple One",
+    "nameEn": "Apple One",
+    "categoryId": 0,
+    "color": "#111111",
+    "aliases": [
+      "apple one"
+    ],
+    "iconAsset": "assets/services/vendor/apple-one.svg",
+    "sourceSlug": "apple-one",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/apple-one.svg"
+  },
+  {
+    "id": "wvl_apple-tv",
+    "key": "apple-tv",
+    "nameZh": "Apple TV+",
+    "nameEn": "Apple TV+",
+    "categoryId": 10,
+    "color": "#111111",
+    "aliases": [
+      "apple tv",
+      "apple tv+"
+    ],
+    "iconAsset": "assets/services/vendor/apple-tv.svg",
+    "sourceSlug": "apple-tv",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/apple-tv.svg"
+  },
+  {
+    "id": "wvl_asana",
+    "key": "asana",
+    "nameZh": "Asana",
+    "nameEn": "Asana",
+    "categoryId": 21,
+    "color": "#F06A6A",
+    "aliases": [
+      "asana"
+    ],
+    "iconAsset": "assets/services/vendor/asana.svg",
+    "sourceSlug": "asana",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/asana.svg"
+  },
+  {
+    "id": "wvl_baidu",
+    "key": "baidu",
+    "nameZh": "百度",
+    "nameEn": "Baidu",
+    "categoryId": 0,
+    "color": "#2932E1",
+    "aliases": [
+      "百度",
+      "baidu"
+    ],
+    "iconAsset": "assets/services/vendor/baidu.svg",
+    "sourceSlug": "baidu",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/baidu.svg"
+  },
+  {
+    "id": "wvl_baidu-netdisk",
+    "key": "baidu-netdisk",
+    "nameZh": "百度网盘",
+    "nameEn": "Baidu Netdisk",
+    "categoryId": 3,
+    "color": "#06A7FF",
+    "aliases": [
+      "百度网盘",
+      "baidu netdisk",
+      "baidupan",
+      "baidu wangpan",
+      "网盘"
+    ],
+    "iconAsset": "assets/services/vendor/baidu-netdisk.svg",
+    "sourceSlug": "baidu-netdisk",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/baidu-netdisk.svg"
+  },
+  {
+    "id": "wvl_bilibili",
+    "key": "bilibili",
+    "nameZh": "哔哩哔哩",
+    "nameEn": "Bilibili",
+    "categoryId": 10,
+    "color": "#FB7299",
+    "aliases": [
+      "哔哩哔哩",
+      "bilibili",
+      "b站",
+      "b站会员",
+      "bili"
+    ],
+    "iconAsset": "assets/services/vendor/bilibili.svg",
+    "sourceSlug": "bilibili",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/bilibili.svg"
+  },
+  {
+    "id": "wvl_box",
+    "key": "box",
+    "nameZh": "Box",
+    "nameEn": "Box",
+    "categoryId": 3,
+    "color": "#0061D5",
+    "aliases": [
+      "box"
+    ],
+    "iconAsset": "assets/services/vendor/box.svg",
+    "sourceSlug": "box",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/box.svg"
+  },
+  {
+    "id": "wvl_china-mobile",
+    "key": "china-mobile",
+    "nameZh": "中国移动",
+    "nameEn": "China Mobile",
+    "categoryId": 23,
+    "color": "#0085D0",
+    "aliases": [
+      "中国移动",
+      "移动",
+      "china mobile"
+    ],
+    "iconAsset": "assets/services/vendor/china-mobile.svg",
+    "sourceSlug": "china-mobile",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/china-mobile.svg"
+  },
+  {
+    "id": "wvl_china-telecom",
+    "key": "china-telecom",
+    "nameZh": "中国电信",
+    "nameEn": "China Telecom",
+    "categoryId": 23,
+    "color": "#0064B5",
+    "aliases": [
+      "中国电信",
+      "电信",
+      "china telecom"
+    ],
+    "iconAsset": "assets/services/vendor/china-telecom.svg",
+    "sourceSlug": "china-telecom",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/china-telecom.svg"
+  },
+  {
+    "id": "wvl_china-unicom",
+    "key": "china-unicom",
+    "nameZh": "中国联通",
+    "nameEn": "China Unicom",
+    "categoryId": 23,
+    "color": "#E60012",
+    "aliases": [
+      "中国联通",
+      "联通",
+      "china unicom"
+    ],
+    "iconAsset": "assets/services/vendor/china-unicom.svg",
+    "sourceSlug": "china-unicom",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/china-unicom.svg"
+  },
+  {
+    "id": "wvl_claude",
+    "key": "claude",
+    "nameZh": "Claude",
+    "nameEn": "Claude",
+    "categoryId": -1,
+    "color": "#D97757",
+    "aliases": [
+      "claude",
+      "anthropic"
+    ],
+    "iconAsset": "assets/services/vendor/claude.svg",
+    "sourceSlug": "claude-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/claude-logo.svg"
+  },
+  {
+    "id": "wvl_cloudflare",
+    "key": "cloudflare",
+    "nameZh": "Cloudflare",
+    "nameEn": "Cloudflare",
+    "categoryId": 26,
+    "color": "#F38020",
+    "aliases": [
+      "cloudflare"
+    ],
+    "iconAsset": "assets/services/vendor/cloudflare.svg",
+    "sourceSlug": "cloudflare",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/cloudflare.svg"
+  },
+  {
+    "id": "wvl_ctrip",
+    "key": "ctrip",
+    "nameZh": "携程",
+    "nameEn": "Ctrip",
+    "categoryId": 11,
+    "color": "#2577E3",
+    "aliases": [
+      "携程",
+      "ctrip",
+      "携程旅行"
+    ],
+    "iconAsset": "assets/services/vendor/ctrip.svg",
+    "sourceSlug": "ctrip",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/ctrip.svg"
+  },
+  {
+    "id": "wvl_dell",
+    "key": "dell",
+    "nameZh": "戴尔",
+    "nameEn": "Dell",
+    "categoryId": 23,
+    "color": "#007DB8",
+    "aliases": [
+      "戴尔",
+      "dell"
+    ],
+    "iconAsset": "assets/services/vendor/dell.svg",
+    "sourceSlug": "dell",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/dell.svg"
+  },
+  {
+    "id": "wvl_dingtalk",
+    "key": "dingtalk",
+    "nameZh": "钉钉",
+    "nameEn": "DingTalk",
+    "categoryId": 2,
+    "color": "#3296FA",
+    "aliases": [
+      "钉钉",
+      "dingtalk",
+      "dingding"
+    ],
+    "iconAsset": "assets/services/vendor/dingtalk.svg",
+    "sourceSlug": "dingtalk",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/dingtalk.svg"
+  },
+  {
+    "id": "wvl_discord",
+    "key": "discord",
+    "nameZh": "Discord",
+    "nameEn": "Discord",
+    "categoryId": 6,
+    "color": "#5865F2",
+    "aliases": [
+      "discord"
+    ],
+    "iconAsset": "assets/services/vendor/discord.svg",
+    "sourceSlug": "discord",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/discord.svg"
+  },
+  {
+    "id": "wvl_douban",
+    "key": "douban",
+    "nameZh": "豆瓣",
+    "nameEn": "Douban",
+    "categoryId": 1,
+    "color": "#007722",
+    "aliases": [
+      "豆瓣",
+      "douban"
+    ],
+    "iconAsset": "assets/services/vendor/douban.svg",
+    "sourceSlug": "douban-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/douban-logo.svg"
+  },
+  {
+    "id": "wvl_dropbox",
+    "key": "dropbox",
+    "nameZh": "Dropbox",
+    "nameEn": "Dropbox",
+    "categoryId": 3,
+    "color": "#0061FF",
+    "aliases": [
+      "dropbox"
+    ],
+    "iconAsset": "assets/services/vendor/dropbox.svg",
+    "sourceSlug": "dropbox",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/dropbox.svg"
+  },
+  {
+    "id": "wvl_ea",
+    "key": "ea",
+    "nameZh": "EA",
+    "nameEn": "EA",
+    "categoryId": 6,
+    "color": "#000000",
+    "aliases": [
+      "ea",
+      "electronic arts",
+      "ea play"
+    ],
+    "iconAsset": "assets/services/vendor/ea.svg",
+    "sourceSlug": "ea",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/ea.svg"
+  },
+  {
+    "id": "wvl_evernote",
+    "key": "evernote",
+    "nameZh": "Evernote",
+    "nameEn": "Evernote",
+    "categoryId": 21,
+    "color": "#00A82D",
+    "aliases": [
+      "evernote",
+      "印象笔记",
+      "yinxiang"
+    ],
+    "iconAsset": "assets/services/vendor/evernote.svg",
+    "sourceSlug": "evernote",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/evernote.svg"
+  },
+  {
+    "id": "wvl_github",
+    "key": "github",
+    "nameZh": "GitHub",
+    "nameEn": "GitHub",
+    "categoryId": 20,
+    "color": "#181717",
+    "aliases": [
+      "github"
+    ],
+    "iconAsset": "assets/services/vendor/github.svg",
+    "sourceSlug": "github",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/github.svg"
+  },
+  {
+    "id": "wvl_gitlab",
+    "key": "gitlab",
+    "nameZh": "GitLab",
+    "nameEn": "GitLab",
+    "categoryId": 20,
+    "color": "#FC6D26",
+    "aliases": [
+      "gitlab"
+    ],
+    "iconAsset": "assets/services/vendor/gitlab.svg",
+    "sourceSlug": "gitlab",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/gitlab.svg"
+  },
+  {
+    "id": "wvl_google-drive",
+    "key": "google-drive",
+    "nameZh": "Google Drive",
+    "nameEn": "Google Drive",
+    "categoryId": 3,
+    "color": "#4285F4",
+    "aliases": [
+      "google drive",
+      "谷歌云盘",
+      "gdrive"
+    ],
+    "iconAsset": "assets/services/vendor/google-drive.svg",
+    "sourceSlug": "google-drive",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/google-drive.svg"
+  },
+  {
+    "id": "wvl_gemini",
+    "key": "gemini",
+    "nameZh": "Google Gemini",
+    "nameEn": "Google Gemini",
+    "categoryId": -1,
+    "color": "#4285F4",
+    "aliases": [
+      "gemini",
+      "谷歌ai"
+    ],
+    "iconAsset": "assets/services/vendor/gemini.svg",
+    "sourceSlug": "gemini",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/gemini.svg"
+  },
+  {
+    "id": "wvl_google-one",
+    "key": "google-one",
+    "nameZh": "Google One",
+    "nameEn": "Google One",
+    "categoryId": 3,
+    "color": "#4285F4",
+    "aliases": [
+      "google one",
+      "谷歌云"
+    ],
+    "iconAsset": "assets/services/vendor/google-one.svg",
+    "sourceSlug": "google-one",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/google-one.svg"
+  },
+  {
+    "id": "wvl_grab",
+    "key": "grab",
+    "nameZh": "Grab",
+    "nameEn": "Grab",
+    "categoryId": 11,
+    "color": "#00B14F",
+    "aliases": [
+      "grab"
+    ],
+    "iconAsset": "assets/services/vendor/grab.svg",
+    "sourceSlug": "grab",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/grab.svg"
+  },
+  {
+    "id": "wvl_honor",
+    "key": "honor",
+    "nameZh": "荣耀",
+    "nameEn": "Honor",
+    "categoryId": 23,
+    "color": "#000000",
+    "aliases": [
+      "荣耀",
+      "honor"
+    ],
+    "iconAsset": "assets/services/vendor/honor.svg",
+    "sourceSlug": "honor-1",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/honor-1.svg"
+  },
+  {
+    "id": "wvl_huawei",
+    "key": "huawei",
+    "nameZh": "华为",
+    "nameEn": "Huawei",
+    "categoryId": 23,
+    "color": "#CF0A2C",
+    "aliases": [
+      "华为",
+      "huawei",
+      "harmonyos",
+      "鸿蒙"
+    ],
+    "iconAsset": "assets/services/vendor/huawei.svg",
+    "sourceSlug": "huawei",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/huawei.svg"
+  },
+  {
+    "id": "wvl_iqiyi",
+    "key": "iqiyi",
+    "nameZh": "爱奇艺",
+    "nameEn": "iQIYI",
+    "categoryId": 10,
+    "color": "#1CC749",
+    "aliases": [
+      "爱奇艺",
+      "iqiyi",
+      "iqy"
+    ],
+    "iconAsset": "assets/services/vendor/iqiyi.svg",
+    "sourceSlug": "iqiyi-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/iqiyi-logo.svg"
+  },
+  {
+    "id": "wvl_jetbrains",
+    "key": "jetbrains",
+    "nameZh": "JetBrains",
+    "nameEn": "JetBrains",
+    "categoryId": 20,
+    "color": "#FE2857",
+    "aliases": [
+      "jetbrains",
+      "idea",
+      "pycharm"
+    ],
+    "iconAsset": "assets/services/vendor/jetbrains.svg",
+    "sourceSlug": "jetbrains",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/jetbrains.svg"
+  },
+  {
+    "id": "wvl_kugou",
+    "key": "kugou",
+    "nameZh": "酷狗音乐",
+    "nameEn": "Kugou Music",
+    "categoryId": 9,
+    "color": "#2BA2E7",
+    "aliases": [
+      "酷狗音乐",
+      "酷狗",
+      "kugou"
+    ],
+    "iconAsset": "assets/services/vendor/kugou.svg",
+    "sourceSlug": "kugou",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/kugou.svg"
+  },
+  {
+    "id": "wvl_lenovo",
+    "key": "lenovo",
+    "nameZh": "联想",
+    "nameEn": "Lenovo",
+    "categoryId": 23,
+    "color": "#E2231A",
+    "aliases": [
+      "联想",
+      "lenovo",
+      "thinkpad"
+    ],
+    "iconAsset": "assets/services/vendor/lenovo.svg",
+    "sourceSlug": "lenovo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/lenovo.svg"
+  },
+  {
+    "id": "wvl_lg",
+    "key": "lg",
+    "nameZh": "LG",
+    "nameEn": "LG",
+    "categoryId": 23,
+    "color": "#A50034",
+    "aliases": [
+      "lg"
+    ],
+    "iconAsset": "assets/services/vendor/lg.svg",
+    "sourceSlug": "lg",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/lg.svg"
+  },
+  {
+    "id": "wvl_linear",
+    "key": "linear",
+    "nameZh": "Linear",
+    "nameEn": "Linear",
+    "categoryId": 20,
+    "color": "#5E6AD2",
+    "aliases": [
+      "linear"
+    ],
+    "iconAsset": "assets/services/vendor/linear.svg",
+    "sourceSlug": "linear",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/linear.svg"
+  },
+  {
+    "id": "wvl_mega",
+    "key": "mega",
+    "nameZh": "MEGA",
+    "nameEn": "MEGA",
+    "categoryId": 3,
+    "color": "#D9272E",
+    "aliases": [
+      "mega"
+    ],
+    "iconAsset": "assets/services/vendor/mega.svg",
+    "sourceSlug": "mega",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/mega.svg"
+  },
+  {
+    "id": "wvl_meituan",
+    "key": "meituan",
+    "nameZh": "美团",
+    "nameEn": "Meituan",
+    "categoryId": 13,
+    "color": "#FFD100",
+    "aliases": [
+      "美团",
+      "meituan",
+      "美团外卖"
+    ],
+    "iconAsset": "assets/services/vendor/meituan.svg",
+    "sourceSlug": "meituan-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/meituan-logo.svg"
+  },
+  {
+    "id": "wvl_microsoft",
+    "key": "microsoft",
+    "nameZh": "微软",
+    "nameEn": "Microsoft",
+    "categoryId": 2,
+    "color": "#737373",
+    "aliases": [
+      "微软",
+      "microsoft",
+      "office"
+    ],
+    "iconAsset": "assets/services/vendor/microsoft.svg",
+    "sourceSlug": "microsoft-1",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/microsoft-1.svg"
+  },
+  {
+    "id": "wvl_minimax",
+    "key": "minimax",
+    "nameZh": "MiniMax",
+    "nameEn": "MiniMax",
+    "categoryId": -1,
+    "color": "#E94E77",
+    "aliases": [
+      "minimax",
+      "海螺ai",
+      "hailuo"
+    ],
+    "iconAsset": "assets/services/vendor/minimax.svg",
+    "sourceSlug": "minimax",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/minimax.svg"
+  },
+  {
+    "id": "wvl_netease-music",
+    "key": "netease-music",
+    "nameZh": "网易云音乐",
+    "nameEn": "NetEase Cloud Music",
+    "categoryId": 9,
+    "color": "#EC4141",
+    "aliases": [
+      "网易云音乐",
+      "网易云",
+      "netease cloud music",
+      "netease music",
+      "wangyiyun"
+    ],
+    "iconAsset": "assets/services/vendor/netease-music.svg",
+    "sourceSlug": "netease-music",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/netease-music.svg"
+  },
+  {
+    "id": "wvl_nike",
+    "key": "nike",
+    "nameZh": "Nike",
+    "nameEn": "Nike",
+    "categoryId": 19,
+    "color": "#111111",
+    "aliases": [
+      "nike",
+      "耐克"
+    ],
+    "iconAsset": "assets/services/vendor/nike.svg",
+    "sourceSlug": "nike",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/nike.svg"
+  },
+  {
+    "id": "wvl_nintendo",
+    "key": "nintendo",
+    "nameZh": "任天堂",
+    "nameEn": "Nintendo",
+    "categoryId": 6,
+    "color": "#E60012",
+    "aliases": [
+      "nintendo",
+      "任天堂",
+      "switch"
+    ],
+    "iconAsset": "assets/services/vendor/nintendo.svg",
+    "sourceSlug": "nintendo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/nintendo.svg"
+  },
+  {
+    "id": "wvl_nintendo-switch",
+    "key": "nintendo-switch",
+    "nameZh": "Nintendo Switch",
+    "nameEn": "Nintendo Switch",
+    "categoryId": 6,
+    "color": "#E60012",
+    "aliases": [
+      "nintendo switch",
+      "switch"
+    ],
+    "iconAsset": "assets/services/vendor/nintendo-switch.svg",
+    "sourceSlug": "nintendo-switch",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/nintendo-switch.svg"
+  },
+  {
+    "id": "wvl_nokia",
+    "key": "nokia",
+    "nameZh": "诺基亚",
+    "nameEn": "Nokia",
+    "categoryId": 23,
+    "color": "#124191",
+    "aliases": [
+      "诺基亚",
+      "nokia"
+    ],
+    "iconAsset": "assets/services/vendor/nokia.svg",
+    "sourceSlug": "nokia",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/nokia.svg"
+  },
+  {
+    "id": "wvl_onedrive",
+    "key": "onedrive",
+    "nameZh": "OneDrive",
+    "nameEn": "OneDrive",
+    "categoryId": 3,
+    "color": "#0078D4",
+    "aliases": [
+      "onedrive",
+      "微软云盘"
+    ],
+    "iconAsset": "assets/services/vendor/onedrive.svg",
+    "sourceSlug": "onedrive",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/onedrive.svg"
+  },
+  {
+    "id": "wvl_oneplus",
+    "key": "oneplus",
+    "nameZh": "一加",
+    "nameEn": "OnePlus",
+    "categoryId": 23,
+    "color": "#EB0028",
+    "aliases": [
+      "一加",
+      "oneplus",
+      "one plus"
+    ],
+    "iconAsset": "assets/services/vendor/oneplus.svg",
+    "sourceSlug": "oneplus-new-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/oneplus-new-logo.svg"
+  },
+  {
+    "id": "wvl_openai",
+    "key": "openai",
+    "nameZh": "OpenAI / ChatGPT",
+    "nameEn": "OpenAI / ChatGPT",
+    "categoryId": -1,
+    "color": "#10A37F",
+    "aliases": [
+      "openai",
+      "chatgpt",
+      "gpt"
+    ],
+    "iconAsset": "assets/services/vendor/openai.svg",
+    "sourceSlug": "openai-1",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/openai-1.svg"
+  },
+  {
+    "id": "wvl_pinduoduo",
+    "key": "pinduoduo",
+    "nameZh": "拼多多",
+    "nameEn": "Pinduoduo",
+    "categoryId": 28,
+    "color": "#E02E24",
+    "aliases": [
+      "拼多多",
+      "pinduoduo",
+      "pdd"
+    ],
+    "iconAsset": "assets/services/vendor/pinduoduo.svg",
+    "sourceSlug": "pdd",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/pdd.svg"
+  },
+  {
+    "id": "wvl_playstation",
+    "key": "playstation",
+    "nameZh": "PlayStation",
+    "nameEn": "PlayStation",
+    "categoryId": 6,
+    "color": "#0070D1",
+    "aliases": [
+      "playstation",
+      "ps5",
+      "ps4",
+      "ps plus"
+    ],
+    "iconAsset": "assets/services/vendor/playstation.svg",
+    "sourceSlug": "playstation",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/playstation.svg"
+  },
+  {
+    "id": "wvl_tencent-qq",
+    "key": "tencent-qq",
+    "nameZh": "QQ",
+    "nameEn": "QQ",
+    "categoryId": 16,
+    "color": "#12B7F5",
+    "aliases": [
+      "qq",
+      "腾讯qq",
+      "tencent qq"
+    ],
+    "iconAsset": "assets/services/vendor/tencent-qq.svg",
+    "sourceSlug": "tencent-qq",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/tencent-qq.svg"
+  },
+  {
+    "key": "qq-music",
+    "sourceSlug": "qq-music-1",
+    "nameZh": "QQ音乐",
+    "nameEn": "QQ Music",
+    "categoryId": 9,
+    "color": "#F5B301",
+    "aliases": [
+      "qq音乐",
+      "qq music",
+      "qqmusic",
+      "tencent music"
+    ],
+    "id": "wvl_qq-music",
+    "iconAsset": "assets/services/vendor/qq-music.svg",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/qq-music-1.svg"
+  },
+  {
+    "id": "wvl_realme",
+    "key": "realme",
+    "nameZh": "realme",
+    "nameEn": "realme",
+    "categoryId": 23,
+    "color": "#FFC915",
+    "aliases": [
+      "realme",
+      "真我"
+    ],
+    "iconAsset": "assets/services/vendor/realme.svg",
+    "sourceSlug": "realme-1",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/realme-1.svg"
+  },
+  {
+    "id": "wvl_samsung",
+    "key": "samsung",
+    "nameZh": "三星",
+    "nameEn": "Samsung",
+    "categoryId": 23,
+    "color": "#1428A0",
+    "aliases": [
+      "三星",
+      "samsung"
+    ],
+    "iconAsset": "assets/services/vendor/samsung.svg",
+    "sourceSlug": "samsung-8",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/samsung-8.svg"
+  },
+  {
+    "id": "wvl_sina",
+    "key": "sina",
+    "nameZh": "新浪",
+    "nameEn": "Sina",
+    "categoryId": 17,
+    "color": "#E6162D",
+    "aliases": [
+      "新浪",
+      "sina",
+      "微博",
+      "weibo"
+    ],
+    "iconAsset": "assets/services/vendor/sina.svg",
+    "sourceSlug": "sina",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/sina.svg"
+  },
+  {
+    "id": "wvl_slack",
+    "key": "slack",
+    "nameZh": "Slack",
+    "nameEn": "Slack",
+    "categoryId": 16,
+    "color": "#4A154B",
+    "aliases": [
+      "slack"
+    ],
+    "iconAsset": "assets/services/vendor/slack.svg",
+    "sourceSlug": "slack",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/slack.svg"
+  },
+  {
+    "id": "wvl_sohu",
+    "key": "sohu",
+    "nameZh": "搜狐",
+    "nameEn": "Sohu",
+    "categoryId": 17,
+    "color": "#C7000B",
+    "aliases": [
+      "搜狐",
+      "sohu"
+    ],
+    "iconAsset": "assets/services/vendor/sohu.svg",
+    "sourceSlug": "sohu",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/sohu.svg"
+  },
+  {
+    "id": "wvl_steam",
+    "key": "steam",
+    "nameZh": "Steam",
+    "nameEn": "Steam",
+    "categoryId": 6,
+    "color": "#171A21",
+    "aliases": [
+      "steam",
+      "蒸汽平台"
+    ],
+    "iconAsset": "assets/services/vendor/steam.svg",
+    "sourceSlug": "steam",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/steam.svg"
+  },
+  {
+    "id": "wvl_taobao",
+    "key": "taobao",
+    "nameZh": "淘宝",
+    "nameEn": "Taobao",
+    "categoryId": 28,
+    "color": "#FF5000",
+    "aliases": [
+      "淘宝",
+      "taobao",
+      "淘宝网"
+    ],
+    "iconAsset": "assets/services/vendor/taobao.svg",
+    "sourceSlug": "taobao-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/taobao-logo.svg"
+  },
+  {
+    "id": "wvl_tencent",
+    "key": "tencent",
+    "nameZh": "腾讯",
+    "nameEn": "Tencent",
+    "categoryId": 0,
+    "color": "#006CB6",
+    "aliases": [
+      "腾讯",
+      "tencent"
+    ],
+    "iconAsset": "assets/services/vendor/tencent.svg",
+    "sourceSlug": "tencent",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/tencent.svg"
+  },
+  {
+    "id": "wvl_tencent-cloud",
+    "key": "tencent-cloud",
+    "nameZh": "腾讯云",
+    "nameEn": "Tencent Cloud",
+    "categoryId": 26,
+    "color": "#00A3FF",
+    "aliases": [
+      "腾讯云",
+      "tencent cloud"
+    ],
+    "iconAsset": "assets/services/vendor/tencent-cloud.svg",
+    "sourceSlug": "tencent-cloud-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/tencent-cloud-logo.svg"
+  },
+  {
+    "id": "wvl_tmall",
+    "key": "tmall",
+    "nameZh": "天猫",
+    "nameEn": "Tmall",
+    "categoryId": 28,
+    "color": "#FF0036",
+    "aliases": [
+      "天猫",
+      "tmall"
+    ],
+    "iconAsset": "assets/services/vendor/tmall.svg",
+    "sourceSlug": "tmall-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/tmall-logo.svg"
+  },
+  {
+    "id": "wvl_todoist",
+    "key": "todoist",
+    "nameZh": "Todoist",
+    "nameEn": "Todoist",
+    "categoryId": 21,
+    "color": "#E44332",
+    "aliases": [
+      "todoist"
+    ],
+    "iconAsset": "assets/services/vendor/todoist.svg",
+    "sourceSlug": "todoist",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/todoist.svg"
+  },
+  {
+    "id": "wvl_trello",
+    "key": "trello",
+    "nameZh": "Trello",
+    "nameEn": "Trello",
+    "categoryId": 21,
+    "color": "#0079BF",
+    "aliases": [
+      "trello"
+    ],
+    "iconAsset": "assets/services/vendor/trello.svg",
+    "sourceSlug": "trello",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/trello.svg"
+  },
+  {
+    "id": "wvl_trip",
+    "key": "trip",
+    "nameZh": "Trip.com",
+    "nameEn": "Trip.com",
+    "categoryId": 11,
+    "color": "#2577E3",
+    "aliases": [
+      "trip.com",
+      "trip",
+      "携程国际"
+    ],
+    "iconAsset": "assets/services/vendor/trip.svg",
+    "sourceSlug": "trip",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/trip.svg"
+  },
+  {
+    "id": "wvl_uber",
+    "key": "uber",
+    "nameZh": "Uber",
+    "nameEn": "Uber",
+    "categoryId": 11,
+    "color": "#000000",
+    "aliases": [
+      "uber",
+      "优步"
+    ],
+    "iconAsset": "assets/services/vendor/uber.svg",
+    "sourceSlug": "uber",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/uber.svg"
+  },
+  {
+    "id": "wvl_ubisoft",
+    "key": "ubisoft",
+    "nameZh": "Ubisoft",
+    "nameEn": "Ubisoft",
+    "categoryId": 6,
+    "color": "#0070FF",
+    "aliases": [
+      "ubisoft",
+      "育碧"
+    ],
+    "iconAsset": "assets/services/vendor/ubisoft.svg",
+    "sourceSlug": "ubisoft",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/ubisoft.svg"
+  },
+  {
+    "id": "wvl_unionpay",
+    "key": "unionpay",
+    "nameZh": "云闪付/银联",
+    "nameEn": "UnionPay",
+    "categoryId": 7,
+    "color": "#D81E2C",
+    "aliases": [
+      "银联",
+      "云闪付",
+      "unionpay",
+      "china unionpay"
+    ],
+    "iconAsset": "assets/services/vendor/unionpay.svg",
+    "sourceSlug": "unionpay-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/unionpay-logo.svg"
+  },
+  {
+    "id": "wvl_visa",
+    "key": "visa",
+    "nameZh": "Visa",
+    "nameEn": "Visa",
+    "categoryId": 7,
+    "color": "#1A1F71",
+    "aliases": [
+      "visa"
+    ],
+    "iconAsset": "assets/services/vendor/visa.svg",
+    "sourceSlug": "visa-2",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/visa-2.svg"
+  },
+  {
+    "id": "wvl_vivo",
+    "key": "vivo",
+    "nameZh": "vivo",
+    "nameEn": "vivo",
+    "categoryId": 23,
+    "color": "#415FFF",
+    "aliases": [
+      "vivo",
+      "iqoo"
+    ],
+    "iconAsset": "assets/services/vendor/vivo.svg",
+    "sourceSlug": "vivo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/vivo.svg"
+  },
+  {
+    "key": "wechat",
+    "sourceSlug": "wechat-logo-1",
+    "nameZh": "微信",
+    "nameEn": "WeChat",
+    "categoryId": 8,
+    "color": "#07C160",
+    "aliases": [
+      "微信",
+      "wechat",
+      "weixin",
+      "tencent wechat"
+    ],
+    "id": "wvl_wechat",
+    "iconAsset": "assets/services/vendor/wechat.svg",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/wechat-logo-1.svg"
+  },
+  {
+    "id": "wvl_wechat-pay",
+    "key": "wechat-pay",
+    "nameZh": "微信支付",
+    "nameEn": "WeChat Pay",
+    "categoryId": 7,
+    "color": "#07C160",
+    "aliases": [
+      "微信支付",
+      "wechat pay",
+      "weixin pay",
+      "微信"
+    ],
+    "iconAsset": "assets/services/vendor/wechat-pay.svg",
+    "sourceSlug": "wechat-pay",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/wechat-pay.svg"
+  },
+  {
+    "id": "wvl_windows",
+    "key": "windows",
+    "nameZh": "Windows",
+    "nameEn": "Windows",
+    "categoryId": 2,
+    "color": "#00A4EF",
+    "aliases": [
+      "windows",
+      "win11",
+      "win10"
+    ],
+    "iconAsset": "assets/services/vendor/windows.svg",
+    "sourceSlug": "windows",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/windows.svg"
+  },
+  {
+    "id": "wvl_wps",
+    "key": "wps",
+    "nameZh": "WPS Office",
+    "nameEn": "WPS Office",
+    "categoryId": 2,
+    "color": "#FF3B30",
+    "aliases": [
+      "wps",
+      "wps office",
+      "金山办公",
+      "wps会员"
+    ],
+    "iconAsset": "assets/services/vendor/wps.svg",
+    "sourceSlug": "wps-office",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/wps-office.svg"
+  },
+  {
+    "id": "wvl_xbox",
+    "key": "xbox",
+    "nameZh": "Xbox",
+    "nameEn": "Xbox",
+    "categoryId": 6,
+    "color": "#107C10",
+    "aliases": [
+      "xbox",
+      "xbox game pass",
+      "game pass"
+    ],
+    "iconAsset": "assets/services/vendor/xbox.svg",
+    "sourceSlug": "xbox-1",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/xbox-1.svg"
+  },
+  {
+    "id": "wvl_xiaomi",
+    "key": "xiaomi",
+    "nameZh": "小米",
+    "nameEn": "Xiaomi",
+    "categoryId": 23,
+    "color": "#FF6900",
+    "aliases": [
+      "小米",
+      "xiaomi",
+      "mi",
+      "miui",
+      "红米",
+      "redmi"
+    ],
+    "iconAsset": "assets/services/vendor/xiaomi.svg",
+    "sourceSlug": "xiaomi-3",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/xiaomi-3.svg"
+  },
+  {
+    "id": "wvl_youku",
+    "key": "youku",
+    "nameZh": "优酷",
+    "nameEn": "Youku",
+    "categoryId": 10,
+    "color": "#0F8BFF",
+    "aliases": [
+      "优酷",
+      "youku"
+    ],
+    "iconAsset": "assets/services/vendor/youku.svg",
+    "sourceSlug": "youku",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/youku.svg"
+  },
+  {
+    "id": "wvl_zhihu",
+    "key": "zhihu",
+    "nameZh": "知乎",
+    "nameEn": "Zhihu",
+    "categoryId": 17,
+    "color": "#0084FF",
+    "aliases": [
+      "知乎",
+      "zhihu"
+    ],
+    "iconAsset": "assets/services/vendor/zhihu.svg",
+    "sourceSlug": "zhihu-logo",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/zhihu-logo.svg"
+  },
+  {
+    "id": "wvl_zoom",
+    "key": "zoom",
+    "nameZh": "Zoom",
+    "nameEn": "Zoom",
+    "categoryId": 2,
+    "color": "#2D8CFF",
+    "aliases": [
+      "zoom"
+    ],
+    "iconAsset": "assets/services/vendor/zoom.svg",
+    "sourceSlug": "zoom",
+    "sourceUrl": "https://cdn.worldvectorlogo.com/logos/zoom.svg"
+  }
+]

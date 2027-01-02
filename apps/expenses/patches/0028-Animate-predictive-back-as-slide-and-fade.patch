@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 26 Dec 2026 14:25:15 +0800
+Subject: [PATCH] Animate predictive back as slide and fade
+
+Predictive back was effectively disabled by always consuming back in the
+editor and by setting every NavHost transition to None (which only existed
+to avoid the double image from 0022). Edge swipes therefore popped in one
+frame instead of following the finger.
+
+Keep forward transitions instant to avoid the ghosting, but give the
+outgoing page a predictive pop transition that slides it in the swipe
+direction and fades it out. The editor now only intercepts back while
+there are unsaved changes, so a clean editor hands the gesture back to the
+NavHost.
+---
+ .../expensetracker/shared/ui/MainContent.kt    | 16 ++++++++++++++--
+ .../editexpense/EditRecurringExpenseScreen.kt  | 18 +++++-------------
+ 2 files changed, 19 insertions(+), 15 deletions(-)
+
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+index e2f4df4..0664bf7 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+@@ -2,6 +2,9 @@ package de.dbauer.expensetracker.shared.ui
+ 
+ import androidx.compose.animation.EnterTransition
+ import androidx.compose.animation.ExitTransition
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.slideOutHorizontally
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+@@ -47,6 +50,7 @@ import androidx.navigation.compose.composable
+ import androidx.navigation.compose.currentBackStackEntryAsState
+ import androidx.navigation.compose.rememberNavController
+ import androidx.navigation.toRoute
++import androidx.navigationevent.NavigationEvent
+ import androidx.navigationevent.NavigationEventInfo
+ import androidx.navigationevent.compose.NavigationBackHandler
+ import androidx.navigationevent.compose.rememberNavigationEventState
+@@ -101,6 +105,14 @@ import recurringexpensetracker.shared.generated.resources.upcoming_title
+ import recurringexpensetracker.shared.generated.resources.whats_new_title
+ import kotlin.time.Clock
+ 
++private fun slideAndFadeOut(swipeEdge: Int): ExitTransition =
++    slideOutHorizontally(
++        animationSpec = tween(durationMillis = 300),
++        targetOffsetX = { width ->
++            if (swipeEdge == NavigationEvent.EDGE_LEFT) width else -width
++        },
++    ) + fadeOut(animationSpec = tween(durationMillis = 300))
++
+ @OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+ fun MainContent(
+@@ -339,9 +351,9 @@ fun MainContent(
+                 enterTransition = { EnterTransition.None },
+                 exitTransition = { ExitTransition.None },
+                 popEnterTransition = { EnterTransition.None },
+-                popExitTransition = { ExitTransition.None },
++                popExitTransition = { slideAndFadeOut(NavigationEvent.EDGE_LEFT) },
+                 predictivePopEnterTransition = { EnterTransition.None },
+-                predictivePopExitTransition = { ExitTransition.None },
++                predictivePopExitTransition = { swipeEdge -> slideAndFadeOut(swipeEdge) },
+             ) {
+                 composable<HomePane> { homeBackStackEntry ->
+                     val homeRoute = homeBackStackEntry.toRoute<HomePane>()
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
+index 1ab7557..38ae236 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
+@@ -83,21 +83,13 @@ fun EditRecurringExpenseScreen(
+         rememberNavigationEventState(
+             currentInfo = NavigationEventInfo.None,
+         )
+-    // Always consume back here. Leaving it disabled on the common "no unsaved
+-    // changes" path lets the gesture fall through to the system predictive-back
+-    // animation, which slides a cached window snapshot of this editor over the
+-    // list that the NavHost has already switched to - a visible double image
+-    // ("重影"). Handling every back in-app means the pop happens in one frame.
++    // Only intercept back while there are unsaved changes. When the editor is
++    // clean, let the NavHost own the gesture so it can run the predictive
++    // slide-and-fade animation instead of popping in a single frame.
+     NavigationBackHandler(
+-        isBackEnabled = true,
++        isBackEnabled = viewModel.hasUnsavedChanges,
+         state = backState,
+-        onBackCompleted = {
+-            if (viewModel.hasUnsavedChanges) {
+-                viewModel.onBackPressedWithUnsavedChanges()
+-            } else {
+-                onDismiss()
+-            }
+-        },
++        onBackCompleted = viewModel::onBackPressedWithUnsavedChanges,
+     )
+ 
+     val scrollState = rememberScrollState()

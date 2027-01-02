@@ -442,4 +442,99 @@ class BngApiTest {
         assertEquals("昵称", (bodies[0]["name"] as JsonPrimitive).content)
         assertEquals("a@example.com", (bodies[0]["email"] as JsonPrimitive).content)
     }
+
+    @Test
+    fun signingKeyEndpointsUseFullFingerprintAndParseSignerList() = runBlocking {
+        val fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567"
+        val importBodies = mutableListOf<JsonObject>()
+        val managementBodies = mutableMapOf<String, JsonObject>()
+        val statusJson =
+            """
+            {
+              "signers": [{
+                "id": "01234567",
+                "fingerprint": "$fingerprint",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "label": "工作密钥",
+                "trusted": true,
+                "canSign": true,
+                "selected": true
+              }],
+              "signer": {
+                "id": "01234567",
+                "fingerprint": "$fingerprint",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "label": "工作密钥",
+                "trusted": true,
+                "canSign": true,
+                "selected": true
+              }
+            }
+            """.trimIndent()
+
+        FakeCore { exchange ->
+            val body = BngJson.parseToJsonElement(exchange.readBody()) as JsonObject
+            val recognized = when (exchange.requestURI.path) {
+                "/api/backup/keys/import" -> {
+                    assertEquals("POST", exchange.requestMethod)
+                    importBodies += body
+                    true
+                }
+                "/api/backup/keys/select",
+                "/api/backup/keys/label",
+                "/api/backup/keys/trust",
+                "/api/backup/keys/remove",
+                -> {
+                    assertEquals("POST", exchange.requestMethod)
+                    managementBodies[exchange.requestURI.path] = body
+                    true
+                }
+                else -> false
+            }
+            if (recognized) {
+                exchange.respond(200, statusJson)
+            } else {
+                exchange.respond(404, """{"error":"not found"}""")
+            }
+        }.use { core ->
+            val imported = core.api.importBackupKey(
+                "signer",
+                "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+                "secret-pass",
+                "工作密钥",
+            )
+            core.api.importBackupKey(
+                "signer",
+                "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+                "secret-pass",
+            )
+            core.api.selectBackupKey(fingerprint)
+            core.api.labelBackupKey(fingerprint, "工作密钥")
+            core.api.trustBackupKey(fingerprint, false)
+            core.api.removeBackupKey("signer", fingerprint)
+
+            assertEquals("工作密钥", imported.signers.single().label)
+            assertTrue(imported.signers.single().selected)
+            assertEquals(fingerprint, imported.signer?.fingerprint)
+        }
+
+        assertEquals(2, importBodies.size)
+        assertEquals("signer", (importBodies[0]["kind"] as JsonPrimitive).content)
+        assertEquals("工作密钥", (importBodies[0]["label"] as JsonPrimitive).content)
+        assertNull(importBodies[1]["label"])
+
+        val select = managementBodies.getValue("/api/backup/keys/select")
+        val label = managementBodies.getValue("/api/backup/keys/label")
+        val trust = managementBodies.getValue("/api/backup/keys/trust")
+        val remove = managementBodies.getValue("/api/backup/keys/remove")
+        assertEquals(fingerprint, (select["id"] as JsonPrimitive).content)
+        assertEquals(fingerprint, (label["id"] as JsonPrimitive).content)
+        assertEquals("工作密钥", (label["label"] as JsonPrimitive).content)
+        assertEquals(fingerprint, (trust["id"] as JsonPrimitive).content)
+        assertEquals("false", (trust["trusted"] as JsonPrimitive).content)
+        assertEquals("signer", (remove["kind"] as JsonPrimitive).content)
+        assertEquals(fingerprint, (remove["id"] as JsonPrimitive).content)
+    }
 }

@@ -60,11 +60,21 @@ void main() {
     });
     expect(dir.isPreviewable, isFalse);
     expect(
-      BngFile(name: 'a.txt', path: '/a.txt', isDir: false, size: 0).isPreviewable,
+      BngFile(
+        name: 'a.txt',
+        path: '/a.txt',
+        isDir: false,
+        size: 0,
+      ).isPreviewable,
       isTrue,
     );
     expect(
-      BngFile(name: 'a.zip', path: '/a.zip', isDir: false, size: 0).isPreviewable,
+      BngFile(
+        name: 'a.zip',
+        path: '/a.zip',
+        isDir: false,
+        size: 0,
+      ).isPreviewable,
       isFalse,
     );
   });
@@ -95,7 +105,7 @@ void main() {
           'size': 100,
           'done': 25,
           'speed': 1024.0,
-        }
+        },
       ],
       'down': 1,
       'up': 0,
@@ -130,7 +140,7 @@ void main() {
         'encrypt': true,
         'encrypt_mode': 'both',
         'folders': [
-          {'local': '/home/a', 'remote': 'a'}
+          {'local': '/home/a', 'remote': 'a'},
         ],
       },
     });
@@ -157,7 +167,7 @@ void main() {
       'running': true,
       'progress': {'file': 'a.txt', 'done': 5, 'total': 10, 'uploaded': 1},
       'recipients': [
-        {'id': 'ABCDEF12', 'name': '张三'}
+        {'id': 'ABCDEF12', 'name': '张三'},
       ],
       'signer': {'id': '11112222', 'name': '签名'},
       'passSet': true,
@@ -165,7 +175,7 @@ void main() {
     expect(b.running, isTrue);
     expect(b.progress.fileProgress, 0.5);
     expect(b.passSet, isTrue);
-    expect(b.recipients.single.label, contains('张三'));
+    expect(b.recipients.single.displayName, contains('张三'));
     expect(b.signer?.id, '11112222');
     final c = BackupConflict.fromJson({
       'local': '/a/x',
@@ -186,10 +196,22 @@ void main() {
           'md5': 'aa',
           'reclaim': 10,
           'files': [
-            {'name': 'a', 'path': '/a', 'isDir': false, 'size': 10, 'md5': 'aa'},
-            {'name': 'b', 'path': '/b', 'isDir': false, 'size': 10, 'md5': 'aa'}
-          ]
-        }
+            {
+              'name': 'a',
+              'path': '/a',
+              'isDir': false,
+              'size': 10,
+              'md5': 'aa',
+            },
+            {
+              'name': 'b',
+              'path': '/b',
+              'isDir': false,
+              'size': 10,
+              'md5': 'aa',
+            },
+          ],
+        },
       ],
       'reclaim': 10,
       'files': 2,

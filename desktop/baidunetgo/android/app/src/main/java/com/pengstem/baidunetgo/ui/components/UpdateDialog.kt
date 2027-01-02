@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import com.pengstem.baidunetgo.ApkInstaller
 import com.pengstem.baidunetgo.R
 import com.pengstem.baidunetgo.data.UpdateInfo
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -186,6 +188,8 @@ fun UpdateDialog(
                         LinearWavyProgressIndicator(
                             progress = { fraction },
                             modifier = Modifier.fillMaxWidth(),
+                            color = softProgressIndicatorColor(),
+                            trackColor = softProgressTrackColor(),
                         )
                         Text(
                             text = stringResource(

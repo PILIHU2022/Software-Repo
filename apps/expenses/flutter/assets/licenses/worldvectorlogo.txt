@@ -1,0 +1,13 @@
+WorldVectorLogo vendor icons
+============================
+
+Source: https://worldvectorlogo.com/
+SVG files: https://cdn.worldvectorlogo.com/logos/<slug>.svg
+
+The SVGs under assets/services/vendor/ are bundled only to identify subscription
+services in the icon picker. All product names, logos and trademarks are the
+property of their respective owners. Their use here does not imply endorsement
+or affiliation.
+
+The generated catalogue metadata lives in
+assets/data/worldvectorlogo_services.json.

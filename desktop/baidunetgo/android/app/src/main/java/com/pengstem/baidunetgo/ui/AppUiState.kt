@@ -13,6 +13,7 @@ import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.data.RunSnapshot
 import com.pengstem.baidunetgo.data.TransferRecord
 import com.pengstem.baidunetgo.data.UpdateInfo
+import com.pengstem.baidunetgo.goapi.BackupKey
 import com.pengstem.baidunetgo.goapi.TuneStatus
 import com.pengstem.baidunetgo.ui.dedup.DedupModel
 
@@ -263,6 +264,10 @@ data class AppUiState(
     val recipients: List<RecipientUi> = emptyList(),
     /** The signer private key, when one is set. */
     val signer: SignerUi? = null,
+    /** 导入的全部 GPG 签名密钥（含信任、可签名与当前选择状态）。 */
+    val gpgKeys: List<BackupKey> = emptyList(),
+    /** GPG 密钥子页面正在向 Go 核心刷新密钥列表。 */
+    val gpgKeysLoading: Boolean = false,
     /** Go `backupStatus.autoBlocked`：自动备份被跳过的原因（mobile / power-save），空串=不跳过。 */
     val backupAutoBlocked: String = "",
     /** 当前网络与省电状态；bootstrap、onResume 和 10 秒轮询会刷新。 */

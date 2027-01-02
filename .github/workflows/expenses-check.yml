@@ -1,0 +1,53 @@
+name: Check expenses upstream
+
+# Polls upstream RecurringExpenseTracker once a day with a 10-day gate.
+# Silent on no change; triggers the expenses Flutter build when due and moved.
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: expenses-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check upstream for expenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Resolve upstream and gate on 10-day window
+        id: decide
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source apps/expenses/app.conf
+          head="$(git ls-remote "$UPSTREAM_URL" "refs/heads/$UPSTREAM_BRANCH" | awk 'NR==1{print $1}')"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Could not resolve upstream head"; exit 1; }
+          last_built="$(jq -r --arg app expenses '.[$app] // empty' fdroid/.build-state.json 2>/dev/null || true)"
+          moved=true
+          [[ -n "$last_built" && "$head" == "$last_built" ]] && moved=false
+          due=true
+          last="$(jq -r --arg app expenses '.[$app] // empty' .watch-state.json 2>/dev/null || true)"
+          if [[ -n "$last" ]] && last_epoch="$(date -u -d "$last" +%s 2>/dev/null)"; then
+            age=$(( $(date -u +%s) - last_epoch ))
+            (( age < 10 * 86400 )) && due=false
+          fi
+          trigger=false
+          [[ "$moved" == "true" && "$due" == "true" ]] && trigger=true
+          echo "moved=$moved due=$due trigger=$trigger head=$head last_built=${last_built:-none}"
+          echo "trigger=$trigger" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch expenses Flutter build
+        if: steps.decide.outputs.trigger == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run expenses.yml --ref main

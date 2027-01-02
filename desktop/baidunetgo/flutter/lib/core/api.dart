@@ -196,10 +196,8 @@ class ApiClient {
   Future<void> setNetworkState({
     required bool metered,
     required bool powerSave,
-  }) async => post(
-    '/api/network',
-    body: {'metered': metered, 'powerSave': powerSave},
-  );
+  }) async =>
+      post('/api/network', body: {'metered': metered, 'powerSave': powerSave});
 
   Future<List<BngFile>> list(
     String dir, {
@@ -436,16 +434,19 @@ class ApiClient {
       BackupStatus.fromJson(asMap(await post('/api/backup/pause')));
   Future<BackupStatus> resumeBackup() async =>
       BackupStatus.fromJson(asMap(await post('/api/backup/resume')));
+
   /// 只暂停某一个文件（整个备份还在跑，其他文件照常传）。
   Future<BackupStatus> pauseBackupFile(String remote) async =>
       BackupStatus.fromJson(
         asMap(await post('/api/backup/file/pause', body: {'remote': remote})),
       );
+
   /// 让被单独暂停的那个文件接着传。
   Future<BackupStatus> resumeBackupFile(String remote) async =>
       BackupStatus.fromJson(
         asMap(await post('/api/backup/file/resume', body: {'remote': remote})),
       );
+
   /// 取消某一个文件的上传（不影响其他文件，也不会中断整个备份）。
   Future<BackupStatus> cancelBackupFile(String remote) async =>
       BackupStatus.fromJson(
@@ -464,14 +465,42 @@ class ApiClient {
     String kind,
     String data, {
     String passphrase = '',
+    String? label,
   }) async => BackupStatus.fromJson(
     asMap(
       await post(
         '/api/backup/keys/import',
-        body: {'kind': kind, 'data': data, 'passphrase': passphrase},
+        body: {
+          'kind': kind,
+          'data': data,
+          'passphrase': passphrase,
+          if (label != null && label.trim().isNotEmpty) 'label': label.trim(),
+        },
       ),
     ),
   );
+  Future<BackupStatus> selectBackupKey(String id) async =>
+      BackupStatus.fromJson(
+        asMap(await post('/api/backup/keys/select', body: {'id': id})),
+      );
+  Future<BackupStatus> labelBackupKey(String id, String label) async =>
+      BackupStatus.fromJson(
+        asMap(
+          await post(
+            '/api/backup/keys/label',
+            body: {'id': id, 'label': label},
+          ),
+        ),
+      );
+  Future<BackupStatus> trustBackupKey(String id, bool trusted) async =>
+      BackupStatus.fromJson(
+        asMap(
+          await post(
+            '/api/backup/keys/trust',
+            body: {'id': id, 'trusted': trusted},
+          ),
+        ),
+      );
   Future<BackupStatus> removeBackupKey(String kind, String id) async =>
       BackupStatus.fromJson(
         asMap(

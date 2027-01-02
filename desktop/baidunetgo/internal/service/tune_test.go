@@ -629,6 +629,16 @@ func TestManualProbeKeepsTheAutoChoice(t *testing.T) {
 				t.Errorf("measured counts not applied: config %+v, recommendation %+v", st.Config, recommended)
 			}
 
+			// The service clears running before finishTune saves the result, so
+			// wait for the save itself instead of racing it.
+			deadline := time.Now().Add(15 * time.Second)
+			for LoadSettings(s.cfg.DataDir).Tune == nil {
+				if time.Now().After(deadline) {
+					saved := LoadSettings(s.cfg.DataDir)
+					t.Fatalf("settings.json has no tune record: %+v", saved.Tune)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 			saved := LoadSettings(s.cfg.DataDir)
 			if tc.wantAutoTuneKey {
 				if saved.AutoTune == nil || *saved.AutoTune != tc.wantAutoTune {

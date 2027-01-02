@@ -293,7 +293,10 @@ class AppStore extends ChangeNotifier {
   void _startNetworkPolling() {
     if (!PlatformBridge.isAndroid) return;
     _networkTimer?.cancel();
-    _networkTimer = Timer.periodic(networkPollInterval, (_) => refreshNetwork());
+    _networkTimer = Timer.periodic(
+      networkPollInterval,
+      (_) => refreshNetwork(),
+    );
   }
 
   // --- 后台备份宿主（Android WorkManager / 前台服务） -----------------
@@ -946,11 +949,7 @@ class AppStore extends ChangeNotifier {
   /// 把编辑后的文本覆盖回网盘原文件。临时文件保持与远端完全相同的文件名，
   /// 这样 Go 的 `conflict=replace` 才能找到同名旧文件并先移入回收站。
   /// 成功返回 true 并刷新当前目录；失败/超时返回 false（调用方保留草稿）。
-  Future<bool> saveTextFile(
-    String path,
-    String name,
-    String content,
-  ) async {
+  Future<bool> saveTextFile(String path, String name, String content) async {
     // 保留远端文件名的原始字符（不 trim / 不替换），Go 的 replace
     // 依赖完全同名的旧文件才能先移入回收站。
     if (name.isEmpty ||
@@ -978,11 +977,7 @@ class AppStore extends ChangeNotifier {
       await local.writeAsString(content, flush: true);
       // Go 的 AddUploads 在后台协程里入队，/api/upload 的即时响应不一定
       // 已经包含新任务；_awaitUploadTask 会轮询等待它出现。
-      await api.upload(
-        [local.path],
-        parent,
-        conflict: 'replace',
-      );
+      await api.upload([local.path], parent, conflict: 'replace');
       final outcome = await _awaitUploadTask(api, local.path);
       if (outcome == null) {
         // 超时后 Go 可能仍在读取临时文件，留给后续清理而不是立刻删除。
@@ -1370,11 +1365,36 @@ class AppStore extends ChangeNotifier {
     String kind,
     String data, {
     String passphrase = '',
+    String? label,
   }) async {
     await run(() async {
-      backup = await api.importBackupKey(kind, data, passphrase: passphrase);
+      backup = await api.importBackupKey(
+        kind,
+        data,
+        passphrase: passphrase,
+        label: label,
+      );
       _syncConflictRequestFromBackup();
     }, success: kind == 'signer' ? '已导入签名密钥' : '已导入收件人公钥');
+  }
+
+  Future<void> selectBackupSigner(String fingerprint) async {
+    await run(() async {
+      backup = await api.selectBackupKey(fingerprint);
+    }, success: '已切换签名密钥');
+  }
+
+  Future<void> labelBackupKey(String fingerprint, String label) async {
+    final nextLabel = label.trim();
+    await run(() async {
+      backup = await api.labelBackupKey(fingerprint, nextLabel);
+    }, success: nextLabel.isEmpty ? '已恢复密钥自带名称' : '已更新密钥名称');
+  }
+
+  Future<void> setBackupKeyTrusted(String fingerprint, bool trusted) async {
+    await run(() async {
+      backup = await api.trustBackupKey(fingerprint, trusted);
+    }, success: trusted ? '已恢复信任' : '已标记为不信任');
   }
 
   Future<void> removeBackupKey(String kind, String id) async {
@@ -1900,9 +1920,7 @@ class AppStore extends ChangeNotifier {
     final selfCopies = cut
         ? const <String>[]
         : paths.where((p) => parentOf(p) == to).toList();
-    final others = cut
-        ? paths
-        : paths.where((p) => parentOf(p) != to).toList();
+    final others = cut ? paths : paths.where((p) => parentOf(p) != to).toList();
     final resolved = await _resolveConflicts(
       to,
       others.map((p) => p.split('/').last).toList(),
@@ -1912,9 +1930,7 @@ class AppStore extends ChangeNotifier {
         ? resolved.conflicts.toSet()
         : const <String>{};
     final toMove = cut
-        ? paths
-            .where((p) => !skipped.contains(p.split('/').last))
-            .toList()
+        ? paths.where((p) => !skipped.contains(p.split('/').last)).toList()
         : paths;
     if (cut && toMove.isEmpty) return;
     await run(() async {
@@ -1928,8 +1944,9 @@ class AppStore extends ChangeNotifier {
         if (clipboardCut == originalCut &&
             listEquals(clipboardPaths, originalClipboard)) {
           final moved = toMove.toSet();
-          final remaining =
-              clipboardPaths.where((p) => !moved.contains(p)).toList();
+          final remaining = clipboardPaths
+              .where((p) => !moved.contains(p))
+              .toList();
           if (remaining.isEmpty) {
             clipboardPaths = const [];
             clipboardCut = false;

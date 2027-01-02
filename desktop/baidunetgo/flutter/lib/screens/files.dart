@@ -1500,8 +1500,7 @@ class _FilesScreenState extends State<FilesScreen> {
       return const BngLoading(label: '正在读取目录…');
     }
     final allFiles = store.visibleFiles;
-    final filterActive =
-        store.searchQuery.isNotEmpty && _searchType != 'all';
+    final filterActive = store.searchQuery.isNotEmpty && _searchType != 'all';
     final files = filterActive
         ? filterFilesBySearchType(allFiles, _searchType)
         : allFiles;
@@ -1659,8 +1658,7 @@ class _FilesScreenState extends State<FilesScreen> {
                           onLongPress: () => _showDetails(files[i]),
                           child: FileRow(
                             file: files[i],
-                            selected:
-                                store.selection.contains(files[i].path),
+                            selected: store.selection.contains(files[i].path),
                             store: store,
                             selectionMode:
                                 _selectionMode || store.selection.isNotEmpty,
@@ -1762,7 +1760,10 @@ class _SearchTypeChip extends StatelessWidget {
               borderRadius: BorderRadius.circular(BngSpace.radiusPill),
               onTap: onTap,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 child: Text(
                   label,
                   maxLines: 1,
@@ -1990,7 +1991,11 @@ class _DetailsDialog extends StatelessWidget {
                   const SizedBox(height: BngSpace.sm),
                   Row(
                     children: [
-                      Icon(Icons.info_outline_rounded, size: 15, color: c.muted),
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 15,
+                        color: c.muted,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -2001,6 +2006,7 @@ class _DetailsDialog extends StatelessWidget {
                     ],
                   ),
                 ],
+                const SizedBox(height: BngSpace.md),
                 const SizedBox(height: BngSpace.lg),
                 Wrap(spacing: 8, runSpacing: 8, children: actions),
               ],
@@ -2093,26 +2099,32 @@ class _UploadStrip extends StatelessWidget {
   final String dir;
 
   List<TransferTask> tasks() => store.transfers.tasks
-      .where((t) =>
-          t.kind == 'upload' &&
-          t.isPending &&
-          (dir == '/' || t.remote.startsWith('$dir/')))
+      .where(
+        (t) =>
+            t.kind == 'upload' &&
+            t.isPending &&
+            (dir == '/' || t.remote.startsWith('$dir/')),
+      )
       .toList();
 
   @override
   Widget build(BuildContext context) {
     final list = tasks();
     if (list.isEmpty) return const SizedBox.shrink();
-    final speed =
-        list.where((t) => t.isActive).fold<double>(0, (a, t) => a + t.speed);
+    final speed = list
+        .where((t) => t.isActive)
+        .fold<double>(0, (a, t) => a + t.speed);
     final shown = list.take(3).toList();
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-          BngSpace.md, 0, BngSpace.md, BngSpace.xs),
+        BngSpace.md,
+        0,
+        BngSpace.md,
+        BngSpace.xs,
+      ),
       child: BngCard(
         onTap: () => store.selectTab(1),
-        padding: const EdgeInsets.fromLTRB(
-            BngSpace.md, 10, BngSpace.md, 10),
+        padding: const EdgeInsets.fromLTRB(BngSpace.md, 10, BngSpace.md, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2125,8 +2137,10 @@ class _UploadStrip extends StatelessWidget {
                     '正在上传 ${list.length} 个文件',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: BngType.small
-                        .copyWith(color: c.text, fontWeight: FontWeight.w600),
+                    style: BngType.small.copyWith(
+                      color: c.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),

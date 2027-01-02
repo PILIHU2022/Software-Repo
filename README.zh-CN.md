@@ -16,7 +16,7 @@
 应用数据备份工具（支持 Root / Shizuku / Dhizuku 三种特权来源，GPL-3.0-or-later，
 图标来自 Android-DataBackup），其 CI（[.github/workflows/dataark.yml](.github/workflows/dataark.yml)）
 默认**永久休眠**：2 月 30 日的 cron、不可达的分支过滤、再加 `if: false` 三重保险，
-不会自动或手动触发。BaiduNetGo 由 Go 无头核心 + Flutter Linux 桌面 + MyGo Windows
+不会自动或手动触发。BaiduNetGo 由 Go 无头核心 + Flutter Linux / Windows
 桌面 + Kotlin/Compose Android 组成（GPL-3.0），不再从 `pengstem/baidunetgo` 上游拉取
 代码或重放补丁；其 Linux/Windows 桌面包与 Android APK 发布为带 tag 的 GitHub Release
 并附更新 feed，Android 同时发布到 F-Droid。Bitwarden 只在这里构建，**不属于** Android / F-Droid 应用，构建浏览器
@@ -37,11 +37,11 @@
    tailscale `release-branch/1.106` 与 bitwarden/clients `main`；
 2. **构建与发布自动化** —— CI 拉取上游当前 `main`，应用补丁队列，改写版本号，
    构建签名 APK，并更新签名后的 F-Droid 仓库；`baidunetgo.yml` 直接从
-   `desktop/baidunetgo/` 的完整源码构建 Flutter Linux 桌面包、MyGo Windows 桌面包与
+   `desktop/baidunetgo/` 的完整源码构建 Flutter Linux 与 Windows 桌面包及
    Kotlin Android APK，发布带 tag 的 Release 并提交桌面/Android 更新 feed；`bitwarden.yml` 构建浏览器插件
    和 Windows、Linux、macOS 桌面客户端。
 3. **完整源码项目** —— `dataark/`（原创 Kotlin/Compose 备份应用）与
-   `desktop/baidunetgo/`（Go 无头核心 + Flutter Linux 桌面 + MyGo Windows 桌面 +
+   `desktop/baidunetgo/`（Go 无头核心 + Flutter Linux / Windows 桌面 +
    Kotlin/Compose Android），不经过上游拉取或补丁队列。
 
 对走补丁队列的应用，每次构建都把补丁重新应用到最新的上游提交上，因此上游的修复
@@ -58,13 +58,13 @@
 | BasicSync | [chenxiaolong/BasicSync](https://github.com/chenxiaolong/BasicSync)（`master`） | `73e4b6f` | 4 | `3.31-patchwork`（26012808，arm64-v8a） |
 | Gadgetbridge | [Freeyourgadget/Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（`master`） | `7ecb66f` | 9 | `2026.12.0-patchwork`（25822，arm64-v8a） |
 | Tailscale | [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android)（`release-branch/1.106`） | `bf0e20f` | 4 | `1.106.8-t0b1472be1-gb3a643b92`（299795372，arm64-v8a） |
-| BaiduNetGo（桌面） | *仓库内* —— 源码在 [`desktop/baidunetgo/`](desktop/baidunetgo/)（无上游；GPL-3.0；Go 核心 + Flutter Linux / MyGo Windows） | — | — | `0.16.1` / REVISION `17` —— 桌面版本 `0.16.1.17`；Linux 桌面（Flutter）与 Windows 桌面（MyGo） |
+| BaiduNetGo（桌面） | *仓库内* —— 源码在 [`desktop/baidunetgo/`](desktop/baidunetgo/)（无上游；GPL-3.0；Go 核心 + Flutter Linux / Windows） | — | — | `0.16.1` / REVISION `17` —— 桌面版本 `0.16.1.17`；Linux 与 Windows 桌面（均为 Flutter） |
 | BaiduNetGo（Android） | *仓库内* —— 同一源码树，Kotlin/Compose 界面（`com.pengstem.baidunetgo`；Flutter Android 保留作对等参照） | — | — | `0.16.1` / REVISION `17` —— 初始 `versionCode` 161170001，`versionName` `0.16.1.17.<seq>`；Kotlin APK（已接入 Go 核心；真机已验证读取与主要写入类操作，完整备份运行 / 转存 / 离线下载 / 应用内更新尚未 live 验证） |
 | Bitwarden | [bitwarden/clients](https://github.com/bitwarden/clients)（`main`） | *首次 CI 构建* | 2 | workflow artifact —— Chrome/Firefox/Edge、Linux/Windows/macOS |
 
 Android 应用发布在 F-Droid（包括 BaiduNetGo 的 Kotlin/Compose Android 客户端）。
 **BaiduNetGo 桌面版与 Bitwarden 不发布到 F-Droid**：BaiduNetGo 桌面版由完整源码构建，
-以 Linux `.tar.gz`（Flutter）与 Windows 便携 zip / NSIS 安装包（MyGo）发布到带 tag 的
+以 Linux `.tar.gz`（Flutter）与 Windows 便携 zip（Flutter）发布到带 tag 的
 GitHub Release `baidunetgo-desktop-<version>-<short_sha>`（不标 `latest`），并保留
 `baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>` artifact。每次构建还会提交桌面更新 feed
 `desktop/baidunetgo/update.json`（地址
@@ -85,6 +85,18 @@ Linux job 还会在 headless Weston 下启动打包后的程序做冒烟测试�
 （时长表格从 0 递增、星期进度条与柱图从 0 生长；新增独立的「分析」设置分类和本地
 历史说明）；主界面与应用详情的 Canvas 图表也改为从基线生长；用 Compose `Canvas`
 图表替换 Vico；缓存已栅格化的应用图标；启动时不再有主线程阻塞工作。
+
+**RecurringExpenseTracker（Expenses）** —— **已迁移为仓库内完整 Flutter 源码
+[`apps/expenses/flutter/`](apps/expenses/flutter/)**（Material 3 Expressive +
+仿 Tilla 设计：品牌色磁贴卡片、来自 Tilla 的 593 个品牌图标目录、月历、统计分析图表、
+归档、设置中心、本地提醒通知与桌面小组件）。CI 通过
+`.github/workflows/expenses.yml` 和 `apps/expenses/flutter/scripts/build_android.sh`
+构建签名，保持包名 `de.dbauer.expensetracker` 不变，原地升级旧版 `recurring-expenses`
+SQLite 数据库（官方 v13 / patchwork v14 → v15），并兼容官方 `.rexp` ZIP 备份格式。
+上游轮询在 `expenses-check.yml` 中独立执行。`apps/expenses/patches/` 下的 Compose 补丁
+队列保留作历史参考，不再在 CI 中重放。
+
+*以下为 Flutter 迁移前的 Compose 补丁队列历史描述：*
 
 **RecurringExpenseTracker（Expenses）** —— Tilla 风格界面（服务品牌色磁贴、内置
 92 个服务图标目录、编辑页图标选择器、按名称推荐图标）、普通 `LazyColumn` 列表、
@@ -183,24 +195,25 @@ Release APK 由本仓库签名而不是上游：`PATCHWORK_SIGN_*` 交给队列�
   三个变量在上游构建里都不存在，因此不影响上游行为。
 
 **BaiduNetGo（桌面，不进 F-Droid）** —— 基于 pengstem 的百度网盘客户端做的完整源码
-项目，Linux 桌面用 **Flutter**、Windows 桌面用 **MyGo**，Go 为无头核心
+项目，Linux 与 Windows 桌面统一用 **Flutter** 渲染界面（宽屏多栏桌面布局），Go 为无头核心
 （`internal/service` + `internal/webapi`：本机 HTTP/JSON + SSE），协议层基于 baidupcs
-（`internal/baidu`）。源码 —— Go 核心、Flutter 界面、MyGo 应用（`app/`、`main.go`、
-`mygo.json`、`resources/`）、Kotlin/Compose Android 客户端、构建工具、`VERSION`/`REVISION`、
-`update.json` —— 都在 `desktop/baidunetgo/`；不再有上游拉取、补丁队列或预置源码树。
+（`internal/baidu`）。源码 —— Go 核心、Flutter 界面（`flutter/`，含桌面与 Android 对等参照）、
+Kotlin/Compose Android 客户端（`android/`）、构建工具、`VERSION`/`REVISION`、
+`update.json` —— 都在 `desktop/baidunetgo/`；不再有上游拉取、补丁队列或预置源码树，原 MyGo
+界面（`app/`、`main.go`、`mygo.json`）已删除。
 GPL-3.0 源码直接构建：Linux 由 `scripts/build-baidunetgo-flutter.sh --linux-only`
-交叉编译 Go 核心为 `libbngcore.so`，运行 `flutter build linux`，打包为
+编译 Go 核心为 `libbngcore.so`，运行 `flutter build linux`，打包为
 `BaiduNetGo-<version>-linux-amd64.tar.gz`；Windows 由
-`scripts/build-baidunetgo-mygo.sh --installer` 生成便携 zip 与 NSIS 安装包。Linux 包、
+`scripts/build-baidunetgo-flutter.sh --windows-only` 在 Windows 构建机上编译 `bngcore.dll`
+并运行 `flutter build windows`，生成便携包
+`BaiduNetGo-<version>-windows-amd64.zip`。Linux 包、
 Windows 包和 `build-info.txt` 上传为 `baidunetgo-linux-<sha>` /
 `baidunetgo-windows-<sha>` artifact，并附加到带 tag 的 Release
 `baidunetgo-desktop-<version>-<short_sha>`（不标 `latest`）；每次构建还提交
-`desktop/baidunetgo/update.json`：Linux Flutter 端在「设置 → 更新」里读取它
+`desktop/baidunetgo/update.json`：两端 Flutter 桌面都在「设置 → 更新」里读取它
 （<https://raw.githubusercontent.com/PILIHU2022/Software-Repo/main/desktop/baidunetgo/update.json>，
-构建时内置为默认 feed，可在设置中覆盖），Go 核心 API 也提供它。Windows MyGo 端改用
-MyGo 自带的签名 updater；当前 `mygo.json` 不配置 `updates`（指向上游会引导安装上游
-签名版本），因此 Windows 的「检查更新…」不可用，更新需从 Release 或本 feed 的
-`windows-amd64` 地址手动下载。桌面版本为 `VERSION.REVISION`（`0.16.1.17`），
+构建时内置为默认 feed，可在设置中覆盖），Go 核心 API 也提供它。Linux 支持写入可写目录就地更新；
+Windows 下载 zip 后由用户解压覆盖安装目录。桌面版本为 `VERSION.REVISION`（`0.16.1.17`），
 feed 列出 `linux-amd64` 与 `windows-amd64`。
 
 **BaiduNetGo（Android）** —— 同一完整源码树的 Kotlin/Compose 客户端（包名
@@ -209,7 +222,7 @@ feed 列出 `linux-amd64` 与 `windows-amd64`。
 再用本机 HTTP/JSON + SSE 与它通信，所以 Linux、Windows 与 Android 共用同一份实现。
 设置、备份、文件、传输、查重、分享与登录均走 Go 核心；遗留的 `:core`、BouncyCastle、
 `material-icons-extended` 与 `material-icons-core` 已删除。Android 客户端界面图标为
-61 个 Mage Icons（Apache-2.0，https://mageicons.com/）资源 drawable，位于
+61 个 Mage Icons（另含 1 个由 Search 镜圈加横线派生的缩小图标 ZoomOut；Apache-2.0，https://mageicons.com/）资源 drawable，位于
 `android/app/src/main/res/drawable/mage_*.xml`、经 `ui/icons/MageIcons.kt` 引用；
 许可证与逐图标来源在 `android/app/src/main/assets/licenses/mage-icons/`。
 Flutter Android 源码保留作功能对等参照，CI 不再构建。Flutter 参照与 Kotlin 客户端的目标功能一致：
@@ -330,11 +343,11 @@ Tailscale 采用拆分的两个工作流：`tailscale-check.yml` 负责每日 cr
 构建/发布交给 `app-build.yml`。
 
 `baidunetgo.yml` 直接从 `desktop/baidunetgo/` 的完整源码树构建 BaiduNetGo：触及
-`desktop/baidunetgo/**`、Flutter/MyGo/Kotlin 构建脚本、feed 脚本或工作流文件的 push
+`desktop/baidunetgo/**`、Flutter/Kotlin 构建脚本、feed 脚本或工作流文件的 push
 立即构建，手动 `workflow_dispatch` 也总是构建；没有上游拉取、补丁重放、10 天窗口或回退。
 `test` 任务运行版本/feed 回归脚本以及 `go vet`/`go test`/`go build ./...`、`flutter test`
-与 Kotlin 单元测试；`desktop` 任务构建 Linux 桌面包（`build-baidunetgo-flutter.sh
---linux-only`）与 Windows 桌面包（`build-baidunetgo-mygo.sh --installer`），上传
+与 Kotlin 单元测试；桌面任务构建 Linux 桌面包（`build-baidunetgo-flutter.sh
+--linux-only`）与 Windows 桌面包（`build-baidunetgo-flutter.sh --windows-only`），上传
 `baidunetgo-linux-<sha>` / `baidunetgo-windows-<sha>` artifact，发布到带 tag 的 Release
 `baidunetgo-desktop-<version>-<short_sha>`（不标 `latest`），并提交
 `desktop/baidunetgo/update.json`（feed 地址
@@ -421,8 +434,8 @@ versionCode = (now / 60 * 10) + PATCHWORK_REVISION
 运行时只编一次。
 
 **BaiduNetGo** 的版本保存在完整源码树中：`desktop/baidunetgo/VERSION`
-（`MAJOR.MINOR.PATCH`）与 `REVISION`，两者手工递增。桌面（Linux Flutter、Windows
-MyGo）使用 4 段版本 `VERSION.REVISION`（`0.16.1.17`）；Android（Kotlin，Flutter
+（`MAJOR.MINOR.PATCH`）与 `REVISION`，两者手工递增。桌面（Linux 与 Windows
+Flutter）使用 4 段版本 `VERSION.REVISION`（`0.16.1.17`）；Android（Kotlin，Flutter
 Android 对等构建同公式）计算：
 
 ```
@@ -458,15 +471,14 @@ applicationId 仍为 `com.pengstem.baidunetgo`；不再构建 Arch。
 │   ├── basicsync/{app.conf,patches/}    # 0001..0004，VERSION_STYLE=pinned
 │   └── tailscale/{app.conf,patches/}    # 0001..0003，VERSION_STYLE=tailscale
 ├── desktop/
-│   ├── baidunetgo/            # 完整源码：Go 核心 + Flutter（Linux/Android 对等）+ MyGo Windows + Kotlin Android、VERSION/REVISION、update.json
+│   ├── baidunetgo/            # 完整源码：Go 核心 + Flutter 桌面（Linux/Windows）与 Android 对等参照 + Kotlin Android、VERSION/REVISION、update.json
 │   └── .build-state.json                # 上次成功构建的上游提交
 ├── .watch-state.json          # 每个 app 的上次 10 天窗口
 ├── scripts/
 │   ├── build-app.sh           # 拉上游、打补丁、改版本、构建、校验
 │   ├── baidunetgo-feed.py     # 生成更新 feed（update.json）
 │   ├── baidunetgo-android-feed.py # 生成 Android 更新 feed
-│   ├── build-baidunetgo-flutter.sh # 构建 Flutter Linux 桌面 bundle（Android 对等模式仅本地检查）
-│   ├── build-baidunetgo-mygo.sh # 构建 Windows MyGo 桌面包
+│   ├── build-baidunetgo-flutter.sh # 构建 Flutter Linux/Windows 桌面包（Android 对等模式仅本地检查）
 │   ├── build-baidunetgo-kotlin.sh # 构建 Go 核心 + Kotlin Android APK 并签名
 │   ├── check-upstream.sh      # 上游 SHA 差异 -> CI 矩阵
 │   ├── publish-fdroid.sh      # 发布 APK 并签名索引
@@ -497,14 +509,12 @@ Tailscale 还需要 Go 1.27.x 和 Android NDK（上游钉住 23.1.7779620，CI �
 
 BaiduNetGo 由完整源码构建：Go（版本见 `desktop/baidunetgo/go.mod`）。Linux 桌面用
 Flutter，需要 GTK 3/clang/cmake/ninja/pkg-config 构建包（工作流安装 `clang cmake
-ninja-build pkg-config libgtk-3-dev liblzma-dev`）；Windows 桌面用 MyGo，需要 `zip`，
-`--installer` 还需要 NSIS（`makensis`）；Android APK 需要 Android SDK/NDK 与 JDK 21。
+ninja-build pkg-config libgtk-3-dev liblzma-dev`）；Windows 桌面在 Windows 构建机上用 Flutter
+与 Visual Studio C++ 工具链构建，打包需要 `zip`（或 PowerShell `Compress-Archive`）；Android APK 需要 Android SDK/NDK 与 JDK 21。
 
-两个桌面构建脚本都接受 `BNG_DESKTOP_FEED_URL` 以内置默认更新 feed；MyGo 脚本会把
-`-X ...defaultFeed=<url>` 追加到 `MYGO_LDFLAGS`，并在构建后 grep 校验 Windows/Linux
-二进制，CI 另对 Windows 可执行文件做独立 grep 校验。桌面构建会拒绝不高于 `0.10.0.97`
-的版本。内置 feed 由 Flutter Linux 端经 Go 核心 API 读取；Windows MyGo 界面使用
-MyGo 自带 updater（当前未配置，见上文）。
+两端桌面构建（`build-baidunetgo-flutter.sh` 的 Linux/Windows 目标）都接受 `BNG_DESKTOP_FEED_URL`
+以内置默认更新 feed（写入 `libbngcore.so` / `bngcore.dll` 并 grep 校验）。桌面构建会拒绝
+不高于 `0.10.0.97` 的版本。内置 feed 由两端 Flutter 桌面经 Go 核心 API 读取。
 
 BasicSync 在纯 Gradle 应用里工具链最特殊：Android SDK 包
 `build-tools;37.0.0`、`platforms;android-37.0`、`ndk;30.0.16248370`（
@@ -542,10 +552,10 @@ export GRADLE_USER_HOME=/home/Spark/Projects/GitHub_APPS/.toolchain/gradle-home
 ./scripts/sync-patches.sh --check            # 对比作者仓库与补丁队列
 ./scripts/test-publish-fdroid.sh dist/RecurringExpenseTracker-0.21.4-patchwork.apk
 
-# BaiduNetGo：Linux 桌面（Flutter）、Windows 桌面（MyGo）、Android（Kotlin，同时构建
-# Go 核心）。--version-only 只打印版本号。
+# BaiduNetGo：Linux 桌面（Flutter）、Windows 桌面（Flutter，在 Windows 上运行）、
+# Android（Kotlin，同时构建 Go 核心）。--version-only 只打印版本号。
 ./scripts/build-baidunetgo-flutter.sh --linux-only
-./scripts/build-baidunetgo-mygo.sh --installer
+./scripts/build-baidunetgo-flutter.sh --windows-only
 ./scripts/build-baidunetgo-kotlin.sh --out dist/baidunetgo-kotlin-android
 ./scripts/build-baidunetgo-kotlin.sh --version-only
 # 仅本地对等检查：Flutter 构建脚本的默认模式仍会构建 Flutter Android APK，CI 不构建。
@@ -561,9 +571,8 @@ export GRADLE_USER_HOME=/home/Spark/Projects/GitHub_APPS/.toolchain/gradle-home
 把 `build-info.txt` 写到 `--out` 目录：`source_commit`、`update_feed`、
 `version_source`、`revision`、`version_base`、`build_seq`、`version_code`、
 `version_name`、`version`、`built_at`、`sha256`，以及产物字段（Android 为
-`apk`/`apk_size`，Linux 为 `linux_archive`/`linux_archive_size`）；Android 还记录
-`signer_sha256`。Windows MyGo 构建写出自己的 `build-info.txt`（`kind=go-desktop-mygo`
-与 `file=...` 行）。构建缓存（`.cache/`）和产物（`dist/`）都已 gitignore。
+`apk`/`apk_size`，Linux 为 `linux_archive`/`linux_archive_size`，Windows 为 `windows_archive`/`windows_archive_size`）；Android 还记录
+`signer_sha256`。构建缓存（`.cache/`）和产物（`dist/`）都已 gitignore。
 
 如果本地 GitHub HTTPS 拉取卡住（例如代理损坏），只对那一次运行改用 SSH，不要改
 脚本：

@@ -1,0 +1,702 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patchwork <patchwork@localhost>
+Date: Sat, 2 Jan 2027 08:58:22 +0800
+Subject: [PATCH] android: speed up cold start and improve quick tile
+
+Move blocking Libtailscale VPN requests off the main thread and cache
+EncryptedSharedPreferences so startup no longer waits on the unbuffered
+Go channels or repeatedly initializes the Keystore.
+
+Track the quick settings tile as disconnected, connecting, or connected.
+A tap now immediately shows Connecting, and STATE_ACTIVE is used only
+after the backend is running and the TUN is active.
+---
+ .../src/main/java/com/tailscale/ipn/App.kt    |  28 +--
+ .../main/java/com/tailscale/ipn/IPNService.kt |  41 +++-
+ .../com/tailscale/ipn/QuickToggleService.java | 158 +++++++++++-----
+ .../com/tailscale/ipn/TileStateTracker.java   |  88 +++++++++
+ android/src/main/res/values/strings.xml       |   1 +
+ .../com/tailscale/ipn/TileStateTrackerTest.kt | 177 ++++++++++++++++++
+ 6 files changed, 431 insertions(+), 62 deletions(-)
+ create mode 100644 android/src/main/java/com/tailscale/ipn/TileStateTracker.java
+ create mode 100644 android/src/test/kotlin/com/tailscale/ipn/TileStateTrackerTest.kt
+
+diff --git a/android/src/main/java/com/tailscale/ipn/App.kt b/android/src/main/java/com/tailscale/ipn/App.kt
+index fb6ef2bf..dde982ea 100644
+--- a/android/src/main/java/com/tailscale/ipn/App.kt
++++ b/android/src/main/java/com/tailscale/ipn/App.kt
+@@ -61,6 +61,18 @@ import libtailscale.Libtailscale
+ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
+   val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+ 
++  private val encryptedPrefsInstance: SharedPreferences by
++      lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
++        val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
++        EncryptedSharedPreferences.create(
++            this,
++            "secret_shared_prefs",
++            key,
++            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
++            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
++        )
++      }
++
+   companion object {
+     const val FILE_CHANNEL_ID = "tailscale-files"
+     const val KEY_EXPIRY_CHANNEL_ID = "tailscale-key-expiry"
+@@ -211,7 +223,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
+               }
+               val vpnRunning = state == Ipn.State.Starting || state == Ipn.State.Running
+               updateConnStatus(ableToStartVPN)
+-              QuickToggleService.setVPNRunning(vpnRunning)
++              QuickToggleService.setBackendState(state)
+               // Update notification status when VPN is running
+               if (vpnRunning) {
+                 notifyStatus(
+@@ -302,16 +314,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
+   }
+ 
+   @Throws(IOException::class, GeneralSecurityException::class)
+-  fun getEncryptedPrefs(): SharedPreferences {
+-    val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+-    return EncryptedSharedPreferences.create(
+-        this,
+-        "secret_shared_prefs",
+-        key,
+-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+-    )
+-  }
++  fun getEncryptedPrefs(): SharedPreferences = encryptedPrefsInstance
+ 
+   fun getStoredDirectoryUri(): Uri? {
+     val uriString = getEncryptedPrefs().getString(PREF_KEY_SAF_URI, null)
+@@ -645,6 +648,7 @@ open class UninitializedApp : Application() {
+         )
+     try {
+       pendingIntent.send()
++      QuickToggleService.onVpnStartRequested()
+     } catch (foregroundServiceStartException: IllegalStateException) {
+       TSLog.e(
+           TAG,
+@@ -661,6 +665,7 @@ open class UninitializedApp : Application() {
+     val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_STOP_VPN }
+     try {
+       startService(intent)
++      QuickToggleService.onVpnStopRequested()
+     } catch (illegalStateException: IllegalStateException) {
+       TSLog.e(TAG, "stopVPN hit IllegalStateException in startService(): $illegalStateException")
+     } catch (e: Exception) {
+@@ -673,6 +678,7 @@ open class UninitializedApp : Application() {
+         Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_RESTART_VPN }
+     try {
+       startService(intent)
++      QuickToggleService.onVpnStartRequested()
+     } catch (illegalStateException: IllegalStateException) {
+       TSLog.e(TAG, "restartVPN hit IllegalStateException in startService(): $illegalStateException")
+     } catch (e: Exception) {
+diff --git a/android/src/main/java/com/tailscale/ipn/IPNService.kt b/android/src/main/java/com/tailscale/ipn/IPNService.kt
+index adb7b1fc..10201113 100644
+--- a/android/src/main/java/com/tailscale/ipn/IPNService.kt
++++ b/android/src/main/java/com/tailscale/ipn/IPNService.kt
+@@ -14,6 +14,8 @@ import com.tailscale.ipn.ui.model.Ipn
+ import com.tailscale.ipn.ui.notifier.Notifier
+ import com.tailscale.ipn.util.TSLog
+ import java.util.UUID
++import java.util.concurrent.Executors
++import java.util.concurrent.atomic.AtomicLong
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.flow.first
+@@ -25,7 +27,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+   private val randomID: String = UUID.randomUUID().toString()
+   private lateinit var app: App
+   val scope = CoroutineScope(Dispatchers.IO)
+-  private var closed = false
++  private val generation = serviceGeneration.incrementAndGet()
++  @Volatile private var closed = false
+ 
+   override fun id(): String {
+     return randomID
+@@ -33,6 +36,9 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+ 
+   override fun updateVpnStatus(status: Boolean) {
+     app.getAppScopedViewModel().setVpnActive(status)
++    if (status || activeGeneration.get() == generation) {
++      QuickToggleService.setVpnActive(status)
++    }
+   }
+ 
+   override fun onCreate() {
+@@ -69,7 +75,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+         ACTION_START_VPN -> {
+           showForegroundNotification()
+           app.setWantRunning(true)
+-          Libtailscale.requestVPN(this)
++          closed = false
++          requestVpnAsync()
+           START_STICKY
+         }
+         "android.net.VpnService" -> {
+@@ -84,7 +91,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+             app.notifyStatus(true, hideDisconnectAction.value, exitNodeName)
+           }
+           app.setWantRunning(true)
+-          Libtailscale.requestVPN(this)
++          closed = false
++          requestVpnAsync()
+           START_STICKY
+         }
+         else -> {
+@@ -93,7 +101,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+           if (UninitializedApp.get().isAbleToStartVPN()) {
+             showForegroundNotification()
+             App.get()
+-            Libtailscale.requestVPN(this)
++            requestVpnAsync()
+             START_STICKY
+           } else {
+             START_NOT_STICKY
+@@ -101,12 +109,31 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+         }
+       }
+ 
++  private fun requestVpnAsync() {
++    activeGeneration.set(generation)
++    vpnCommandExecutor.execute {
++      // A same-instance restart can clear the generation after close(); restore it before the
++      // request without overwriting a newer service instance's generation.
++      activeGeneration.compareAndSet(0, generation)
++      Libtailscale.requestVPN(this@IPNService)
++    }
++  }
++
+   override fun close() {
+     if (closed) return
+     closed = true
+     Notifier.setState(Ipn.State.Stopping)
+     disconnectVPN()
+-    Libtailscale.serviceDisconnect(this)
++    if (activeGeneration.get() == generation) {
++      app.getAppScopedViewModel().setVpnActive(false)
++      QuickToggleService.setVpnActive(false)
++    }
++    vpnCommandExecutor.execute {
++      if (activeGeneration.get() == generation) {
++        activeGeneration.set(0)
++      }
++      Libtailscale.serviceDisconnect(this@IPNService)
++    }
+   }
+ 
+   override fun disconnectVPN() {
+@@ -252,6 +279,10 @@ open class IPNService : VpnService(), libtailscale.IPNService {
+   }
+ 
+   companion object {
++    private val vpnCommandExecutor = Executors.newSingleThreadExecutor()
++    private val serviceGeneration = AtomicLong(0)
++    private val activeGeneration = AtomicLong(0)
++
+     const val ACTION_START_VPN = "com.tailscale.ipn.START_VPN"
+     const val ACTION_STOP_VPN = "com.tailscale.ipn.STOP_VPN"
+     const val ACTION_RESTART_VPN = "com.tailscale.ipn.RESTART_VPN"
+diff --git a/android/src/main/java/com/tailscale/ipn/QuickToggleService.java b/android/src/main/java/com/tailscale/ipn/QuickToggleService.java
+index 9e714749..b3cee25c 100644
+--- a/android/src/main/java/com/tailscale/ipn/QuickToggleService.java
++++ b/android/src/main/java/com/tailscale/ipn/QuickToggleService.java
+@@ -5,46 +5,121 @@ package com.tailscale.ipn;
+ 
+ import android.app.PendingIntent;
+ import android.content.Intent;
++import android.net.VpnService;
+ import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
+ import android.service.quicksettings.Tile;
+ import android.service.quicksettings.TileService;
++import com.tailscale.ipn.ui.model.Ipn;
+ 
+ public class QuickToggleService extends TileService {
+-    // lock protects the static fields below it.
++    private static final long CONNECT_TIMEOUT_MS = 45_000L;
++
++    // lock protects the tracker and currentTile below it.
+     private static final Object lock = new Object();
+ 
+-    // isRunning tracks whether the VPN is running.
+-    private static boolean isRunning;
++    private static final TileStateTracker tracker = new TileStateTracker();
++
++    private static final Handler handler = new Handler(Looper.getMainLooper());
++
++    private static final Runnable connectTimeout =
++            () -> {
++                synchronized (lock) {
++                    tracker.onConnectTimeout();
++                }
++                updateTile();
++            };
+ 
+     // currentTile tracks getQsTile while service is listening.
+     private static Tile currentTile;
+ 
+     public static void updateTile() {
+-        var app = UninitializedApp.get();
++        handler.post(QuickToggleService::renderTile);
++    }
++
++    private static void renderTile() {
+         Tile t;
+-        boolean act;
++        TileStateTracker.Mode mode;
+         synchronized (lock) {
+             t = currentTile;
+-            act = isRunning && app.isAbleToStartVPN();
++            if (t == null) {
++                return;
++            }
++            mode = tracker.mode();
+         }
+-        if (t == null) {
+-            return;
++
++        String subtitle;
++        if (mode == TileStateTracker.Mode.CONNECTED) {
++            t.setState(Tile.STATE_ACTIVE);
++            subtitle = UninitializedApp.get().getString(R.string.connected);
++        } else if (mode == TileStateTracker.Mode.CONNECTING) {
++            t.setState(Tile.STATE_INACTIVE);
++            subtitle = UninitializedApp.get().getString(R.string.connecting);
++        } else {
++            t.setState(Tile.STATE_INACTIVE);
++            subtitle = UninitializedApp.get().getString(R.string.not_connected);
+         }
+         t.setLabel("Tailscale");
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-            t.setSubtitle(act ? app.getString(R.string.connected) : app.getString(R.string.not_connected));
++            t.setSubtitle(subtitle);
+         }
+-        t.setState(act ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+         t.updateTile();
+     }
+ 
+-    static void setVPNRunning(boolean running) {
++    public static void setBackendState(Ipn.State state) {
++        synchronized (lock) {
++            tracker.onBackendState(backendStateFor(state));
++        }
++        updateTile();
++    }
++
++    public static void setVpnActive(boolean active) {
++        synchronized (lock) {
++            tracker.onVpnActive(active);
++        }
++        updateTile();
++    }
++
++    public static void onVpnStartRequested() {
++        synchronized (lock) {
++            handler.removeCallbacks(connectTimeout);
++            tracker.onConnectRequested();
++            handler.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS);
++        }
++        updateTile();
++    }
++
++    public static void onVpnStopRequested() {
+         synchronized (lock) {
+-            isRunning = running;
++            handler.removeCallbacks(connectTimeout);
++            tracker.onStopRequested();
+         }
+         updateTile();
+     }
+ 
++    private static TileStateTracker.BackendState backendStateFor(Ipn.State state) {
++        if (state == null) {
++            return TileStateTracker.BackendState.NO_STATE;
++        }
++        switch (state) {
++            case Starting:
++                return TileStateTracker.BackendState.STARTING;
++            case Running:
++                return TileStateTracker.BackendState.RUNNING;
++            case Stopping:
++                return TileStateTracker.BackendState.STOPPING;
++            case Stopped:
++                return TileStateTracker.BackendState.STOPPED;
++            case NeedsLogin:
++            case NeedsMachineAuth:
++            case InUseOtherUser:
++                return TileStateTracker.BackendState.UNAVAILABLE;
++            default:
++                return TileStateTracker.BackendState.NO_STATE;
++        }
++    }
++
+     @Override
+     public void onStartListening() {
+         synchronized (lock) {
+@@ -67,46 +142,37 @@ public class QuickToggleService extends TileService {
+     }
+ 
+     private void secureOnClick() {
+-        boolean ableToStart;
++        TileStateTracker.Mode mode;
+         synchronized (lock) {
+-            ableToStart = UninitializedApp.get().isAbleToStartVPN();
++            mode = tracker.mode();
+         }
+-        if (!ableToStart) {
+-            launchMainActivity();
+-            return;
+-        }
+-        App.get();
+-        onTileClick();
+-    }
+ 
+-    private void onTileClick() {                                                                                                                          
+-      UninitializedApp app = UninitializedApp.get();                                                                                                    
+-      boolean needsToStop;                                                                                                                            
+-      synchronized (lock) {
+-          needsToStop = isRunning;
+-      }
+-      if (needsToStop) {
+-          app.stopVPN();
+-      } else {
+-          boolean vpnPrepared = App.get().getAppScopedViewModel().getVpnPrepared().getValue();
+-          if (vpnPrepared) {
+-              app.startVPN();
+-          } else {
+-              launchMainActivity();
+-          }
+-      }
++        UninitializedApp app = UninitializedApp.get();
++        if (mode == TileStateTracker.Mode.DISCONNECTED) {
++            if (!app.isAbleToStartVPN() || VpnService.prepare(this) != null) {
++                launchMainActivity();
++                return;
++            }
++            app.startVPN();
++        } else {
++            app.stopVPN();
++        }
+     }
+ 
+     @SuppressWarnings("deprecation")
+     private void launchMainActivity() {
+-      Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+-        // Request code for opening activity.
+-          startActivityAndCollapse(PendingIntent.getActivity(this, 0, i,
+-              PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+-      } else {
++        Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++            // Request code for opening activity.
++            startActivityAndCollapse(
++                    PendingIntent.getActivity(
++                            this,
++                            0,
++                            i,
++                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
++        } else {
+             // Deprecated, but still required for older versions.
+-          startActivityAndCollapse(i);
+-      }
+-  }
++            startActivityAndCollapse(i);
++        }
++    }
+ }
+diff --git a/android/src/main/java/com/tailscale/ipn/TileStateTracker.java b/android/src/main/java/com/tailscale/ipn/TileStateTracker.java
+new file mode 100644
+index 00000000..cc3f1b5f
+--- /dev/null
++++ b/android/src/main/java/com/tailscale/ipn/TileStateTracker.java
+@@ -0,0 +1,88 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++package com.tailscale.ipn;
++
++/**
++ * Tracks the state needed to render the quick settings tile.
++ *
++ * <p>This class deliberately has no Android or Tailscale model dependencies so its state machine
++ * can be exercised by plain JVM unit tests. It is not internally synchronized; callers must
++ * serialize access.
++ */
++public class TileStateTracker {
++    public enum BackendState {
++        NO_STATE,
++        STARTING,
++        RUNNING,
++        STOPPING,
++        STOPPED,
++        UNAVAILABLE
++    }
++
++    public enum Mode {
++        DISCONNECTED,
++        CONNECTING,
++        CONNECTED
++    }
++
++    private BackendState backendState = BackendState.NO_STATE;
++    private boolean vpnActive;
++    private boolean connectRequested;
++    private boolean stopRequested;
++    private boolean connectTimedOut;
++
++    public void onConnectRequested() {
++        connectRequested = true;
++        stopRequested = false;
++        vpnActive = false;
++        connectTimedOut = false;
++    }
++
++    public void onStopRequested() {
++        connectRequested = false;
++        stopRequested = true;
++        vpnActive = false;
++    }
++
++    public void onBackendState(BackendState state) {
++        backendState = state;
++        if (state == BackendState.STOPPED || state == BackendState.UNAVAILABLE) {
++            connectRequested = false;
++            stopRequested = false;
++            vpnActive = false;
++        } else if (state == BackendState.STOPPING) {
++            connectRequested = false;
++            vpnActive = false;
++        } else if (state == BackendState.RUNNING) {
++            connectRequested = false;
++        }
++    }
++
++    public void onVpnActive(boolean active) {
++        vpnActive = active;
++    }
++
++    public void onConnectTimeout() {
++        connectTimedOut = true;
++        connectRequested = false;
++    }
++
++    public Mode mode() {
++        if (stopRequested || backendState == BackendState.STOPPING) {
++            return Mode.DISCONNECTED;
++        }
++        if (backendState == BackendState.RUNNING && vpnActive) {
++            return Mode.CONNECTED;
++        }
++        // A timed-out attempt must not stay "Connecting" forever, but a real TUN activation can
++        // still switch the tile to Connected.
++        if (connectRequested
++                || (!connectTimedOut
++                        && (backendState == BackendState.STARTING
++                                || backendState == BackendState.RUNNING))) {
++            return Mode.CONNECTING;
++        }
++        return Mode.DISCONNECTED;
++    }
++}
+diff --git a/android/src/main/res/values/strings.xml b/android/src/main/res/values/strings.xml
+index f43a6ac2..f91b3449 100644
+--- a/android/src/main/res/values/strings.xml
++++ b/android/src/main/res/values/strings.xml
+@@ -9,6 +9,7 @@
+     <string name="disconnect">Disconnect</string>
+     <string name="unknown_user">Unknown user</string>
+     <string name="connected">Connected</string>
++    <string name="connecting">Connecting</string>
+     <string name="using_exit_node">Using exit node (%s)</string>
+     <string name="not_connected">Not connected</string>
+     <string name="empty" translatable="false"> </string>
+diff --git a/android/src/test/kotlin/com/tailscale/ipn/TileStateTrackerTest.kt b/android/src/test/kotlin/com/tailscale/ipn/TileStateTrackerTest.kt
+new file mode 100644
+index 00000000..d2efac96
+--- /dev/null
++++ b/android/src/test/kotlin/com/tailscale/ipn/TileStateTrackerTest.kt
+@@ -0,0 +1,177 @@
++// Copyright (c) Tailscale Inc & AUTHORS
++// SPDX-License-Identifier: BSD-3-Clause
++
++package com.tailscale.ipn
++
++import com.tailscale.ipn.TileStateTracker.BackendState
++import com.tailscale.ipn.TileStateTracker.Mode
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class TileStateTrackerTest {
++  @Test
++  fun initialStateIsDisconnected() {
++    val tracker = TileStateTracker()
++
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++  }
++
++  @Test
++  fun connectRequestShowsConnectingUntilTunIsActive() {
++    val tracker = TileStateTracker()
++
++    tracker.onConnectRequested()
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onBackendState(BackendState.NO_STATE)
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onBackendState(BackendState.STARTING)
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onBackendState(BackendState.RUNNING)
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onVpnActive(true)
++    assertEquals(Mode.CONNECTED, tracker.mode())
++  }
++
++  @Test
++  fun connectedDropsBackToConnectingWhenTunGoesAway() {
++    val tracker = TileStateTracker()
++
++    tracker.onConnectRequested()
++    tracker.onBackendState(BackendState.RUNNING)
++    tracker.onVpnActive(true)
++    assertEquals(Mode.CONNECTED, tracker.mode())
++
++    tracker.onVpnActive(false)
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onBackendState(BackendState.STOPPED)
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++  }
++
++  @Test
++  fun cancelWhileConnectingSuppressesLateBackendStates() {
++    val tracker = TileStateTracker()
++
++    tracker.onConnectRequested()
++    tracker.onBackendState(BackendState.STARTING)
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onStopRequested()
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++
++    tracker.onBackendState(BackendState.STARTING)
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++
++    tracker.onBackendState(BackendState.RUNNING)
++    tracker.onVpnActive(true)
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++
++    tracker.onBackendState(BackendState.STOPPING)
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++
++    tracker.onBackendState(BackendState.STOPPED)
++    tracker.onConnectRequested()
++    assertEquals(Mode.CONNECTING, tracker.mode())
++  }
++
++  @Test
++  fun unavailableAndStoppedResetToDisconnected() {
++    val unavailable = TileStateTracker()
++    unavailable.onConnectRequested()
++    unavailable.onBackendState(BackendState.STARTING)
++    unavailable.onBackendState(BackendState.UNAVAILABLE)
++    assertEquals(Mode.DISCONNECTED, unavailable.mode())
++
++    val stopped = TileStateTracker()
++    stopped.onConnectRequested()
++    stopped.onBackendState(BackendState.STARTING)
++    stopped.onBackendState(BackendState.STOPPED)
++    assertEquals(Mode.DISCONNECTED, stopped.mode())
++  }
++
++  @Test
++  fun connectTimeoutFallsBackFromNonConnectedStates() {
++    val beforeBackend = TileStateTracker()
++    beforeBackend.onConnectRequested()
++    beforeBackend.onConnectTimeout()
++    assertEquals(Mode.DISCONNECTED, beforeBackend.mode())
++
++    val starting = TileStateTracker()
++    starting.onConnectRequested()
++    starting.onBackendState(BackendState.STARTING)
++    starting.onConnectTimeout()
++    assertEquals(Mode.DISCONNECTED, starting.mode())
++  }
++
++  @Test
++  fun connectTimeoutLeavesRunningWithoutTunDisconnected() {
++    val tracker = TileStateTracker()
++    tracker.onConnectRequested()
++    tracker.onBackendState(BackendState.RUNNING)
++    assertEquals(Mode.CONNECTING, tracker.mode())
++
++    tracker.onConnectTimeout()
++    assertEquals(Mode.DISCONNECTED, tracker.mode())
++
++    tracker.onVpnActive(true)
++    assertEquals(Mode.CONNECTED, tracker.mode())
++
++    tracker.onConnectRequested()
++    assertEquals(Mode.CONNECTING, tracker.mode())
++  }
++
++  @Test
++  fun newConnectClearsStaleVpnActive() {
++    val stoppedThenReconnect = TileStateTracker()
++    stoppedThenReconnect.onConnectRequested()
++    stoppedThenReconnect.onBackendState(BackendState.RUNNING)
++    stoppedThenReconnect.onVpnActive(true)
++    assertEquals(Mode.CONNECTED, stoppedThenReconnect.mode())
++
++    stoppedThenReconnect.onBackendState(BackendState.STOPPED)
++    stoppedThenReconnect.onConnectRequested()
++    stoppedThenReconnect.onBackendState(BackendState.RUNNING)
++    assertEquals(Mode.CONNECTING, stoppedThenReconnect.mode())
++
++    stoppedThenReconnect.onVpnActive(true)
++    assertEquals(Mode.CONNECTED, stoppedThenReconnect.mode())
++
++    val directReconnect = TileStateTracker()
++    directReconnect.onConnectRequested()
++    directReconnect.onBackendState(BackendState.RUNNING)
++    directReconnect.onVpnActive(true)
++    assertEquals(Mode.CONNECTED, directReconnect.mode())
++
++    directReconnect.onConnectRequested()
++    assertEquals(Mode.CONNECTING, directReconnect.mode())
++  }
++
++  @Test
++  fun stoppingNeverReportsConnected() {
++    val stopping = TileStateTracker()
++    stopping.onBackendState(BackendState.RUNNING)
++    stopping.onVpnActive(true)
++    stopping.onBackendState(BackendState.STOPPING)
++    assertEquals(Mode.DISCONNECTED, stopping.mode())
++
++    stopping.onBackendState(BackendState.RUNNING)
++    assertEquals(Mode.CONNECTING, stopping.mode())
++
++    val stoppedByUser = TileStateTracker()
++    stoppedByUser.onConnectRequested()
++    stoppedByUser.onBackendState(BackendState.RUNNING)
++    stoppedByUser.onVpnActive(true)
++    stoppedByUser.onStopRequested()
++    assertEquals(Mode.DISCONNECTED, stoppedByUser.mode())
++
++    val stoppingWhileConnecting = TileStateTracker()
++    stoppingWhileConnecting.onConnectRequested()
++    stoppingWhileConnecting.onBackendState(BackendState.STARTING)
++    stoppingWhileConnecting.onBackendState(BackendState.STOPPING)
++    assertEquals(Mode.DISCONNECTED, stoppingWhileConnecting.mode())
++  }
++}

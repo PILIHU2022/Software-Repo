@@ -113,6 +113,11 @@ source "$CONF"
 [[ "${APP_ID:-}" == "$APP" ]] \
     || die "$CONF sets APP_ID='${APP_ID:-<unset>}', expected '$APP'"
 
+# Full-source Flutter app (apps/expenses) has its own Flutter build + sign script.
+if [[ "${BUILD_FLAVOR:-}" == "flutter" ]]; then
+    exec "$ROOT/apps/$APP/flutter/scripts/build_android.sh" --out "$OUT"
+fi
+
 for var in APP_ID PROJECT_NAME UPSTREAM_URL UPSTREAM_BRANCH PACKAGE \
     GRADLE_TASK APK_SUBDIR VERSION_FILE SIGNING_STYLE APK_NAME_PREFIX; do
     [[ -n "${!var:-}" ]] || die "app config $CONF does not set $var"

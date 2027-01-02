@@ -68,8 +68,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 icon: Icons.stop_rounded,
                 onPressed: store.cancelBackup,
               ),
-            ]
-            else
+            ] else
               BngButton(
                 '立即备份',
                 icon: Icons.play_arrow_rounded,
@@ -86,10 +85,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
         if (backup.running || backup.paused) ...[
           const SizedBox(height: BngSpace.lg),
-          BackupProgressCard(
-            backup: backup,
-            onTap: () => store.selectTab(1),
-          ),
+          BackupProgressCard(backup: backup, onTap: () => store.selectTab(1)),
         ],
         const SizedBox(height: BngSpace.lg),
         _summaryCard(backup),
@@ -210,18 +206,25 @@ class _BackupScreenState extends State<BackupScreen> {
               ),
             ),
           Divider(
-              height: 1,
-              thickness: 1,
-              indent: 16,
-              endIndent: 16,
-              color: c.outline.withValues(alpha: 0.4)),
+            height: 1,
+            thickness: 1,
+            indent: 16,
+            endIndent: 16,
+            color: c.outline.withValues(alpha: 0.4),
+          ),
           BngSettingRow(
             title: '备份间隔',
             subtitle: '文件夹与相册共用',
             icon: Icons.timer_rounded,
             trailing: _intervalChoice(settings),
           ),
-          Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+          Divider(
+            height: 1,
+            thickness: 1,
+            indent: 16,
+            endIndent: 16,
+            color: c.outline.withValues(alpha: 0.4),
+          ),
           BngSettingRow(
             title: '备份并发数',
             subtitle: '同时比对和上传的文件数',
@@ -340,7 +343,8 @@ class _BackupScreenState extends State<BackupScreen> {
         children: [
           BngSettingRow(
             title: '加密备份',
-            subtitle: '每个文件加 .gpg 后缀，OpenPGP（RFC 9580）加密；sq 或兼容工具可解开，旧文件仍可用 gpg',
+            subtitle:
+                '每个文件加 .gpg 后缀，OpenPGP（RFC 9580）加密；sq 或兼容工具可解开，旧文件仍可用 gpg',
             icon: Icons.lock_rounded,
             trailing: Switch(
               value: settings.backupEncrypt,
@@ -349,7 +353,13 @@ class _BackupScreenState extends State<BackupScreen> {
             ),
           ),
           if (settings.backupEncrypt) ...[
-            Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+            Divider(
+              height: 1,
+              thickness: 1,
+              indent: 16,
+              endIndent: 16,
+              color: c.outline.withValues(alpha: 0.4),
+            ),
             BngSettingRow(
               title: '加密方式',
               subtitle: mode == 'keys'
@@ -374,7 +384,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 title: '收件人公钥',
                 subtitle: backup.recipients.isEmpty
                     ? '还没有导入'
-                    : backup.recipients.map((k) => k.label).join('、'),
+                    : backup.recipients.map((k) => k.displayName).join('、'),
                 icon: Icons.group_rounded,
                 trailing: BngIconButton(
                   Icons.add_rounded,
@@ -386,7 +396,7 @@ class _BackupScreenState extends State<BackupScreen> {
               title: '签名',
               subtitle: backup.signer == null
                   ? '没有签名私钥'
-                  : '使用 ${backup.signer!.label}',
+                  : '使用 ${backup.signer!.displayName}',
               icon: Icons.verified_rounded,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -396,8 +406,12 @@ class _BackupScreenState extends State<BackupScreen> {
                       Icons.delete_outline_rounded,
                       tooltip: '移除签名密钥',
                       color: c.danger,
-                      onPressed: () =>
-                          store.removeBackupKey('signer', 'signer'),
+                      onPressed: () => store.removeBackupKey(
+                        'signer',
+                        backup.signer!.fingerprint.isNotEmpty
+                            ? backup.signer!.fingerprint
+                            : backup.signer!.id,
+                      ),
                     ),
                   Switch(
                     value: settings.backupSign,
@@ -415,7 +429,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 title: '签名私钥',
                 subtitle: backup.signer == null
                     ? '还没有导入，签名前需要导入私钥'
-                    : '使用 ${backup.signer!.label}',
+                    : '使用 ${backup.signer!.displayName}',
                 icon: Icons.key_rounded,
                 trailing: BngIconButton(
                   backup.signer == null
@@ -436,7 +450,7 @@ class _BackupScreenState extends State<BackupScreen> {
                     for (final k in backup.recipients)
                       InputChip(
                         label: Text(
-                          k.label,
+                          k.displayName,
                           style: BngType.tiny.copyWith(color: c.text),
                         ),
                         backgroundColor: c.surfaceHigh,
@@ -500,7 +514,8 @@ class _BackupScreenState extends State<BackupScreen> {
   Future<void> _importSigner() async {
     final data = await _pasteArmored(
       '导入签名私钥',
-      hint: '粘贴 OpenPGP 私钥（gpg --armor --export-secret-keys 或 sq key export 导出）',
+      hint:
+          '粘贴 OpenPGP 私钥（gpg --armor --export-secret-keys 或 sq key export 导出）',
     );
     if (data == null) return;
     final pass = await showBngPrompt(
@@ -872,7 +887,11 @@ class _BackupScreenState extends State<BackupScreen> {
 
   Widget _albumCover(MediaAlbum album) {
     if (album.cover.isEmpty) {
-      return Icon(Icons.photo_rounded, size: 32, color: c.muted);
+      return SizedBox(
+        width: 40,
+        height: 40,
+        child: Icon(Icons.photo_rounded, size: 32, color: c.muted),
+      );
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),

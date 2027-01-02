@@ -110,6 +110,8 @@ import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.screens.NetdiskDirPickerDialog
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import kotlinx.coroutines.delay
 
 /*
@@ -1335,6 +1337,8 @@ fun RunProgressCard(
             LinearWavyProgressIndicator(
                 progress = { percent },
                 modifier = Modifier.fillMaxWidth(),
+                color = softProgressIndicatorColor(),
+                trackColor = softProgressTrackColor(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(

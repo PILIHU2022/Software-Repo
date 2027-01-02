@@ -72,6 +72,8 @@ import com.pengstem.baidunetgo.ui.components.TonalCard
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.isPreviewableName
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -817,6 +819,8 @@ private fun BackupRunCard(
             LinearWavyProgressIndicator(
                 progress = { animatedOverall },
                 modifier = Modifier.fillMaxWidth(),
+                color = softProgressIndicatorColor(),
+                trackColor = softProgressTrackColor(),
             )
             if (running && !paused && uploadSpeed > 0L) {
                 Text(
@@ -1190,10 +1194,11 @@ private fun BackupFileRow(
                     progress = { file.progress.toFloat() },
                     modifier = Modifier.weight(1f),
                     color = if (uploading) {
-                        MaterialTheme.colorScheme.primary
+                        softProgressIndicatorColor(MaterialTheme.colorScheme.primary)
                     } else {
-                        MaterialTheme.colorScheme.tertiary
+                        softProgressIndicatorColor(MaterialTheme.colorScheme.tertiary)
                     },
+                    trackColor = softProgressTrackColor(),
                 )
                 Text(
                     text = AppFormat.percent(file.progress.toFloat()),
@@ -1375,7 +1380,8 @@ private fun TransferTaskCard(
                 LinearProgressIndicator(
                     progress = { task.progress.toFloat() },
                     modifier = Modifier.fillMaxWidth(),
-                    color = progressColor,
+                    color = softProgressIndicatorColor(progressColor),
+                    trackColor = softProgressTrackColor(),
                 )
             }
             Row(

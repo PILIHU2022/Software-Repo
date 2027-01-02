@@ -94,6 +94,8 @@ import com.pengstem.baidunetgo.ui.theme.AccentPresets
 import com.pengstem.baidunetgo.ui.theme.ExpressiveMotion
 import com.pengstem.baidunetgo.ui.theme.accentHex
 import com.pengstem.baidunetgo.ui.theme.accentOnColor
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import java.io.File
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -147,7 +149,18 @@ fun SettingsScreen(
     var showUpdateUrlDialog by rememberSaveable { mutableStateOf(false) }
     var showDownloadLocation by rememberSaveable { mutableStateOf(false) }
     var numberSetting by rememberSaveable { mutableStateOf(NUMBER_NONE) }
+    var gpgKeysOpen by rememberSaveable { mutableStateOf(false) }
     val themeOptions = ThemeMode.entries.map { stringResource(themeLabel(it)) }
+
+    if (gpgKeysOpen) {
+        GpgKeysSettingsPage(
+            state = state,
+            vm = vm,
+            onBack = { gpgKeysOpen = false },
+            modifier = modifier,
+        )
+        return
+    }
 
     // The same two directories AppViewModel's setters pick, shown as subtitles
     // in the 下载位置 sheet so the user can tell the choices apart.
@@ -213,6 +226,46 @@ fun SettingsScreen(
         }
 
         AutoTuneCard(state = state, vm = vm)
+
+        SegmentedGroup(title = stringResource(R.string.settings_group_gpg)) {
+            item(key = "gpg-keys") {
+                val keyCount = when {
+                    state.gpgKeys.isNotEmpty() -> state.gpgKeys.size
+                    state.signer != null -> 1
+                    else -> 0
+                }
+                val signerFingerprint = state.signer?.fingerprint?.takeIf { it.isNotBlank() }
+                val selectedKey = state.gpgKeys.firstOrNull { it.selected }
+                    ?: signerFingerprint?.let { fingerprint ->
+                        state.gpgKeys.firstOrNull { it.fingerprint == fingerprint }
+                    }
+                val currentName = selectedKey?.displayTitle
+                    ?: state.signer?.userId
+                    ?: state.signer?.fingerprint?.takeLast(8)
+                val description = when {
+                    keyCount == 0 -> stringResource(R.string.settings_gpg_desc_empty)
+                    currentName.isNullOrBlank() ->
+                        stringResource(R.string.settings_gpg_desc_no_signer, keyCount)
+                    else -> stringResource(R.string.settings_gpg_desc, keyCount, currentName)
+                }
+                SegmentedActionRow(
+                    title = stringResource(R.string.settings_gpg),
+                    description = description,
+                    leading = MageIcons.Key,
+                    trailing = {
+                        Icon(
+                            painter = painterResource(MageIcons.ChevronRight),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = {
+                        gpgKeysOpen = true
+                        vm.refreshGpgKeys()
+                    },
+                )
+            }
+        }
 
         SegmentedGroup(title = stringResource(R.string.settings_group_transfer)) {
             item(key = "threads") {
@@ -1327,8 +1380,8 @@ private fun AccountContent(
             LinearWavyProgressIndicator(
                 progress = { quotaProgress },
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
+                color = softProgressIndicatorColor(),
+                trackColor = softProgressTrackColor(),
             )
             LabeledValue(
                 label = stringResource(R.string.settings_quota),

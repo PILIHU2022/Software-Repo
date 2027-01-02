@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 08:05:03 +0800
+Subject: [PATCH] Make the renewal wave travel
+
+The wavy bar was a static sine: it showed the right shape but never moved, so it
+read as an ordinary progress bar with a decorative edge.
+
+A phase now advances continuously and is subtracted from the wave's spatial
+phase, so the crests travel leftward along the bar. The ramp is linear and
+infinite, and the loop point is exactly one wavelength - because the sine is
+periodic, wrapping there has no visible seam. One wavelength takes 2.4 s by
+default, which is slow enough to read as breathing rather than as a spinner.
+
+The infinite transition is created unconditionally and only its spec changes with
+the `animate` flag: `rememberInfiniteTransition` is a composition call, and
+putting it inside an `if` would make the slot table diverge between the two
+states.
+
+The offset helper takes the phase as an optional parameter, so the existing
+geometry tests still describe the static wave, and new tests cover the shift
+direction, the seamlessness of a full-cycle wrap, and that the travelling wave
+never leaves its amplitude band.
+---
+ .../shared/ui/elements/WavyProgressBar.kt     | 46 ++++++++++++++-
+ .../elements/WavyProgressBarGeometryTest.kt   | 56 +++++++++++++++++++
+ 2 files changed, 99 insertions(+), 3 deletions(-)
+
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+index fd4e80b..226544b 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+@@ -1,7 +1,12 @@
+ package de.dbauer.expensetracker.shared.ui.elements
+ 
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.animateFloat
+ import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
+ import androidx.compose.animation.core.spring
++import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+@@ -43,6 +48,8 @@ fun WavyProgressBar(
+     modifier: Modifier = Modifier,
+     height: Dp = 6.dp,
+     animate: Boolean = true,
++    /** Seconds for the wave to travel one full wavelength; 0 freezes it. */
++    wavelengthSeconds: Float = 2.4f,
+ ) {
+     val target = fraction.coerceIn(0f, 1f)
+     val animated by
+@@ -53,6 +60,36 @@ fun WavyProgressBar(
+         )
+     val value = if (animate) animated else target
+ 
++    // The crests keep travelling even when the value is unchanged, which is what makes the bar
++    // read as "live". A linear, infinitely repeating 0f..1f ramp is the phase, scaled to one
++    // wavelength below; the sine is periodic, so wrapping at the wavelength boundary has no seam.
++    //
++    // The transition is created unconditionally and only its spec is frozen when animation is
++    // off: `rememberInfiniteTransition` is a composition call and must not sit inside an `if`,
++    // or the slot table would diverge between the two states.
++    val phaseTransition = rememberInfiniteTransition(label = "wavyPhase")
++    val phaseSeconds = if (animate) wavelengthSeconds.coerceAtLeast(0.1f) else 0f
++    val animatedPhase by
++        phaseTransition.animateFloat(
++            initialValue = 0f,
++            targetValue = if (animate) 1f else 0f,
++            animationSpec =
++                if (animate) {
++                    infiniteRepeatable(
++                        animation =
++                            tween(
++                                durationMillis = (phaseSeconds * 1000).toInt(),
++                                easing = LinearEasing,
++                            ),
++                    )
++                } else {
++                    // A single zero-length repeat leaves the wave parked at phase 0.
++                    infiniteRepeatable(tween(durationMillis = 1, easing = LinearEasing))
++                },
++            label = "wavyPhaseOffset",
++        )
++    val phase = animatedPhase
++
+     // Official proportions: 40 dp wavelength, amplitude = 10% of the container height.
+     val wavelengthDp = 40.dp
+     val amplitudeRatio = 0.1f
+@@ -95,12 +132,14 @@ fun WavyProgressBar(
+         // A sine wave with its phase anchored at the left cap, so the crests stay put while the
+         // bar grows: the shape reads as one continuous wave rather than a sliding one.
+         val path = Path()
++        // The phase shifts the whole wave leftward over time, so crests travel along the bar.
++        val phasePx = phase * wavelengthPx
+         var x = startX
+-        path.moveTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx))
++        path.moveTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx, phasePx))
+         val step = 1.5f
+         while (x < endX) {
+             x = (x + step).coerceAtMost(endX)
+-            path.lineTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx))
++            path.lineTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx, phasePx))
+         }
+ 
+         drawPath(
+@@ -147,7 +186,8 @@ internal fun wavyOffsetY(
+     centreY: Float,
+     amplitude: Float,
+     wavelength: Float,
++    phaseShift: Float = 0f,
+ ): Float {
+-    val phase = 2.0 * PI * ((x - startX) / wavelength.coerceAtLeast(1f))
++    val phase = 2.0 * PI * ((x - startX) / wavelength.coerceAtLeast(1f)) - phaseShift
+     return centreY - amplitude * sin(phase).toFloat()
+ }
+diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+index efd8892..c1e4f7f 100644
+--- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
++++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+@@ -1,5 +1,6 @@
+ package de.dbauer.expensetracker.shared.ui.elements
+ 
++import kotlin.math.PI
+ import kotlin.math.abs
+ import kotlin.test.Test
+ import kotlin.test.assertEquals
+@@ -81,4 +82,59 @@ class WavyProgressBarGeometryTest {
+         val y = wavyOffsetY(5f, 0f, 4f, 1f, 0f)
+         assertTrue(y.isFinite())
+     }
++
++    @Test
++    fun thePhaseShiftMovesTheCrests() {
++        val centreY = 4f
++        val amplitude = 1f
++        val wavelength = 40f
++        // Without a phase the quarter point is a crest.
++        assertEquals(centreY - amplitude, wavyOffsetY(10f, 0f, centreY, amplitude, wavelength), 0.01f)
++        // A quarter-wavelength shift slides every crest to the next quarter position: the crest
++        // that sat at x=10 is now at x=20, and x=10 falls back onto the centre line.
++        assertEquals(centreY, wavyOffsetY(10f, 0f, centreY, amplitude, wavelength, PI.toFloat() / 2f), 0.02f)
++        assertEquals(
++            centreY - amplitude,
++            wavyOffsetY(20f, 0f, centreY, amplitude, wavelength, PI.toFloat() / 2f),
++            0.02f,
++        )
++        // The former trough at x=30 is now on the centre line too.
++        assertEquals(centreY, wavyOffsetY(30f, 0f, centreY, amplitude, wavelength, PI.toFloat() / 2f), 0.02f)
++    }
++
++    @Test
++    fun aFullPhaseCycleIsSeamless() {
++        // One full 2*PI shift must reproduce the unshifted wave exactly, otherwise the endless
++        // animation would visibly jump once per loop.
++        val centreY = 4f
++        val amplitude = 1.3f
++        val wavelength = 40f
++        var x = 0f
++        while (x <= 120f) {
++            val base = wavyOffsetY(x, 0f, centreY, amplitude, wavelength)
++            val shifted = wavyOffsetY(x, 0f, centreY, amplitude, wavelength, (2.0 * PI).toFloat())
++            assertEquals(base, shifted, 0.01f)
++            x += 3f
++        }
++    }
++
++    @Test
++    fun theWaveStillStaysWithinAmplitudeWhileAnimating() {
++        val centreY = 4f
++        val amplitude = 1.2f
++        val wavelength = 40f
++        var phase = 0f
++        while (phase <= (2.0 * PI).toFloat()) {
++            var x = 0f
++            while (x <= 60f) {
++                val y = wavyOffsetY(x, 0f, centreY, amplitude, wavelength, phase)
++                assertTrue(
++                    abs(y - centreY) <= amplitude + 0.01f,
++                    "phase=$phase x=$x left the band: y=$y",
++                )
++                x += 4f
++            }
++            phase += 0.4f
++        }
++    }
+ }

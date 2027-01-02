@@ -102,6 +102,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.pengstem.baidunetgo.R
+import com.pengstem.baidunetgo.data.AppSettings
 import com.pengstem.baidunetgo.data.RemoteFile
 import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.AppUiState
@@ -483,6 +484,7 @@ fun FilesScreen(
                 }
                 SearchResults(
                     files = files,
+                    settings = state.settings,
                     searchType = SearchFileType.entries.getOrElse(searchTypeIndex) {
                         SearchFileType.All
                     },
@@ -508,6 +510,7 @@ fun FilesScreen(
                 ) {
                     FilesListing(
                         files = files,
+                        settings = state.settings,
                         listState = listState,
                         selected = selection,
                         onRowTap = { entry ->
@@ -924,6 +927,7 @@ private val searchArchiveExtensions = setOf(
 @Composable
 private fun SearchResults(
     files: com.pengstem.baidunetgo.ui.FilesUi,
+    settings: AppSettings,
     searchType: SearchFileType,
     menuEntry: RemoteFile?,
     menuOffset: DpOffset,
@@ -1096,6 +1100,7 @@ private fun LazyItemScope.listItemModifier(): Modifier = Modifier.animateItem(
 @Composable
 private fun FilesListing(
     files: com.pengstem.baidunetgo.ui.FilesUi,
+    settings: AppSettings,
     /** 列表滚动状态；由 FilesScreen 持有，以便按目录记住/恢复位置。 */
     listState: LazyListState,
     /** fsIds of the selected rows; empty means normal (tap to open) mode. */

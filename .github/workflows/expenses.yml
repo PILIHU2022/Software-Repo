@@ -1,18 +1,17 @@
 name: RecurringExpenseTracker
 
-# RecurringExpenseTracker is built by its own pipeline: a push only starts it when it touches
-# apps/expenses/, a daily cron builds only after the app's 10-day window and an
-# upstream move, and a manual dispatch always builds. The pipeline itself
-# (watch, build, publish, record, notifications) lives in app-build.yml.
+# Builds the in-tree Flutter app (apps/expenses/flutter) with MD3 Expressive UI
+# and publishes the signed APK to the F-Droid repository. Upstream polling lives
+# in expenses-check.yml; both are scoped to expenses only.
 on:
   push:
     branches:
       - main
     paths:
-      - 'apps/expenses/**'
+      - 'apps/expenses/flutter/**'
+      - 'apps/expenses/app.conf'
       - '.github/workflows/expenses.yml'
-  schedule:
-    - cron: '23 4 * * *'
+      - '.github/workflows/expenses-check.yml'
   workflow_dispatch:
 
 permissions:
@@ -27,8 +26,245 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  pipeline:
-    uses: ./.github/workflows/app-build.yml
-    secrets: inherit
-    with:
-      app: expenses
+  build:
+    name: Build expenses (Flutter)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Guard main-only builds
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" != "main" ]]; then
+            echo "::error::expenses pipeline only runs on main (got ${GITHUB_REF_NAME})"
+            exit 1
+          fi
+
+      - name: Resolve upstream head
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source apps/expenses/app.conf
+          head="$(git ls-remote "$UPSTREAM_URL" "refs/heads/$UPSTREAM_BRANCH" | awk 'NR == 1 { print $1 }')"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::Could not resolve upstream head for $UPSTREAM_URL ($UPSTREAM_BRANCH)"; exit 1; }
+          echo "EXPENSES_UPSTREAM_HEAD=$head" >> "$GITHUB_ENV"
+          echo "Resolved upstream head: $head"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.0'
+          cache: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Materialize keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PATCHWORK_KEYSTORE_BASE64 }}
+          INPUT_STORE_PASSWORD: ${{ secrets.PATCHWORK_STORE_PASSWORD }}
+          INPUT_KEY_ALIAS: ${{ secrets.PATCHWORK_KEY_ALIAS }}
+          INPUT_KEY_PASSWORD: ${{ secrets.PATCHWORK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/patchwork.jks"
+          else
+            cp signing/patchwork-test.jks "$RUNNER_TEMP/patchwork.jks"
+          fi
+          chmod 600 "$RUNNER_TEMP/patchwork.jks"
+          {
+            echo "PATCHWORK_KEYSTORE_FILE=$RUNNER_TEMP/patchwork.jks"
+            echo "PATCHWORK_STORE_PASSWORD=${INPUT_STORE_PASSWORD:-patchwork123}"
+            echo "PATCHWORK_KEY_ALIAS=${INPUT_KEY_ALIAS:-patchwork}"
+            echo "PATCHWORK_KEY_PASSWORD=${INPUT_KEY_PASSWORD:-patchwork123}"
+          } >> "$GITHUB_ENV"
+
+      - name: Static contract checks
+        run: python3 apps/expenses/flutter/scripts/verify_static.py
+
+      - name: Flutter tests
+        run: |
+          set -euo pipefail
+          cd apps/expenses/flutter
+          flutter pub get
+          flutter test
+
+      - name: Build signed APK
+        run: ./apps/expenses/flutter/scripts/build_android.sh --out "$RUNNER_TEMP/dist"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: patchwork-expenses
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+
+  publish:
+    name: Publish F-Droid repository
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: fdroid-publish
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin "$SDK_ROOT"/cmdline-tools/bin; do
+              if [[ -x "$candidate/sdkmanager" ]]; then
+                export PATH="$candidate:$PATH"
+              fi
+            done
+          fi
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "build-tools;37.0.0" || \
+            sdkmanager --channel=3 --install "platform-tools" "build-tools;37.0.0"
+
+      - name: Download APK artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: patchwork-expenses
+          path: dist
+
+      - name: Install fdroidserver
+        run: |
+          pipx install fdroidserver
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Publish to F-Droid repository
+        env:
+          APP: expenses
+        run: |
+          set -euo pipefail
+          info="$(grep -rlx --include='build-info.txt' 'app=expenses' dist | head -n 1)"
+          [[ -n "$info" ]] || { echo "::error::Missing build-info.txt for expenses"; exit 1; }
+          built_sha="$(sed -n 's/^upstream_commit=//p' "$info" | head -n 1)"
+          state="$(jq -cn --arg app expenses --arg sha "$built_sha" '{($app): $sha}')"
+          printf '%s' "$state" > "$RUNNER_TEMP/publish-state.json"
+          ./scripts/publish-fdroid.sh --apk-dir dist --state-json "$state"
+
+      - name: Update README app table
+        run: ./scripts/update-readme.sh --apk-dir dist
+
+      - name: Commit repository changes
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git config user.name "[DSH]"
+          git config user.email "noreply@deepseek.com"
+          state="$(cat "$RUNNER_TEMP/publish-state.json" 2>/dev/null || echo '{}')"
+          push_remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git add fdroid/repo fdroid/.build-state.json README.md README.zh-CN.md
+          git diff --cached --quiet && exit 0
+          git commit -m "Update F-Droid repo [skip ci]"
+          for attempt in 1 2 3; do
+            git rebase --abort 2>/dev/null || true
+            if git pull --rebase origin main && git push "$push_remote" HEAD:main; then
+              echo "::notice::Published fdroid/repo to main"
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            git fetch --quiet origin main
+            git reset --hard origin/main
+            ./scripts/publish-fdroid.sh --apk-dir dist --state-json "$state"
+            ./scripts/update-readme.sh --apk-dir dist
+            git add fdroid/repo fdroid/.build-state.json README.md README.zh-CN.md
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "Update F-Droid repo [skip ci]"
+            sleep $(( attempt * 5 ))
+          done
+          exit 1
+
+      - name: Verify F-Droid index is clean
+        id: index_check
+        run: |
+          set -euo pipefail
+          git rebase --abort 2>/dev/null || true
+          python3 - <<'PY'
+          import json, pathlib, xml.etree.ElementTree as ET
+          repo = pathlib.Path("fdroid/repo")
+          json.loads((repo / "index-v1.json").read_text(encoding="utf-8"))
+          json.loads((repo / "index-v2.json").read_text(encoding="utf-8"))
+          ET.parse(repo / "index.xml")
+          PY
+
+      - name: Configure Pages
+        if: steps.index_check.outcome == 'success'
+        continue-on-error: true
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        if: steps.index_check.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: fdroid
+
+      - name: Deploy Pages
+        id: deployment
+        if: steps.index_check.outcome == 'success'
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+  record:
+    name: Record the 10-day window
+    needs:
+      - build
+      - publish
+    if: always() && needs.build.result == 'success' && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Update the watch state
+        run: |
+          set -euo pipefail
+          now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          tmp="$(mktemp)"
+          if [[ -f .watch-state.json ]]; then
+            jq --arg app expenses --arg ts "$now" '. + {($app): $ts}' .watch-state.json >"$tmp"
+          else
+            jq -n --arg app expenses --arg ts "$now" '{($app): $ts}' >"$tmp"
+          fi
+          mv "$tmp" .watch-state.json
+          git config user.name "[DSH]"
+          git config user.email "noreply@deepseek.com"
+          git add .watch-state.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Record the expenses upstream window [skip ci]"
+          git pull --rebase origin main && git push origin HEAD:main || true

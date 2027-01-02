@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 11:55:54 +0800
+Subject: [PATCH] Make the subscription cards follow the week/month/year switch
+
+Tapping the home bottom bar changed the summary amount and its period label,
+but the cards below kept showing the same number: their price came from
+CardPriceMode alone (monthly, yearly or billed) and never looked at the period
+the user had switched to.
+
+The cards now take the same period the bottom bar cycles, and the equivalent
+price modes scale with it: week is monthly x 12/52, month is the monthly price
+and year is monthly x 12, the same factors the summary already used. The billed
+mode still shows the merchant's actual charge, because that is not a period
+conversion, and the hidden mode still shows nothing.
+
+The settings card preview keeps the default period (month) so it previews the
+card itself rather than a passing selection.
+---
+ .../shared/ui/RecurringExpenseOverview.kt        |  3 +++
+ .../expensetracker/shared/ui/TillaExpenseCard.kt | 16 ++++++++++++----
+ 2 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/RecurringExpenseOverview.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/RecurringExpenseOverview.kt
+index fcfa960..a5a2eb4 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/RecurringExpenseOverview.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/RecurringExpenseOverview.kt
+@@ -75,6 +75,8 @@ fun RecurringExpenseOverview(
+     val cardShowTagDots by userPreferencesRepository.cardShowTagDots.collectAsState()
+     val cardStyle by userPreferencesRepository.cardStyle.collectAsState()
+     val selectedFilter by recurringExpenseViewModel.selectedFilter.collectAsState()
++    // Same period the bottom bar cycles, so the cards quote the same cadence.
++    val averageExpensesPeriod by recurringExpenseViewModel.averageExpensesPeriod.collectAsState()
+ 
+     val layout =
+         CardLayoutPrefs(
+@@ -128,6 +130,7 @@ fun RecurringExpenseOverview(
+                 expense = recurringExpenseData,
+                 today = today,
+                 onClick = onExpenseClick,
++                period = averageExpensesPeriod,
+                 layout = layout,
+             )
+         }
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
+index 41325fe..adefacc 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
+@@ -40,7 +40,9 @@ import de.dbauer.expensetracker.shared.data.RecurringExpenseData
+ import de.dbauer.expensetracker.shared.model.RenewalProgress
+ import de.dbauer.expensetracker.shared.model.renewalProgressFor
+ import de.dbauer.expensetracker.shared.ui.elements.WavyProgressBar
++import de.dbauer.expensetracker.shared.toCurrencyString
+ import de.dbauer.expensetracker.shared.ui.home.CardActualDatePattern
++import de.dbauer.expensetracker.shared.ui.home.averageExpenseForPeriod
+ import de.dbauer.expensetracker.shared.ui.home.CardDateMode
+ import de.dbauer.expensetracker.shared.ui.home.CardDatePattern
+ import de.dbauer.expensetracker.shared.ui.home.CardLayoutPrefs
+@@ -140,6 +142,9 @@ fun TillaExpenseCard(
+     onClick: (Int) -> Unit,
+     modifier: Modifier = Modifier,
+     compact: Boolean = false,
++    // 0 = week, 1 = month, 2 = year. Follows the home bottom-bar switch so every card quotes
++    // the same cadence as the summary; the settings preview keeps the default (month).
++    period: Int = 1,
+     layout: CardLayoutPrefs = CardLayoutPrefs(compact = compact),
+ ) {
+     val compactCard = compact || layout.compact
+@@ -162,13 +167,16 @@ fun TillaExpenseCard(
+         }
+     val billedPrice = expense.originalPrice ?: expense.price
+     val priceText =
+-        remember(expense.price, expense.monthlyPrice, expense.originalPrice, layout.priceMode) {
++        remember(expense.price, expense.monthlyPrice, expense.originalPrice, layout.priceMode, period) {
+             when (layout.priceMode) {
++                // The billed price is what the merchant actually charges, so it does not scale.
+                 CardPriceMode.Billed -> billedPrice.toCurrencyString()
+-                CardPriceMode.Monthly -> expense.monthlyPrice.toCurrencyString()
+-                CardPriceMode.Yearly ->
+-                    expense.monthlyPrice.copy(value = expense.monthlyPrice.value * 12f).toCurrencyString()
+                 CardPriceMode.Hidden -> null
++                // Monthly and Yearly both follow the home period switch, so switching the
++                // bottom bar to week/month/year changes every card, not just the summary.
++                else ->
++                    averageExpenseForPeriod(expense.monthlyPrice.value, period)
++                        .toCurrencyString(expense.monthlyPrice.currencyCode)
+             }
+         }
+     val secondaryPriceText =

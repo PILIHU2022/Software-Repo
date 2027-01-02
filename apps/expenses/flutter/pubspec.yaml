@@ -1,0 +1,41 @@
+name: recurring_expense_tracker_flutter
+description: "Recurring Expense Tracker — local-first subscription & recurring expense tracker with MD3 Expressive UI."
+publish_to: 'none'
+version: 0.22.0+6901
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  sqflite: ^2.4.2
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  shared_preferences: ^2.5.3
+  file_picker: ^10.3.3
+  flutter_local_notifications: ^19.4.0
+  timezone: ^0.10.1
+  http: ^1.5.0
+  intl: ^0.20.3
+  collection: ^1.19.1
+  url_launcher: ^6.3.2
+  archive: ^4.0.7
+  flutter_svg: ^2.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/tilla_services.json
+    - assets/data/worldvectorlogo_services.json
+    - assets/data/currencies.json
+    - assets/data/exchange_rates.json
+    - assets/services/icons/
+    - assets/services/vendor/

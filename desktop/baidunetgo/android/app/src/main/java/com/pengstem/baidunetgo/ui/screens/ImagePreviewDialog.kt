@@ -85,6 +85,8 @@ import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.ByteRateTracker
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.redactNetdiskAddresses
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -490,9 +492,15 @@ internal fun ImagePreviewDialog(
                             LinearProgressIndicator(
                                 progress = { fraction },
                                 modifier = Modifier.fillMaxWidth(),
+                                color = softProgressIndicatorColor(),
+                                trackColor = softProgressTrackColor(),
                             )
                         } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = softProgressIndicatorColor(),
+                                trackColor = softProgressTrackColor(),
+                            )
                         }
                         val detail = when {
                             fetched > 0L && totalBytes > 0L && downloadSpeed > 0L -> stringResource(

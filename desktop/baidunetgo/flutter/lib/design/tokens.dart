@@ -47,47 +47,54 @@ class BngColors {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// 进度条轨道：10% 前景色，浅色/深色下都自然融入卡片。
+  Color get progressTrack => text.withValues(alpha: 0.10);
+
+  /// 进度填充：与所在表面轻混 16%，降低荧光感又保持可辨。
+  Color progressFill([Color? base]) =>
+      Color.lerp(base ?? accent, surface, 0.16) ?? (base ?? accent);
+
   /// 深色主题：比纯黑柔和，卡片按层抬升，接近 123pan 的深色与 Fluent。
   static BngColors dark(Color accent) => BngColors(
-        brightness: Brightness.dark,
-        background: const Color(0xFF121418),
-        surface: const Color(0xFF1A1D23),
-        surfaceHigh: const Color(0xFF22262E),
-        surfaceHigher: const Color(0xFF2B303A),
-        outline: const Color(0xFF343A45),
-        text: const Color(0xFFE9ECF2),
-        muted: const Color(0xFF98A2B3),
-        accent: accent,
-        onAccent: Colors.white,
-        danger: const Color(0xFFF87171),
-        warning: const Color(0xFFFBBF24),
-        success: const Color(0xFF4ADE80),
-        folder: const Color(0xFFF5C451),
-        image: const Color(0xFF7DD3FC),
-        video: const Color(0xFFC4B5FD),
-        document: const Color(0xFF93C5FD),
-      );
+    brightness: Brightness.dark,
+    background: const Color(0xFF121418),
+    surface: const Color(0xFF1A1D23),
+    surfaceHigh: const Color(0xFF22262E),
+    surfaceHigher: const Color(0xFF2B303A),
+    outline: const Color(0xFF343A45),
+    text: const Color(0xFFE9ECF2),
+    muted: const Color(0xFF98A2B3),
+    accent: accent,
+    onAccent: Colors.white,
+    danger: const Color(0xFFF87171),
+    warning: const Color(0xFFFBBF24),
+    success: const Color(0xFF4ADE80),
+    folder: const Color(0xFFF5C451),
+    image: const Color(0xFF7DD3FC),
+    video: const Color(0xFFC4B5FD),
+    document: const Color(0xFF93C5FD),
+  );
 
   /// 浅色主题：白色卡片、淡蓝背景。
   static BngColors light(Color accent) => BngColors(
-        brightness: Brightness.light,
-        background: const Color(0xFFF3F6FB),
-        surface: const Color(0xFFFFFFFF),
-        surfaceHigh: const Color(0xFFF7F9FC),
-        surfaceHigher: const Color(0xFFEDF2F9),
-        outline: const Color(0xFFDCE3EE),
-        text: const Color(0xFF1B2330),
-        muted: const Color(0xFF667085),
-        accent: accent,
-        onAccent: Colors.white,
-        danger: const Color(0xFFDC2626),
-        warning: const Color(0xFFD97706),
-        success: const Color(0xFF16A34A),
-        folder: const Color(0xFFEAB308),
-        image: const Color(0xFF0EA5E9),
-        video: const Color(0xFF8B5CF6),
-        document: const Color(0xFF2563EB),
-      );
+    brightness: Brightness.light,
+    background: const Color(0xFFF3F6FB),
+    surface: const Color(0xFFFFFFFF),
+    surfaceHigh: const Color(0xFFF7F9FC),
+    surfaceHigher: const Color(0xFFEDF2F9),
+    outline: const Color(0xFFDCE3EE),
+    text: const Color(0xFF1B2330),
+    muted: const Color(0xFF667085),
+    accent: accent,
+    onAccent: Colors.white,
+    danger: const Color(0xFFDC2626),
+    warning: const Color(0xFFD97706),
+    success: const Color(0xFF16A34A),
+    folder: const Color(0xFFEAB308),
+    image: const Color(0xFF0EA5E9),
+    video: const Color(0xFF8B5CF6),
+    document: const Color(0xFF2563EB),
+  );
 }
 
 /// 间距与圆角。
@@ -130,8 +137,11 @@ class BngType {
     height: 1.3,
   );
   static const TextStyle body = TextStyle(fontSize: 14, height: 1.4);
-  static const TextStyle bodyStrong =
-      TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.4);
+  static const TextStyle bodyStrong = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.w600,
+    height: 1.4,
+  );
   static const TextStyle small = TextStyle(fontSize: 12, height: 1.35);
   static const TextStyle tiny = TextStyle(fontSize: 11, height: 1.3);
   static const TextStyle mono = TextStyle(
@@ -165,17 +175,18 @@ class BngTheme {
   const BngTheme(this.colors, this.mode);
 
   ThemeData toThemeData() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: colors.accent,
-      brightness: colors.brightness,
-    ).copyWith(
-      surface: colors.surface,
-      surfaceContainerHighest: colors.surfaceHigh,
-      outline: colors.outline,
-      primary: colors.accent,
-      onPrimary: colors.onAccent,
-      error: colors.danger,
-    );
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: colors.accent,
+          brightness: colors.brightness,
+        ).copyWith(
+          surface: colors.surface,
+          surfaceContainerHighest: colors.surfaceHigh,
+          outline: colors.outline,
+          primary: colors.accent,
+          onPrimary: colors.onAccent,
+          error: colors.danger,
+        );
     return ThemeData(
       colorScheme: scheme,
       scaffoldBackgroundColor: colors.background,
@@ -209,8 +220,8 @@ class BngTheme {
         },
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: colors.accent,
-        linearTrackColor: colors.surfaceHigher,
+        color: colors.progressFill(),
+        linearTrackColor: colors.progressTrack,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
@@ -267,4 +278,7 @@ class BngTheme {
 enum AppThemeMode { system, dark, light }
 
 /// 全局 token（由 BngApp 设置）。
-BngTheme bngTheme = BngTheme(BngColors.dark(const Color(0xFF5B8DEF)), AppThemeMode.dark);
+BngTheme bngTheme = BngTheme(
+  BngColors.dark(const Color(0xFF5B8DEF)),
+  AppThemeMode.dark,
+);

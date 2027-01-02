@@ -11,6 +11,7 @@ import '../core/store.dart';
 import '../design/tokens.dart';
 import '../design/pickers.dart';
 import '../design/widgets.dart';
+import 'gpg_keys.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -204,28 +205,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 store.settings.threads,
                 (v) => store.patchSettings({'threads': v}),
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               _numberRow(
                 '同时下载数',
                 '一次跑几个下载任务，和上传分开算',
                 store.settings.parallelDown,
                 (v) => store.patchSettings({'parallel_download': v}),
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               _numberRow(
                 '同时上传数',
                 '一次跑几个上传任务，下载再多也不占它的名额',
                 store.settings.parallelUp,
                 (v) => store.patchSettings({'parallel_upload': v}),
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               _numberRow(
                 '上传连接数',
                 '单个文件同时开几个连接',
                 store.settings.upload,
                 (v) => store.patchSettings({'upload': v}),
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               BngSettingRow(
                 title: '下载位置',
                 subtitle: !store.isAndroid
@@ -255,14 +280,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   }
                 },
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               _numberRow(
                 '下载限速',
                 'MB/s，0 表示不限速',
                 store.settings.downLimit,
                 (v) => store.patchSettings({'down_limit': v}),
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               _numberRow(
                 '上传限速',
                 'MB/s，0 表示不限速',
@@ -286,27 +323,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: _networkText(),
                   icon: Icons.network_check_rounded,
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
+                ),
                 _switchRow(
                   '流量下播放最低画质',
                   '移动流量打开视频时从最低画质开始；Wi-Fi 仍是原画',
                   store.settings.lowestOnCellular,
                   (v) => store.patchSettings({'lowest_on_cellular': v}),
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
+                ),
                 _switchRow(
                   '流量下不自动备份',
                   '只跳过自动备份，手动「立即备份」照常',
                   store.settings.wifiOnly,
                   (v) => store.patchSettings({'wifi_only': v}),
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
+                ),
                 _switchRow(
                   '省电模式下不自动备份',
                   '省电模式只跳过自动备份，不影响画质',
                   store.settings.noBackupOnPowerSave,
-                  (v) =>
-                      store.patchSettings({'no_backup_on_power_save': v}),
+                  (v) => store.patchSettings({'no_backup_on_power_save': v}),
                 ),
               ],
             ),
@@ -324,7 +378,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: Icons.palette_rounded,
                 trailing: _themeChoice(context),
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               BngSettingRow(
                 title: '强调色',
                 subtitle: store.settings.accentColor.isEmpty
@@ -361,6 +421,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
             ],
           ),
         ),
@@ -375,7 +442,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: store.status.version,
                 icon: Icons.info_outline_rounded,
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               BngSettingRow(
                 title: '更新地址',
                 subtitle: store.settings.updateUrl.isEmpty
@@ -386,7 +459,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: () => _editUpdateUrl(context),
               ),
               if (store.updateInfo != null) ...[
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
+                ),
                 Padding(
                   padding: const EdgeInsets.all(BngSpace.lg),
                   child: Column(
@@ -459,9 +538,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Text(
                     PlatformBridge.isLinux
                         ? 'Linux 应用内更新会同时替换程序与运行库文件，重启后生效；'
-                            '若安装在系统目录没有写权限，会提示手动覆盖。'
+                              '若安装在系统目录没有写权限，会提示手动覆盖。'
                         : 'Windows 更新包为便携 zip：下载后点「更新应用」在文件夹中定位，'
-                            '退出应用并解压覆盖到原安装目录即可，登录状态与设置保留。',
+                              '退出应用并解压覆盖到原安装目录即可，登录状态与设置保留。',
                     style: BngType.tiny.copyWith(color: c.muted),
                   ),
                 ),
@@ -543,31 +622,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                _shortcutRow(
-                  '剪切 / 复制 / 粘贴',
-                  'Ctrl+C · Ctrl+X · Ctrl+V',
+                _shortcutRow('剪切 / 复制 / 粘贴', 'Ctrl+C · Ctrl+X · Ctrl+V'),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
-                _shortcutRow(
-                  '复制路径 / 打开剪贴板分享',
-                  'Ctrl+Shift+C · Ctrl+Shift+V',
+                _shortcutRow('复制路径 / 打开剪贴板分享', 'Ctrl+Shift+C · Ctrl+Shift+V'),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
                 _shortcutRow(
                   '全选 / 新建文件夹 / 刷新',
                   'Ctrl+A · Ctrl+Shift+N · F5 / Ctrl+R',
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
+                ),
                 _shortcutRow(
                   '下载 / 详情 / 视图',
                   'Ctrl+D · Ctrl+I · Ctrl+1 / Ctrl+2',
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
-                _shortcutRow(
-                  '重命名 / 删除 / 打开',
-                  'F2 · Delete/Backspace · Enter',
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
                 ),
-                Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+                _shortcutRow('重命名 / 删除 / 打开', 'F2 · Delete/Backspace · Enter'),
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: c.outline.withValues(alpha: 0.4),
+                ),
                 _shortcutRow(
                   '搜索 / 返回上级 / 取消选择',
                   'Ctrl+F · Alt+↑ / Ctrl+↑ · Esc',
@@ -580,13 +680,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _section('备份'),
         BngCard(
           padding: EdgeInsets.zero,
-          child: BngSettingRow(
-            title: '备份设置',
-            subtitle:
-                '${store.backup.entries} 个文件已备份 · 上次 ${store.backup.lastRun.isEmpty ? '从未' : store.backup.lastRun}',
-            icon: Icons.cloud_upload_rounded,
-            trailing: Icon(Icons.chevron_right_rounded, color: c.muted),
-            onTap: () => store.selectTab(2),
+          child: Column(
+            children: [
+              BngSettingRow(
+                title: '备份设置',
+                subtitle:
+                    '${store.backup.entries} 个文件已备份 · 上次 ${store.backup.lastRun.isEmpty ? '从未' : store.backup.lastRun}',
+                icon: Icons.cloud_upload_rounded,
+                trailing: Icon(Icons.chevron_right_rounded, color: c.muted),
+                onTap: () => store.selectTab(2),
+              ),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
+              BngSettingRow(
+                title: 'GPG 密钥与签名',
+                subtitle: _gpgSummary(),
+                icon: Icons.key_rounded,
+                trailing: Icon(Icons.chevron_right_rounded, color: c.muted),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => GpgKeysScreen(store: store),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: BngSpace.lg),
@@ -600,7 +722,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'Flutter 界面 + Go 无头核心 · 社区修复版',
                 icon: Icons.cloud_rounded,
               ),
-              Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: c.outline.withValues(alpha: 0.4)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: c.outline.withValues(alpha: 0.4),
+              ),
               BngSettingRow(
                 title: '开源许可',
                 subtitle: 'GPL-3.0-only · 与上游作者无关',
@@ -714,6 +842,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ),
   );
 
+  String _gpgSummary() {
+    final backup = store.backup;
+    final keys = backup.signers;
+    if (keys.isEmpty) {
+      final signer = backup.signer;
+      return signer == null
+          ? '尚未导入签名密钥'
+          : '已导入 1 把密钥 · 当前签名：${signer.displayName}';
+    }
+    BackupKey? selected = backup.signer;
+    if (selected == null) {
+      for (final key in keys) {
+        if (key.selected) {
+          selected = key;
+          break;
+        }
+      }
+    }
+    final count = '已导入 ${keys.length} 把密钥';
+    return selected == null
+        ? '$count · 尚未选择签名密钥'
+        : '$count · 当前签名：${selected.displayName}';
+  }
+
   Widget _shortcutRow(String title, String keys) => Padding(
     padding: const EdgeInsets.symmetric(
       horizontal: BngSpace.lg,
@@ -741,9 +893,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _networkText() {
     final net = store.network;
     if (!net.connected) return '无网络';
-    final base = net.wifi
-        ? 'Wi-Fi'
-        : (net.metered ? '移动流量' : '其他网络');
+    final base = net.wifi ? 'Wi-Fi' : (net.metered ? '移动流量' : '其他网络');
     return '$base · 省电模式${net.powerSave ? '开启' : '关闭'}';
   }
 
@@ -1175,9 +1325,7 @@ class _AutoTuneCard extends StatelessWidget {
         signedIn &&
         !running &&
         (clientError.isNotEmpty || backendError.isNotEmpty);
-    final summaryColor = failed
-        ? c.danger
-        : (signedIn ? c.text : c.muted);
+    final summaryColor = failed ? c.danger : (signedIn ? c.text : c.muted);
     final configText = config != null && config.threads > 0
         ? '当前生效：每个文件 ${config.threads} 个连接 · '
               '同时 ${config.parallel} 个文件 · '
@@ -1237,16 +1385,10 @@ class _AutoTuneCard extends StatelessWidget {
               ],
             )
           else
-            Text(
-              summary,
-              style: BngType.small.copyWith(color: summaryColor),
-            ),
+            Text(summary, style: BngType.small.copyWith(color: summaryColor)),
           if (configText != null) ...[
             const SizedBox(height: BngSpace.sm),
-            Text(
-              configText,
-              style: BngType.tiny.copyWith(color: c.muted),
-            ),
+            Text(configText, style: BngType.tiny.copyWith(color: c.muted)),
           ],
           if (config != null && config.hosts.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -1260,9 +1402,7 @@ class _AutoTuneCard extends StatelessWidget {
           if (current != null) ...[
             const SizedBox(height: 4),
             Text(
-              autoOn
-                  ? '自动优化已开启，连接数来自最近一次测速'
-                  : '手动连接数生效；测速仍会采用实测的线路、块大小与预读',
+              autoOn ? '自动优化已开启，连接数来自最近一次测速' : '手动连接数生效；测速仍会采用实测的线路、块大小与预读',
               style: BngType.tiny.copyWith(color: c.muted),
             ),
           ],
@@ -1298,17 +1438,19 @@ class _BngSwitch extends StatelessWidget {
     super.key,
     required this.value,
     required this.onChanged,
+    this.label = '自动优化传输开关',
   });
 
   final bool value;
   final ValueChanged<bool> onChanged;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
       toggled: value,
-      label: '自动优化传输开关',
+      label: label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => onChanged(!value),
@@ -1323,11 +1465,11 @@ class _BngSwitch extends StatelessWidget {
             borderRadius: BorderRadius.circular(BngSpace.radiusPill),
             border: Border.all(color: value ? c.accent : c.outline),
           ),
-        child: AnimatedAlign(
-          duration: BngMotion.panel,
-          curve: BngMotion.curveDecelerate,
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: AnimatedContainer(
+          child: AnimatedAlign(
+            duration: BngMotion.panel,
+            curve: BngMotion.curveDecelerate,
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: AnimatedContainer(
               duration: BngMotion.fade,
               curve: BngMotion.curve,
               width: 20,

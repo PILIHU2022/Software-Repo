@@ -993,18 +993,43 @@ data class BackupKey(
     val email: String = "",
     /** 完整的大写十六进制指纹（Go 为 Android 新增；Flutter 忽略此字段）。 */
     val fingerprint: String = "",
+    /** 用户在本机给这把密钥起的名称；空串表示继续显示密钥自带的 User ID。 */
+    val label: String = "",
+    /** false 表示用户明确不信任这把密钥。 */
+    val trusted: Boolean = true,
+    /** false 表示这把密钥不能用于签名（例如缺少私钥）。 */
+    val canSign: Boolean = true,
+    /** 是否为当前选中的签名密钥。 */
+    val selected: Boolean = false,
 ) {
-    val label: String
-        get() = if (name.isEmpty()) {
-            id
-        } else if (email.isEmpty()) {
-            "$name（$id）"
-        } else {
-            "$name <$email>（$id）"
-        }
-
     /** 指纹后 8 位，与 Android 界面显示的一致；没有指纹时是空串。 */
     val shortFingerprint: String get() = fingerprint.takeLast(8)
+
+    /**
+     * 界面标题：优先用户设置名称，其次密钥自带的 name / email，最后短密钥 ID。
+     */
+    val displayTitle: String
+        get() = label.trim()
+            .ifEmpty { name.trim() }
+            .ifEmpty { email.trim() }
+            .ifEmpty { shortFingerprint }
+            .ifEmpty { id }
+
+    /**
+     * 界面展示的 "Name <email>"。Go 核心返回的 name 可能已经是完整 User ID
+     * （如 "Alice <alice@example.com>"），这时不再重复拼接 email。
+     */
+    val userIdDisplay: String
+        get() {
+            val userName = name.trim()
+            val userEmail = email.trim()
+            return when {
+                userName.isBlank() -> userEmail
+                userEmail.isBlank() -> userName
+                userName.contains('<') && userName.endsWith('>') -> userName
+                else -> "$userName <$userEmail>"
+            }
+        }
 
     companion object {
         fun fromJson(json: JsonObject): BackupKey = BackupKey(
@@ -1012,6 +1037,10 @@ data class BackupKey(
             name = json.jsonString("name"),
             email = json.jsonString("email"),
             fingerprint = json.jsonString("fingerprint"),
+            label = json.jsonString("label"),
+            trusted = json.jsonBoolOrTrue("trusted"),
+            canSign = json.jsonBoolOrTrue("canSign"),
+            selected = json.jsonBool("selected"),
         )
     }
 }
@@ -1158,39 +1187,50 @@ data class BackupStatus(
     val passSet: Boolean = false,
     val recipients: List<BackupKey> = emptyList(),
     val signer: BackupKey? = null,
+    /** 已导入的全部签名密钥；空列表时仍可由 [signer] 兼容旧核心。 */
+    val signers: List<BackupKey> = emptyList(),
 ) {
     companion object {
-        fun fromJson(json: JsonObject): BackupStatus = BackupStatus(
-            running = json.jsonBool("running"),
-            paused = json.jsonBool("paused"),
-            // phase / note 在后端 BackupStatus 顶层，不在 progress 里。
-            phase = json.jsonString("phase"),
-            note = json.jsonString("note"),
-            phaseSeconds = json.jsonInt("phaseSeconds"),
-            uploadSpeed = json.jsonDouble("uploadSpeed"),
-            progress = json.jsonObject("progress")?.let(BackupProgress::fromJson) ?: BackupProgress(),
-            files = json.jsonObjectList("files").map(BackupFileProgress::fromJson),
-            plan = json.jsonInt("plan"),
-            remaining = json.jsonInt("remaining"),
-            speed = json.jsonDouble("speed"),
-            lastRun = json.jsonString("lastRun"),
-            uploaded = json.jsonInt("uploaded"),
-            skipped = json.jsonInt("skipped"),
-            failed = json.jsonInt("failed"),
-            deleted = json.jsonInt("deleted"),
-            bytes = json.jsonLong("bytes"),
-            lastError = json.jsonString("lastError"),
-            errors = json.jsonStringList("errors"),
-            conflicts = json.jsonInt("conflicts"),
-            pendingConflicts = json.jsonObjectList("pendingConflicts").map(BackupConflict::fromJson),
-            conflictRunId = json.jsonLong("conflictRunId"),
-            nextRun = json.jsonString("nextRun"),
-            autoBlocked = json.jsonString("autoBlocked"),
-            entries = json.jsonInt("entries"),
-            passSet = json.jsonBool("passSet"),
-            recipients = json.jsonObjectList("recipients").map(BackupKey::fromJson),
-            signer = json.jsonObject("signer")?.let(BackupKey::fromJson),
-        )
+        fun fromJson(json: JsonObject): BackupStatus {
+            val signer = json.jsonObject("signer")?.let(BackupKey::fromJson)
+            val signersJson = json["signers"]
+            return BackupStatus(
+                running = json.jsonBool("running"),
+                paused = json.jsonBool("paused"),
+                // phase / note 在后端 BackupStatus 顶层，不在 progress 里。
+                phase = json.jsonString("phase"),
+                note = json.jsonString("note"),
+                phaseSeconds = json.jsonInt("phaseSeconds"),
+                uploadSpeed = json.jsonDouble("uploadSpeed"),
+                progress = json.jsonObject("progress")?.let(BackupProgress::fromJson) ?: BackupProgress(),
+                files = json.jsonObjectList("files").map(BackupFileProgress::fromJson),
+                plan = json.jsonInt("plan"),
+                remaining = json.jsonInt("remaining"),
+                speed = json.jsonDouble("speed"),
+                lastRun = json.jsonString("lastRun"),
+                uploaded = json.jsonInt("uploaded"),
+                skipped = json.jsonInt("skipped"),
+                failed = json.jsonInt("failed"),
+                deleted = json.jsonInt("deleted"),
+                bytes = json.jsonLong("bytes"),
+                lastError = json.jsonString("lastError"),
+                errors = json.jsonStringList("errors"),
+                conflicts = json.jsonInt("conflicts"),
+                pendingConflicts = json.jsonObjectList("pendingConflicts").map(BackupConflict::fromJson),
+                conflictRunId = json.jsonLong("conflictRunId"),
+                nextRun = json.jsonString("nextRun"),
+                autoBlocked = json.jsonString("autoBlocked"),
+                entries = json.jsonInt("entries"),
+                passSet = json.jsonBool("passSet"),
+                recipients = json.jsonObjectList("recipients").map(BackupKey::fromJson),
+                signer = signer,
+                signers = if (signersJson is JsonArray) {
+                    json.jsonObjectList("signers").map(BackupKey::fromJson)
+                } else {
+                    listOfNotNull(signer)
+                },
+            )
+        }
     }
 }
 

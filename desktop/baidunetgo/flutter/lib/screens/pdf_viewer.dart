@@ -280,8 +280,8 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
                   key: const ValueKey('pdf-page-progress'),
                   value: (_currentPage + 1) / count,
                   minHeight: 3,
-                  backgroundColor: c.surfaceHigher,
-                  valueColor: AlwaysStoppedAnimation(c.accent),
+                  backgroundColor: c.progressTrack,
+                  valueColor: AlwaysStoppedAnimation(c.progressFill()),
                 ),
               )
             : null,

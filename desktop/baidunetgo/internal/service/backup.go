@@ -57,6 +57,12 @@ var runBackup = backup.Run
 type backupSecret struct {
 	Passphrase       string `json:"passphrase"`
 	SignerPassphrase string `json:"signer_passphrase,omitempty"`
+	// The multi-signer fields are keyed by the full upper-case fingerprint.
+	// SignerPassphrase stays beside them for older readers of this file.
+	SignerPassphrases         map[string]string `json:"signer_passphrases,omitempty"`
+	SignerLabels              map[string]string `json:"signer_labels,omitempty"`
+	SignerUntrusted           map[string]bool   `json:"signer_untrusted,omitempty"`
+	SelectedSignerFingerprint string            `json:"selected_signer_fingerprint,omitempty"`
 }
 
 // backupState is the 备份 page's state and the run under way.
@@ -115,6 +121,12 @@ type backupState struct {
 	recRaw     string
 	signer     pgp.Key
 	signerPass string
+	// signers holds every imported signing private key in import order. A
+	// signer stays in the list even when it is untrusted or cannot currently
+	// be unlocked; signer and signerPass mirror only the selected trusted key
+	// that the backup run may use.
+	signers        []backupSignerEntry
+	selectedSigner string
 
 	// The run's conflict question: the files it found, the channel the
 	// answer goes back on, and a counter so a stale answer is ignored.
@@ -387,6 +399,20 @@ type BackupKey struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
+// BackupSigner is one imported signing private key. Label is the user's name
+// for the key and is independent of Name, which comes from the key's own User
+// ID. Signers is stable in import order.
+type BackupSigner struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	Fingerprint string `json:"fingerprint"`
+	Label       string `json:"label"`
+	Trusted     bool   `json:"trusted"`
+	CanSign     bool   `json:"canSign"`
+	Selected    bool   `json:"selected"`
+}
+
 // BackupStatus is what the 备份 page draws.
 type BackupStatus struct {
 	Running bool `json:"running"`
@@ -452,7 +478,10 @@ type BackupStatus struct {
 	// Keys the encrypted runs may use.
 	PassSet    bool        `json:"passSet"`
 	Recipients []BackupKey `json:"recipients"`
-	Signer     *BackupKey  `json:"signer,omitempty"`
+	// Signers lists every imported private signing key; Signer is the
+	// selected trusted key a backup may use, or nil when there is none.
+	Signers []BackupSigner `json:"signers"`
+	Signer  *BackupSigner  `json:"signer,omitempty"`
 }
 
 // BackupStatus returns the page's state, loading the state file and the
@@ -524,10 +553,7 @@ func (s *Service) BackupStatus() BackupStatus {
 	if !b.nextRun.IsZero() {
 		out.NextRun = timestamp(b.nextRun)
 	}
-	if b.signer != nil {
-		k := keyInfo(b.signer)
-		out.Signer = &k
-	}
+	out.Signers, out.Signer = b.signerStatusLocked()
 	// A conflict question the run is waiting on is carried in the status too,
 	// so a page that reopens or returns from the background can show it again
 	// without having caught the event. An orphan cache file from an earlier
@@ -718,8 +744,7 @@ func (s *Service) loadBackupKeysLocked() {
 	}
 	rec, raw := loadBackupRecipients(dir)
 	b.recipients, b.recRaw = rec, raw
-	b.signer = loadBackupSigner(dir)
-	b.signerPass, _ = readBackupSignerPass(dir)
+	s.loadBackupSignersLocked(dir)
 }
 
 // StartBackup starts a run over folders (or the configured ones when empty)
@@ -1491,18 +1516,23 @@ func (s *Service) SetBackupPassphrase(pass string) error {
 	if dir == "" {
 		return errors.New("假网盘不保存任何文件")
 	}
+	s.backup.mu.Lock()
+	defer s.backup.mu.Unlock()
 	if err := writeBackupPass(dir, pass); err != nil {
 		return err
 	}
-	s.backup.mu.Lock()
 	s.backup.pass, s.backup.passSet = pass, pass != ""
-	s.backup.mu.Unlock()
 	return nil
 }
 
 // ImportBackupKey imports an armored public key (recipient) or private key
-// (signer).
+// (signer). It is ImportBackupKeyWithLabel without a custom signer label.
 func (s *Service) ImportBackupKey(kind, data, passphrase string) error {
+	return s.importBackupKey(kind, data, passphrase, "")
+}
+
+// importBackupKey implements ImportBackupKey and ImportBackupKeyWithLabel.
+func (s *Service) importBackupKey(kind, data, passphrase, label string) error {
 	dir := s.backupDir()
 	if dir == "" {
 		return errors.New("假网盘不保存任何文件")
@@ -1562,27 +1592,14 @@ func (s *Service) ImportBackupKey(kind, data, passphrase string) error {
 		b.mu.Unlock()
 		return nil
 	case "signer":
-		key, err := pgp.ReadPrivateKey(strings.NewReader(data), passphrase)
-		if err != nil {
-			return fmt.Errorf("无法读取私钥：%w", err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, backupSignerFile), []byte(data+"\n"), 0o600); err != nil {
-			return err
-		}
-		if err := writeBackupSignerPass(dir, passphrase); err != nil {
-			return err
-		}
-		b := &s.backup
-		b.mu.Lock()
-		b.signer, b.signerPass = key, passphrase
-		b.mu.Unlock()
-		return nil
+		return s.importBackupSigners(dir, data, passphrase, label, false)
 	}
 	return errors.New("未知的密钥类型")
 }
 
-// RemoveBackupKey removes one recipient by short key ID, or the signer
-// when kind is "signer".
+// RemoveBackupKey removes one recipient by short key ID, or one signing key by
+// short ID or fingerprint. An empty signer ID still removes every signer, for
+// callers of the old single-signer API.
 func (s *Service) RemoveBackupKey(kind, id string) error {
 	dir := s.backupDir()
 	if dir == "" {
@@ -1616,10 +1633,7 @@ func (s *Service) RemoveBackupKey(kind, id string) error {
 		}
 		return nil
 	case "signer":
-		b.signer, b.signerPass = nil, ""
-		os.Remove(filepath.Join(dir, backupSignerFile))
-		writeBackupSignerPass(dir, "")
-		return nil
+		return s.removeBackupSignerLocked(dir, id)
 	}
 	return errors.New("未知的密钥类型")
 }
@@ -1646,7 +1660,7 @@ func (s *Service) GenerateBackupKeyPairWithAlgorithm(name, email, passphrase, al
 	if err != nil {
 		return "", err
 	}
-	if err := s.ImportBackupKey("signer", priv, passphrase); err != nil {
+	if err := s.importBackupSigners(s.backupDir(), priv, passphrase, "", true); err != nil {
 		return "", err
 	}
 	return pub, nil

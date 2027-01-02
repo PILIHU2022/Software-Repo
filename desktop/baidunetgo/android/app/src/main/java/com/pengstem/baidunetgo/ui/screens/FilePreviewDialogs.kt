@@ -66,6 +66,8 @@ import com.pengstem.baidunetgo.ui.components.ExpressiveDialog
 import com.pengstem.baidunetgo.ui.components.RowDivider
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.redactNetdiskAddresses
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -362,6 +364,8 @@ private fun PreviewLoadingDialog(
                     LinearProgressIndicator(
                         progress = { active.fraction.toFloat() },
                         modifier = Modifier.fillMaxWidth(),
+                        color = softProgressIndicatorColor(),
+                        trackColor = softProgressTrackColor(),
                     )
                     Text(
                         text = stringResource(
@@ -374,7 +378,11 @@ private fun PreviewLoadingDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = softProgressIndicatorColor(),
+                        trackColor = softProgressTrackColor(),
+                    )
                 }
             }
         },

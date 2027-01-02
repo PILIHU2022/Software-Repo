@@ -1,11 +1,65 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 设置页：传输 / 网络与省电 / 外观 / 更新（与 Flutter 设置页对等） -->
+    <!-- 设置页：GPG 密钥 / 传输 / 网络与省电 / 外观 / 更新（与 Flutter 设置页对等） -->
 
     <string name="settings_group_transfer">传输</string>
     <string name="settings_group_network">网络与省电</string>
     <string name="settings_group_appearance">外观</string>
     <string name="settings_group_update">更新</string>
+    <string name="settings_group_gpg">GPG 密钥</string>
+
+    <!-- GPG 签名密钥子页面 -->
+    <string name="settings_gpg">GPG 密钥与签名</string>
+    <string name="settings_gpg_desc">已导入 %1$d 把 · 当前签名：%2$s</string>
+    <string name="settings_gpg_desc_no_signer">已导入 %1$d 把 · 未选择签名密钥</string>
+    <string name="settings_gpg_desc_empty">尚未导入签名密钥</string>
+    <string name="gpg_keys_title">GPG 密钥与签名</string>
+    <string name="gpg_keys_desc">管理已导入的私钥、用户设置名称、信任状态与当前签名密钥。</string>
+    <string name="gpg_keys_actions">密钥操作</string>
+    <string name="gpg_keys_current_title">当前签名密钥</string>
+    <string name="gpg_keys_no_signer">未选择签名密钥</string>
+    <string name="gpg_keys_import">导入私钥</string>
+    <string name="gpg_keys_import_desc">粘贴或导入 ASCII Armor 格式的 OpenPGP 私钥</string>
+    <string name="gpg_keys_generate">生成密钥</string>
+    <string name="gpg_keys_generate_desc">在本机生成 PQC、RSA-3072 或 Ed25519 签名密钥</string>
+    <string name="gpg_keys_refresh">刷新密钥</string>
+    <string name="gpg_keys_list_count">已导入密钥（%1$d）</string>
+    <string name="gpg_keys_empty">还没有导入签名私钥。导入或生成后可在这里选择、重命名和管理信任状态。</string>
+    <string name="gpg_keys_key_user">密钥用户：%1$s</string>
+    <string name="gpg_keys_fingerprint">完整指纹</string>
+    <string name="gpg_keys_copy_fingerprint">复制完整指纹</string>
+    <string name="gpg_keys_fingerprint_copied">完整指纹已复制</string>
+    <string name="gpg_keys_status_current">当前使用</string>
+    <string name="gpg_keys_status_untrusted">不信任</string>
+    <string name="gpg_keys_status_cannot_sign">不可签名</string>
+    <string name="gpg_keys_select">选择用于签名</string>
+    <string name="gpg_keys_set_name">设置名称</string>
+    <string name="gpg_keys_rename">重命名</string>
+    <string name="gpg_keys_untrust">不信任</string>
+    <string name="gpg_keys_restore_trust">恢复信任</string>
+    <string name="gpg_keys_delete">删除</string>
+    <string name="gpg_keys_untrust_title">不再信任这把密钥？</string>
+    <string name="gpg_keys_untrust_message">「%1$s」会被标记为不信任；如果它正在用于签名，选择会被自动取消。恢复信任后可重新选择。</string>
+    <string name="gpg_keys_untrust_confirm">设为不信任</string>
+    <string name="gpg_keys_delete_title">删除这把签名密钥？</string>
+    <string name="gpg_keys_delete_message">「%1$s」的私钥将从本机删除，之后不能再用于签名；已经生成的签名文件不受影响。</string>
+    <string name="gpg_keys_delete_confirm">删除密钥</string>
+    <string name="gpg_keys_import_title">导入签名私钥</string>
+    <string name="gpg_keys_import_dialog_desc">粘贴 ASCII Armor 格式的 OpenPGP 私钥。口令只用于在本机解锁私钥，不会上传。</string>
+    <string name="gpg_keys_generate_title">生成签名密钥</string>
+    <string name="gpg_keys_generate_dialog_desc">在本机生成新的签名密钥对，并可设置一个仅在本机使用的显示名称。</string>
+    <string name="gpg_keys_label">用户设置名称</string>
+    <string name="gpg_keys_label_title">编辑用户设置名称</string>
+    <string name="gpg_keys_label_desc">这个名称只保存在本机，方便区分多把密钥；不会修改密钥自带的 User ID。</string>
+    <string name="gpg_keys_label_hint">留空则显示密钥自带的 User ID；之后可随时修改。</string>
+    <string name="gpg_keys_label_clear">清除名称，恢复密钥原名</string>
+    <string name="gpg_key_selected">已切换签名密钥</string>
+    <string name="gpg_key_label_saved">用户设置名称已保存</string>
+    <string name="gpg_key_label_cleared">已清除用户设置名称</string>
+    <string name="gpg_key_label_save_failed">密钥已生成，但用户设置名称保存失败：%1$s</string>
+    <string name="gpg_key_trusted">已恢复信任</string>
+    <string name="gpg_key_untrusted">已设为不信任</string>
+    <string name="gpg_key_removed">已删除签名密钥</string>
 
     <!-- 传输：连接数 / 同时任务数 / 限速 -->
     <string name="settings_default">默认</string>

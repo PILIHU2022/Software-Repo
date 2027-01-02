@@ -1,0 +1,646 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 07:56:50 +0800
+Subject: [PATCH] Restore the tap-to-cycle bottom bar and make the renewal bar
+ wavy
+
+The bottom bar goes back to its original shape: one card you tap to cycle week
+-> month -> year, showing the spend for the selected period. The segmented
+control was the wrong interaction for a bar pinned under the list - it split the
+hit area into three small targets and pushed the amount away from the label.
+
+The per-card renewal bar becomes the Material 3 Expressive wavy indicator.
+LinearWavyProgressIndicator only ships in material3 1.5 and this app resolves
+1.4, so the geometry is drawn in-app from the values the official component uses:
+a 40 dp wavelength for a determinate bar and an amplitude of a tenth of the
+container height, with round caps and round joins. The amplitude is floored at
+1 dp because a literal 10% is invisible on a 7-8 dp bar, and clamped so the crest
+never clips the stroke.
+
+The wave phase is anchored at the left cap so crests stay put while the bar
+grows, which reads as one continuous wave instead of a sliding one. The fill
+still springs to its new share, and it never gets shorter than one stroke width,
+so a subscription that has just renewed shows a visible dot rather than nothing.
+
+The pure geometry (fill edge and wave offset) is extracted from the DrawScope so
+it can be unit-tested without a Compose runtime; the bounds are guarded because a
+pathologically narrow view would otherwise make coerceIn throw.
+
+The segmented-button summary, its strings and the period enum it needed are
+removed. The renewal model keeps its own file and its tests.
+---
+ .../values-zh-rCN/strings.xml                 |   3 -
+ .../composeResources/values/strings.xml       |   3 -
+ .../{ExpensePeriod.kt => RenewalProgress.kt}  |  66 --------
+ .../expensetracker/shared/ui/MainContent.kt   |  17 +-
+ .../shared/ui/TillaExpenseCard.kt             |  25 +--
+ .../shared/ui/elements/WavyProgressBar.kt     | 153 ++++++++++++++++++
+ .../shared/ui/home/HomeExpressiveSummary.kt   |  96 -----------
+ ...sePeriodTest.kt => RenewalProgressTest.kt} |  25 +--
+ .../elements/WavyProgressBarGeometryTest.kt   |  84 ++++++++++
+ 9 files changed, 255 insertions(+), 217 deletions(-)
+ rename shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/{ExpensePeriod.kt => RenewalProgress.kt} (63%)
+ create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+ delete mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt
+ rename shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/{ExpensePeriodTest.kt => RenewalProgressTest.kt} (85%)
+ create mode 100644 shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+
+diff --git a/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml b/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
+index c8de3db..5580ecb 100644
+--- a/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
++++ b/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
+@@ -400,10 +400,7 @@
+     <string name="settings_subscriptions_card_price_add_currency">附加默认货币</string>
+     <string name="settings_subscriptions_card_price_add_currency_summary">在账单价格下方同时显示换算后的价格</string>
+     <!-- MD3 Expressive 首页：续费进度与支出周期切换 -->
+-    <string name="home_renewal_progress">续费进度</string>
+     <string name="home_renewal_days_left">还剩 %1$d 天</string>
+     <string name="home_renewal_due_today">今天到期</string>
+     <string name="home_renewal_used_of_total">已用 %1$d / %2$d 天</string>
+-    <string name="home_period_switch_content_desc">切换支出周期</string>
+-    <string name="home_period_amount_label">支出</string>
+ </resources>
+diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
+index 9c3da11..e51774b 100644
+--- a/shared/src/commonMain/composeResources/values/strings.xml
++++ b/shared/src/commonMain/composeResources/values/strings.xml
+@@ -541,10 +541,7 @@
+     <string name="settings_subscriptions_card_price_add_currency">Add default currency</string>
+     <string name="settings_subscriptions_card_price_add_currency_summary">Show the converted price alongside the billed price</string>
+     <!-- MD3 Expressive home: renewal progress and spending period switch -->
+-    <string name="home_renewal_progress">Renewal</string>
+     <string name="home_renewal_days_left">%1$d days left</string>
+     <string name="home_renewal_due_today">Due today</string>
+     <string name="home_renewal_used_of_total">%1$d of %2$d days used</string>
+-    <string name="home_period_switch_content_desc">Switch spending period</string>
+-    <string name="home_period_amount_label">Spending</string>
+ </resources>
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/RenewalProgress.kt
+similarity index 63%
+rename from shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt
+rename to shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/RenewalProgress.kt
+index 2b62616..f99f036 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/RenewalProgress.kt
+@@ -7,72 +7,6 @@ import kotlinx.datetime.LocalDate
+ import kotlinx.datetime.TimeZone
+ import kotlinx.datetime.plus
+ import kotlinx.datetime.toLocalDateTime
+-import org.jetbrains.compose.resources.StringResource
+-import recurringexpensetracker.shared.generated.resources.Res
+-import recurringexpensetracker.shared.generated.resources.analytics_period_month
+-import recurringexpensetracker.shared.generated.resources.analytics_period_week
+-import recurringexpensetracker.shared.generated.resources.analytics_period_year
+-import recurringexpensetracker.shared.generated.resources.home_summary_per_month
+-import recurringexpensetracker.shared.generated.resources.home_summary_per_week
+-import recurringexpensetracker.shared.generated.resources.home_summary_per_year
+-
+-/**
+- * The window the home screen totals its spend over.
+- *
+- * [value] is the value already persisted in the preferences store and consumed by
+- * `averageExpensesPeriod`, so the existing setting, the settings screen and this enum stay
+- * interchangeable: 0 = week, 1 = month, 2 = year.
+- *
+- * Both labels reuse strings that the app already ships in every translated locale it maintains,
+- * so adding the switcher needs no new translation for the period names themselves.
+- */
+-enum class ExpensePeriod(
+-    val value: Int,
+-    /** Short name of the period, e.g. "Week". */
+-    val labelRes: StringResource,
+-    /** How the amount is phrased, e.g. "per week". */
+-    val perLabelRes: StringResource,
+-    /** Weeks/months/years per year, used to scale the monthly total. */
+-    val perYear: Float,
+-) {
+-    Week(
+-        value = 0,
+-        labelRes = Res.string.analytics_period_week,
+-        perLabelRes = Res.string.home_summary_per_week,
+-        perYear = 52f,
+-    ),
+-    Month(
+-        value = 1,
+-        labelRes = Res.string.analytics_period_month,
+-        perLabelRes = Res.string.home_summary_per_month,
+-        perYear = 12f,
+-    ),
+-    Year(
+-        value = 2,
+-        labelRes = Res.string.analytics_period_year,
+-        perLabelRes = Res.string.home_summary_per_year,
+-        perYear = 1f,
+-    ),
+-    ;
+-
+-    /** Next period in the week -> month -> year -> week order. */
+-    fun next(): ExpensePeriod = entries[(ordinal + 1) % entries.size]
+-
+-    companion object {
+-        fun fromInt(value: Int): ExpensePeriod = entries.firstOrNull { it.value == value } ?: Month
+-    }
+-}
+-
+-/** Scales a monthly total to [period]; the monthly value is returned unchanged for [Month]. */
+-fun monthlyToPeriod(
+-    monthlyExpense: Float,
+-    period: ExpensePeriod,
+-): Float =
+-    when (period) {
+-        ExpensePeriod.Week -> monthlyExpense * 12f / 52f
+-        ExpensePeriod.Month -> monthlyExpense
+-        ExpensePeriod.Year -> monthlyExpense * 12f
+-    }
+ 
+ /**
+  * How far one billing cycle of a subscription has run: the time already used out of the time
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+index 506349d..e2f4df4 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+@@ -61,7 +61,6 @@ import de.dbauer.expensetracker.shared.data.TagsPane
+ import de.dbauer.expensetracker.shared.data.UpcomingPane
+ import de.dbauer.expensetracker.shared.data.WhatsNew
+ import de.dbauer.expensetracker.shared.data.isInRoute
+-import de.dbauer.expensetracker.shared.model.ExpensePeriod
+ import de.dbauer.expensetracker.shared.model.backup.IBackupService
+ import de.dbauer.expensetracker.shared.model.database.IExpenseRepository
+ import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepository
+@@ -73,7 +72,8 @@ import de.dbauer.expensetracker.shared.ui.archive.ArchiveScreen
+ import de.dbauer.expensetracker.shared.ui.calendar.CalendarScreen
+ import de.dbauer.expensetracker.shared.ui.editexpense.EditRecurringExpenseScreen
+ import de.dbauer.expensetracker.shared.ui.home.HomeSearchField
+-import de.dbauer.expensetracker.shared.ui.home.HomeExpressiveSummary
++import de.dbauer.expensetracker.shared.ui.home.HomeSpendingSummary
++import de.dbauer.expensetracker.shared.ui.home.nextAverageExpensePeriod
+ import de.dbauer.expensetracker.shared.ui.home.TillaHomeTopBar
+ import de.dbauer.expensetracker.shared.ui.settings.SettingsScreen
+ import de.dbauer.expensetracker.shared.ui.settings.SyncBanner
+@@ -198,12 +198,17 @@ fun MainContent(
+         containerColor = MaterialTheme.colorScheme.background,
+         bottomBar = {
+             if (isHomeOrUnknown && homeViewModel.hasExpenses) {
+-                HomeExpressiveSummary(
++                // The original bottom bar: tapping it cycles the period week -> month -> year and
++                // shows the total for that period. It is a single tap target, not a segmented
++                // control, so the whole card stays one big hit area at the bottom of the list.
++                HomeSpendingSummary(
+                     monthlyExpense = homeViewModel.monthlyExpense,
+-                    period = ExpensePeriod.fromInt(averageExpensesPeriod),
++                    period = averageExpensesPeriod,
+                     currencyCode = currencyCode,
+-                    onSelectPeriod = {
+-                        homeViewModel.onAverageExpensesPeriodSelected(it.value)
++                    onClick = {
++                        homeViewModel.onAverageExpensesPeriodSelected(
++                            nextAverageExpensePeriod(averageExpensesPeriod),
++                        )
+                     },
+                 )
+             }
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
+index 2ec3cf5..41325fe 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
+@@ -16,13 +16,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.rounded.Category
+ import androidx.compose.material3.Icon
+-import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+-import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.animation.core.spring
+-import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+@@ -43,6 +39,7 @@ import de.dbauer.expensetracker.shared.data.Recurrence
+ import de.dbauer.expensetracker.shared.data.RecurringExpenseData
+ import de.dbauer.expensetracker.shared.model.RenewalProgress
+ import de.dbauer.expensetracker.shared.model.renewalProgressFor
++import de.dbauer.expensetracker.shared.ui.elements.WavyProgressBar
+ import de.dbauer.expensetracker.shared.ui.home.CardActualDatePattern
+ import de.dbauer.expensetracker.shared.ui.home.CardDateMode
+ import de.dbauer.expensetracker.shared.ui.home.CardDatePattern
+@@ -411,23 +408,13 @@ private fun CardRenewalStrip(
+                     bottom = if (compact) 10.dp else 13.dp,
+                 ),
+     ) {
+-        // The target fraction is animated with a spatial spring so the bar glides to its new
+-        // share when a payment lands, instead of snapping between frames.
+-        val animatedFraction by animateFloatAsState(
+-            targetValue = progress.fraction,
+-            animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+-            label = "renewalFraction",
+-        )
+-        LinearProgressIndicator(
+-            progress = { animatedFraction },
+-            modifier =
+-                Modifier
+-                    .fillMaxWidth()
+-                    .height(if (compact) 4.dp else 5.dp),
++        // Material 3 Expressive wavy bar. It springs to its new share when a payment lands
++        // instead of snapping, which is what makes the renewal read as a live measure.
++        WavyProgressBar(
++            fraction = progress.fraction,
+             color = barColor,
+             trackColor = trackColor,
+-            gapSize = 0.dp,
+-            drawStopIndicator = {},
++            height = if (compact) 7.dp else 8.dp,
+         )
+         Row(
+             modifier =
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+new file mode 100644
+index 0000000..fd4e80b
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+@@ -0,0 +1,153 @@
++package de.dbauer.expensetracker.shared.ui.elements
++
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.spring
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Path
++import androidx.compose.ui.graphics.StrokeJoin
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import kotlin.math.PI
++import kotlin.math.sin
++
++/**
++ * The Material 3 Expressive wavy progress bar, drawn in-app.
++ *
++ * `LinearWavyProgressIndicator` only exists in material3 1.5, and this app resolves 1.4 through
++ * compose-material3 1.9, so the geometry is reproduced here from the values the official
++ * component uses: a 40 dp wavelength for a determinate bar, an amplitude of a tenth of the
++ * container height, 4 dp of track/indicator separation and round stroke caps. Drawing it by hand
++ * also lets the fill and track take the card's own foreground colour, which the stock component
++ * would override with the theme primary.
++ *
++ * @param fraction how much of the bar is filled, 0f..1f
++ * @param color the fill colour
++ * @param trackColor the remaining track, drawn as a flat translucent band behind the wave
++ * @param height overall height of the bar; the wave stays inside it
++ * @param animate whether to spring the fill towards [fraction] instead of jumping
++ */
++@Composable
++fun WavyProgressBar(
++    fraction: Float,
++    color: Color,
++    trackColor: Color,
++    modifier: Modifier = Modifier,
++    height: Dp = 6.dp,
++    animate: Boolean = true,
++) {
++    val target = fraction.coerceIn(0f, 1f)
++    val animated by
++        animateFloatAsState(
++            targetValue = target,
++            animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
++            label = "wavyProgress",
++        )
++    val value = if (animate) animated else target
++
++    // Official proportions: 40 dp wavelength, amplitude = 10% of the container height.
++    val wavelengthDp = 40.dp
++    val amplitudeRatio = 0.1f
++
++    Canvas(
++        modifier =
++            modifier
++                .fillMaxWidth()
++                .height(height),
++    ) {
++        val strokeWidth = size.height * 0.62f
++        val capRadius = strokeWidth / 2f
++        val centreY = size.height / 2f
++        // Keep the wave inside the box: the centre line sits half a stroke from each edge, so
++        // the crest must not rise past that or the stroke would clip.
++        val wavelengthPx = wavelengthDp.toPx().coerceAtLeast(1f)
++        // A 10% amplitude is invisible at a 6-8 dp bar, so it is floored at 1 dp and then
++        // clamped to whatever vertical room the stroke leaves.
++        val amplitude =
++            (size.height * amplitudeRatio)
++                .coerceAtLeast(1.dp.toPx())
++                .coerceAtMost((centreY - capRadius).coerceAtLeast(0f))
++
++        // Track: the flat remainder behind the wave.
++        drawLine(
++            color = trackColor,
++            start = Offset(capRadius, centreY),
++            end = Offset(size.width - capRadius, centreY),
++            strokeWidth = strokeWidth * 0.82f,
++            cap = StrokeCap.Round,
++        )
++
++        if (value <= 0f) return@Canvas
++
++        // The fill spans from the left cap to [value] of the bar, but never shorter than one
++        // round cap so a tiny share still reads as a dot instead of vanishing.
++        val startX = capRadius
++        val endX = wavyFillEnd(size.width, value, strokeWidth, capRadius)
++
++        // A sine wave with its phase anchored at the left cap, so the crests stay put while the
++        // bar grows: the shape reads as one continuous wave rather than a sliding one.
++        val path = Path()
++        var x = startX
++        path.moveTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx))
++        val step = 1.5f
++        while (x < endX) {
++            x = (x + step).coerceAtMost(endX)
++            path.lineTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx))
++        }
++
++        drawPath(
++            path = path,
++            color = color,
++            style =
++                Stroke(
++                    width = strokeWidth,
++                    cap = StrokeCap.Round,
++                    join = StrokeJoin.Round,
++                ),
++        )
++    }
++}
++
++/**
++ * Right edge of the wavy fill for a bar of [width] filled to [fraction].
++ *
++ * Kept as a plain function so the geometry can be tested without a Compose runtime: the fill
++ * always starts one cap radius in, never ends closer than one stroke width after that (a tiny
++ * share still shows as a visible dot) and never runs past the right cap.
++ */
++internal fun wavyFillEnd(
++    width: Float,
++    fraction: Float,
++    strokeWidth: Float,
++    capRadius: Float,
++): Float {
++    val startX = capRadius
++    val minEnd = startX + strokeWidth
++    val maxEnd = (width - capRadius).coerceAtLeast(minEnd)
++    return (width * fraction.coerceIn(0f, 1f)).coerceIn(minEnd, maxEnd)
++}
++
++/**
++ * Vertical offset of the wave at [x] for a bar whose centre line is [centreY].
++ *
++ * A sine wave anchored at [startX] with the given [wavelength] and clamped [amplitude], matching
++ * the crest pattern the Material 3 Expressive wavy indicator uses.
++ */
++internal fun wavyOffsetY(
++    x: Float,
++    startX: Float,
++    centreY: Float,
++    amplitude: Float,
++    wavelength: Float,
++): Float {
++    val phase = 2.0 * PI * ((x - startX) / wavelength.coerceAtLeast(1f))
++    return centreY - amplitude * sin(phase).toFloat()
++}
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt
+deleted file mode 100644
+index 7cb1487..0000000
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt
++++ /dev/null
+@@ -1,96 +0,0 @@
+-package de.dbauer.expensetracker.shared.ui.home
+-
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.Spacer
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.width
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.SegmentedButton
+-import androidx.compose.material3.SegmentedButtonDefaults
+-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+-import androidx.compose.material3.Surface
+-import androidx.compose.material3.Text
+-import androidx.compose.runtime.Composable
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.semantics.contentDescription
+-import androidx.compose.ui.semantics.semantics
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.style.TextOverflow
+-import androidx.compose.ui.unit.dp
+-import de.dbauer.expensetracker.shared.model.ExpensePeriod
+-import de.dbauer.expensetracker.shared.model.monthlyToPeriod
+-import de.dbauer.expensetracker.shared.toCurrencyString
+-import org.jetbrains.compose.resources.stringResource
+-import recurringexpensetracker.shared.generated.resources.Res
+-import recurringexpensetracker.shared.generated.resources.home_period_amount_label
+-import recurringexpensetracker.shared.generated.resources.home_period_switch_content_desc
+-
+-/**
+- * MD3 Expressive replacement for the Tilla summary card.
+- *
+- * It shows the spend for the selected period next to a segmented control that switches the
+- * period between week, month and year. The per-subscription renewal bar lives inside each
+- * subscription card instead of here, so this surface stays a single compact row.
+- *
+- * Everything here is Material 3 Expressive vocabulary - `SegmentedButton` for the period switch,
+- * container shapes from the theme and tonal surfaces - so it adapts to every theme preset,
+- * dynamic colour and AMOLED variant the app already supports.
+- */
+-@Composable
+-fun HomeExpressiveSummary(
+-    monthlyExpense: Float,
+-    period: ExpensePeriod,
+-    currencyCode: String,
+-    onSelectPeriod: (ExpensePeriod) -> Unit,
+-    modifier: Modifier = Modifier,
+-) {
+-    val amount = monthlyToPeriod(monthlyExpense, period).toCurrencyString(currencyCode)
+-    val switchDescription = stringResource(Res.string.home_period_switch_content_desc)
+-
+-    Surface(
+-        modifier = modifier.fillMaxWidth(),
+-        shape = MaterialTheme.shapes.extraLarge,
+-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+-    ) {
+-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+-            Row(verticalAlignment = Alignment.CenterVertically) {
+-                Column(modifier = Modifier.weight(1f)) {
+-                    Text(
+-                        text = stringResource(Res.string.home_period_amount_label),
+-                        style = MaterialTheme.typography.labelMedium,
+-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    )
+-                    Text(
+-                        text = amount,
+-                        style = MaterialTheme.typography.headlineSmall,
+-                        fontWeight = FontWeight.SemiBold,
+-                        color = MaterialTheme.colorScheme.onSurface,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                }
+-                Spacer(modifier = Modifier.width(12.dp))
+-                SingleChoiceSegmentedButtonRow(
+-                    modifier = Modifier.semantics { contentDescription = switchDescription },
+-                ) {
+-                    ExpensePeriod.entries.forEachIndexed { index, entry ->
+-                        SegmentedButton(
+-                            selected = entry == period,
+-                            onClick = { onSelectPeriod(entry) },
+-                            shape = SegmentedButtonDefaults.itemShape(index, ExpensePeriod.entries.size),
+-                        ) {
+-                            Text(
+-                                text = stringResource(entry.labelRes),
+-                                style = MaterialTheme.typography.labelMedium,
+-                                maxLines = 1,
+-                            )
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-    }
+-}
+diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/RenewalProgressTest.kt
+similarity index 85%
+rename from shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt
+rename to shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/RenewalProgressTest.kt
+index ac76293..a09b0f1 100644
+--- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt
++++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/RenewalProgressTest.kt
+@@ -12,30 +12,7 @@ import kotlin.test.assertEquals
+ import kotlin.test.assertNull
+ import kotlin.test.assertTrue
+ 
+-class ExpensePeriodTest {
+-    @Test
+-    fun mapsPreferencesIntOntoTheEnum() {
+-        assertEquals(ExpensePeriod.Week, ExpensePeriod.fromInt(0))
+-        assertEquals(ExpensePeriod.Month, ExpensePeriod.fromInt(1))
+-        assertEquals(ExpensePeriod.Year, ExpensePeriod.fromInt(2))
+-        // Unknown values fall back to the default period instead of throwing.
+-        assertEquals(ExpensePeriod.Month, ExpensePeriod.fromInt(42))
+-    }
+-
+-    @Test
+-    fun cyclesWeekMonthYear() {
+-        assertEquals(ExpensePeriod.Month, ExpensePeriod.Week.next())
+-        assertEquals(ExpensePeriod.Year, ExpensePeriod.Month.next())
+-        assertEquals(ExpensePeriod.Week, ExpensePeriod.Year.next())
+-    }
+-
+-    @Test
+-    fun scalesTheMonthlyTotalToTheSelectedPeriod() {
+-        assertEquals(12f * 12f / 52f, monthlyToPeriod(12f, ExpensePeriod.Week), 0.0001f)
+-        assertEquals(12f, monthlyToPeriod(12f, ExpensePeriod.Month), 0.0001f)
+-        assertEquals(144f, monthlyToPeriod(12f, ExpensePeriod.Year), 0.0001f)
+-    }
+-
++class RenewalProgressTest {
+     @Test
+     fun reportsUsedAndTotalDaysInsideAMonthlyCycle() {
+         // Monthly on the 10th: the cycle from 10 Jan runs to 10 Feb, 31 days long.
+diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+new file mode 100644
+index 0000000..efd8892
+--- /dev/null
++++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+@@ -0,0 +1,84 @@
++package de.dbauer.expensetracker.shared.ui.elements
++
++import kotlin.math.abs
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertTrue
++
++class WavyProgressBarGeometryTest {
++    private val stroke = 5f
++    private val cap = stroke / 2f
++
++    @Test
++    fun fillStartsOneCapInAndEndsAtTheValue() {
++        // Half of a 200 px bar, with room for both caps.
++        val end = wavyFillEnd(width = 200f, fraction = 0.5f, strokeWidth = stroke, capRadius = cap)
++        assertEquals(100f, end, 0.001f)
++    }
++
++    @Test
++    fun aTinyShareStillShowsAsADot() {
++        // 0.1% of the bar would be sub-pixel; it must still be at least one stroke wide so the
++        // round cap has something to draw.
++        val end = wavyFillEnd(width = 200f, fraction = 0.001f, strokeWidth = stroke, capRadius = cap)
++        assertEquals(cap + stroke, end, 0.001f)
++        assertTrue(end > cap)
++    }
++
++    @Test
++    fun aFullBarStopsAtTheRightCap() {
++        val end = wavyFillEnd(width = 200f, fraction = 1f, strokeWidth = stroke, capRadius = cap)
++        assertEquals(200f - cap, end, 0.001f)
++    }
++
++    @Test
++    fun fractionIsClampedIntoRange() {
++        val wide = wavyFillEnd(width = 200f, fraction = 5f, strokeWidth = stroke, capRadius = cap)
++        assertEquals(200f - cap, wide, 0.001f)
++        val negative = wavyFillEnd(width = 200f, fraction = -3f, strokeWidth = stroke, capRadius = cap)
++        assertEquals(cap + stroke, negative, 0.001f)
++    }
++
++    @Test
++    fun aNarrowBarDoesNotThrowOrInvert() {
++        // Guards the coerceIn bounds: minimum must never exceed maximum.
++        val end = wavyFillEnd(width = 3f, fraction = 0.5f, strokeWidth = 20f, capRadius = 10f)
++        assertTrue(end.isFinite())
++        assertTrue(end >= 0f)
++    }
++
++    @Test
++    fun theWaveOscillatesAroundTheCentreLine() {
++        val centreY = 4f
++        val amplitude = 1f
++        val wavelength = 40f
++        // Quarter wavelength out is a crest, three quarters is a trough.
++        assertEquals(centreY - amplitude, wavyOffsetY(10f, 0f, centreY, amplitude, wavelength), 0.01f)
++        assertEquals(centreY + amplitude, wavyOffsetY(30f, 0f, centreY, amplitude, wavelength), 0.01f)
++        // At the anchor and at one full wavelength the wave is back on the centre line.
++        assertEquals(centreY, wavyOffsetY(0f, 0f, centreY, amplitude, wavelength), 0.01f)
++        assertEquals(centreY, wavyOffsetY(40f, 0f, centreY, amplitude, wavelength), 0.01f)
++    }
++
++    @Test
++    fun theWaveStaysWithinItsAmplitude() {
++        val centreY = 4f
++        val amplitude = 1.2f
++        val wavelength = 40f
++        var x = 0f
++        while (x <= 200f) {
++            val y = wavyOffsetY(x, 0f, centreY, amplitude, wavelength)
++            assertTrue(
++                abs(y - centreY) <= amplitude + 0.01f,
++                "offset at x=$x left the amplitude band: y=$y",
++            )
++            x += 0.5f
++        }
++    }
++
++    @Test
++    fun aZeroWavelengthDoesNotDivideByZero() {
++        val y = wavyOffsetY(5f, 0f, 4f, 1f, 0f)
++        assertTrue(y.isFinite())
++    }
++}

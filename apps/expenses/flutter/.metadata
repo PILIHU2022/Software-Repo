@@ -1,0 +1,17 @@
+# This file tracks properties of this Flutter project.
+# Used by Flutter tool to assess capabilities and perform upgrades etc.
+
+version:
+  channel: "stable"
+
+project_type: app
+
+migration:
+  platforms:
+    - platform: root
+    - platform: android
+      unmanaged_files:
+        - 'android/app/build.gradle.kts'
+        - 'android/app/src/main/AndroidManifest.xml'
+  unmanaged_files:
+    - 'lib/main.dart'

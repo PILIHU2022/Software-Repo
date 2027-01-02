@@ -320,6 +320,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     passphraseSet = backup?.passSet ?: false,
                     recipients = backup?.recipients?.map { key -> recipientUi(key) } ?: emptyList(),
                     signer = backup?.signer?.let { key -> signerUi(key) },
+                    gpgKeys = backup?.signers.orEmpty(),
                     backupAutoBlocked = backup?.autoBlocked ?: "",
                     folders = deriveFolders(settings, folderStatuses),
                     files = it.files.copy(
@@ -446,20 +447,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun recipientUi(key: BackupKey): RecipientUi =
         RecipientUi(
             keyId = key.id,
-            userId = backupUserId(key.name, key.email),
+            userId = key.userIdDisplay.ifBlank { null },
             fingerprint = key.fingerprint,
         )
 
     private fun signerUi(key: BackupKey): SignerUi =
-        SignerUi(userId = backupUserId(key.name, key.email), fingerprint = key.fingerprint)
-
-    /** "Name <email>", the form the 收件人 dialog shows, or null with neither. */
-    private fun backupUserId(name: String, email: String): String? = when {
-        name.isBlank() && email.isBlank() -> null
-        email.isBlank() -> name
-        name.isBlank() -> email
-        else -> "$name <$email>"
-    }
+        SignerUi(
+            userId = key.userIdDisplay.ifBlank { null },
+            fingerprint = key.fingerprint,
+        )
 
     /** Applies the key state of one Go `/api/backup` response to the UI. */
     private fun applyBackupStatus(status: GoBackupStatus) {
@@ -468,6 +464,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 passphraseSet = status.passSet,
                 recipients = status.recipients.map { key -> recipientUi(key) },
                 signer = status.signer?.let { key -> signerUi(key) },
+                gpgKeys = status.signers,
                 backupAutoBlocked = status.autoBlocked,
             )
         }
@@ -1145,6 +1142,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 passphraseSet = previous.passphraseSet,
                 recipients = previous.recipients,
                 signer = previous.signer,
+                gpgKeys = previous.gpgKeys,
                 coreError = coreError,
             )
             _messages.tryEmit(str(R.string.settings_signed_out))
@@ -2005,11 +2003,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Removes the signer key through the Go core. */
     fun removeSigner() {
+        val fingerprint = _ui.value.signer?.fingerprint.orEmpty()
+        if (fingerprint.isBlank()) return
         viewModelScope.launch {
             try {
-                // The Go core ignores the id for kind "signer".
                 val status = withContext(Dispatchers.IO) {
-                    requireApi().removeBackupKey("signer", "")
+                    requireApi().removeBackupKey("signer", fingerprint)
                 }
                 applyBackupStatus(status)
                 _messages.tryEmit(str(R.string.signer_removed))
@@ -2017,6 +2016,191 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /** Re-reads every imported signing key and the current signer from the Go core. */
+    fun refreshGpgKeys() {
+        viewModelScope.launch {
+            _ui.update { it.copy(gpgKeysLoading = true) }
+            try {
+                val status = withContext(Dispatchers.IO) { requireApi().backupStatus() }
+                applyBackupStatus(status)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            } finally {
+                _ui.update { it.copy(gpgKeysLoading = false) }
+            }
+        }
+    }
+
+    /** Selects one trusted, sign-capable key from the GPG keys subpage. */
+    fun selectGpgKey(fingerprint: String) {
+        viewModelScope.launch {
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    requireApi().selectBackupKey(fingerprint)
+                }
+                applyBackupStatus(status)
+                _messages.tryEmit(str(R.string.gpg_key_selected))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /** Saves the user's local display name for a key; a blank [label] clears it. */
+    fun setGpgKeyLabel(fingerprint: String, label: String) {
+        val trimmed = label.trim()
+        viewModelScope.launch {
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    requireApi().labelBackupKey(fingerprint, trimmed)
+                }
+                applyBackupStatus(status)
+                _messages.tryEmit(
+                    str(
+                        if (trimmed.isEmpty()) {
+                            R.string.gpg_key_label_cleared
+                        } else {
+                            R.string.gpg_key_label_saved
+                        },
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /** Marks a key trusted / untrusted; untrusting also clears its signer selection. */
+    fun setGpgKeyTrusted(fingerprint: String, trusted: Boolean) {
+        viewModelScope.launch {
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    requireApi().trustBackupKey(fingerprint, trusted)
+                }
+                applyBackupStatus(status)
+                _messages.tryEmit(
+                    str(
+                        if (trusted) R.string.gpg_key_trusted else R.string.gpg_key_untrusted,
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /** Deletes one imported signing private key, identified by its full fingerprint. */
+    fun removeGpgKey(fingerprint: String) {
+        viewModelScope.launch {
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    requireApi().removeBackupKey("signer", fingerprint)
+                }
+                applyBackupStatus(status)
+                _messages.tryEmit(str(R.string.gpg_key_removed))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(str(R.string.error_generic, e.displayMessage()))
+            }
+        }
+    }
+
+    /**
+     * Imports a private signing key together with an optional local display
+     * name. The Go core appends it to the signer list and selects it when no
+     * other key is selected.
+     */
+    fun importGpgKey(
+        armoredText: String,
+        passphrase: String,
+        label: String,
+        onResult: (error: String?) -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                val status = withContext(Dispatchers.IO) {
+                    requireApi().importBackupKey("signer", armoredText, passphrase, label.trim())
+                }
+                applyBackupStatus(status)
+                _messages.tryEmit(str(R.string.signer_imported))
+                onResult(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult(signerImportError(e))
+            }
+        }
+    }
+
+    /**
+     * Generates a signing key and optionally applies a local display name to
+     * the newly selected key. The generated public armor is returned so the
+     * dialog can show it for copying.
+     */
+    fun generateGpgKey(
+        name: String,
+        email: String,
+        passphrase: String,
+        algorithm: String = "pqc",
+        label: String = "",
+        onResult: (publicArmored: String?, error: String?) -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                val pair = withContext(Dispatchers.IO) {
+                    requireApi().generateBackupKey(name, email, passphrase, algorithm)
+                }
+                var status = pair.status
+                applyBackupStatus(status)
+
+                val trimmedLabel = label.trim()
+                if (trimmedLabel.isNotEmpty()) {
+                    val generated = status.signer?.takeIf { it.selected }
+                        ?: status.signers.firstOrNull { it.selected }
+                        ?: status.signer
+                    if (generated != null) {
+                        try {
+                            status = withContext(Dispatchers.IO) {
+                                requireApi().labelBackupKey(generated.fingerprint, trimmedLabel)
+                            }
+                            applyBackupStatus(status)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            _messages.tryEmit(
+                                str(R.string.gpg_key_label_save_failed, e.displayMessage()),
+                            )
+                        }
+                    }
+                }
+
+                if (pair.public.isBlank()) {
+                    onResult(null, str(R.string.error_generic, "Go 核心没有返回公钥"))
+                    return@launch
+                }
+                _messages.tryEmit(str(R.string.signer_generated))
+                onResult(pair.public, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult(
+                    null,
+                    e.message?.takeIf { it.isNotBlank() }
+                        ?: str(R.string.error_generic, e.javaClass.simpleName),
+                )
             }
         }
     }

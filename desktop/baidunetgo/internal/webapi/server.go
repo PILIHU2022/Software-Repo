@@ -179,6 +179,9 @@ func (s *Server) routes() {
 	m.HandleFunc("/api/backup/keys/import", s.handleBackupKeyImport)
 	m.HandleFunc("/api/backup/keys/remove", s.handleBackupKeyRemove)
 	m.HandleFunc("/api/backup/keys/generate", s.handleBackupKeyGenerate)
+	m.HandleFunc("/api/backup/keys/select", s.handleBackupKeySelect)
+	m.HandleFunc("/api/backup/keys/label", s.handleBackupKeyLabel)
+	m.HandleFunc("/api/backup/keys/trust", s.handleBackupKeyTrust)
 	m.HandleFunc("/api/backup/conflicts", s.handleBackupConflicts)
 
 	m.HandleFunc("/api/dedup", s.handleDedup)
@@ -1204,12 +1207,13 @@ func (s *Server) handleBackupKeyImport(w http.ResponseWriter, r *http.Request) {
 		Kind       string `json:"kind"`
 		Data       string `json:"data"`
 		Passphrase string `json:"passphrase"`
+		Label      string `json:"label"`
 	}
 	if err := decode(r, &body); err != nil {
 		fail(w, err)
 		return
 	}
-	if err := s.svc.ImportBackupKey(body.Kind, body.Data, body.Passphrase); err != nil {
+	if err := s.svc.ImportBackupKeyWithLabel(body.Kind, body.Data, body.Passphrase, body.Label); err != nil {
 		fail(w, err)
 		return
 	}
@@ -1255,6 +1259,62 @@ func (s *Server) handleBackupKeyGenerate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, map[string]any{"public": pub, "status": s.svc.BackupStatus()})
+}
+
+func (s *Server) handleBackupKeySelect(w http.ResponseWriter, r *http.Request) {
+	if !wantMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.svc.SelectBackupSigner(body.ID); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, s.svc.BackupStatus())
+}
+
+func (s *Server) handleBackupKeyLabel(w http.ResponseWriter, r *http.Request) {
+	if !wantMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.svc.SetBackupSignerLabel(body.ID, body.Label); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, s.svc.BackupStatus())
+}
+
+func (s *Server) handleBackupKeyTrust(w http.ResponseWriter, r *http.Request) {
+	if !wantMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body struct {
+		ID      string `json:"id"`
+		Trusted bool   `json:"trusted"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.svc.SetBackupSignerTrust(body.ID, body.Trusted); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, s.svc.BackupStatus())
 }
 
 func (s *Server) handleBackupConflicts(w http.ResponseWriter, r *http.Request) {

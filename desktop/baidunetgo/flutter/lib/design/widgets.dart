@@ -308,6 +308,21 @@ class FileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final art = file.isDir
+        ? Icon(Icons.folder_rounded, size: 56, color: fileColor(file))
+        : file.thumb.isNotEmpty
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network(
+              file.thumb,
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+              errorBuilder: (_, __, ___) =>
+                  Icon(fileIcon(file), size: 48, color: fileColor(file)),
+            ),
+          )
+        : Icon(fileIcon(file), size: 48, color: fileColor(file));
     return BngPressable(
       scale: 0.96,
       child: AnimatedContainer(
@@ -334,36 +349,7 @@ class FileTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Center(
-                      child: file.isDir
-                          ? Icon(
-                              Icons.folder_rounded,
-                              size: 56,
-                              color: fileColor(file),
-                            )
-                          : file.thumb.isNotEmpty
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Image.network(
-                                file.thumb,
-                                fit: BoxFit.cover,
-                                width: double.infinity,
-                                height: double.infinity,
-                                errorBuilder: (_, __, ___) => Icon(
-                                  fileIcon(file),
-                                  size: 48,
-                                  color: fileColor(file),
-                                ),
-                              ),
-                            )
-                          : Icon(
-                              fileIcon(file),
-                              size: 48,
-                              color: fileColor(file),
-                            ),
-                    ),
-                  ),
+                  Expanded(child: Center(child: art)),
                   const SizedBox(height: 6),
                   Text(
                     file.name,
@@ -830,8 +816,8 @@ class BngProgress extends StatelessWidget {
         builder: (context, animated, _) => LinearProgressIndicator(
           value: animated,
           minHeight: height,
-          backgroundColor: c.surfaceHigher,
-          valueColor: AlwaysStoppedAnimation(color ?? c.accent),
+          backgroundColor: c.progressTrack,
+          valueColor: AlwaysStoppedAnimation(c.progressFill(color)),
         ),
       ),
     );
@@ -956,6 +942,8 @@ class PreviewLoadingBanner extends StatelessWidget {
     final fraction = percent?.clamp(0.0, 1.0);
     final bytes = _bytesText();
     final pctText = fraction == null ? null : '${(fraction * 100).round()}%';
+    final lightFill =
+        Color.lerp(c.accent, Colors.white, 0.32) ?? const Color(0xFF9CC2FF);
     return Semantics(
       container: true,
       // 子级文字只用来画界面；整条横幅作为一个语义节点朗读，避免 TalkBack
@@ -1025,8 +1013,8 @@ class PreviewLoadingBanner extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: fraction,
                 minHeight: 4,
-                backgroundColor: Colors.white.withValues(alpha: 0.20),
-                valueColor: AlwaysStoppedAnimation(c.accent),
+                backgroundColor: Colors.white.withValues(alpha: 0.12),
+                valueColor: AlwaysStoppedAnimation(lightFill),
               ),
             ),
             if (bytes != null || speed > 0) ...[

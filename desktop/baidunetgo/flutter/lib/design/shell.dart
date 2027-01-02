@@ -160,7 +160,12 @@ class _Sidebar extends StatelessWidget {
     final status = store.status;
     return Container(
       width: BngSpace.sidebar,
-      padding: const EdgeInsets.fromLTRB(BngSpace.md, BngSpace.lg, BngSpace.md, BngSpace.lg),
+      padding: const EdgeInsets.fromLTRB(
+        BngSpace.md,
+        BngSpace.lg,
+        BngSpace.md,
+        BngSpace.lg,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -182,9 +187,13 @@ class _Sidebar extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('BaiduNetGo',
-                          style: BngType.bodyStrong
-                              .copyWith(color: c.text, fontSize: 15)),
+                      Text(
+                        'BaiduNetGo',
+                        style: BngType.bodyStrong.copyWith(
+                          color: c.text,
+                          fontSize: 15,
+                        ),
+                      ),
                       Text(
                         status.fake ? '假网盘演示' : '我的网盘',
                         style: BngType.tiny.copyWith(color: c.muted),
@@ -342,8 +351,8 @@ class _NavItemState extends State<_NavItem> {
     final bg = selected
         ? c.accent
         : _hovered
-            ? c.accent.withValues(alpha: 0.08)
-            : Colors.transparent;
+        ? c.accent.withValues(alpha: 0.08)
+        : Colors.transparent;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -459,12 +468,16 @@ class _AccountCard extends StatelessWidget {
                       user?.name ?? '未登录',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: BngType.small
-                          .copyWith(color: c.text, fontWeight: FontWeight.w600),
+                      style: BngType.small.copyWith(
+                        color: c.text,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     if ((user?.vipLabel ?? '').isNotEmpty)
-                      Text(user!.vipLabel,
-                          style: BngType.tiny.copyWith(color: c.warning)),
+                      Text(
+                        user!.vipLabel,
+                        style: BngType.tiny.copyWith(color: c.warning),
+                      ),
                   ],
                 ),
               ),
@@ -508,14 +521,14 @@ class _Avatar extends StatelessWidget {
   }
 
   Widget _fallback() => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: c.accent.withValues(alpha: 0.18),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(Icons.person_rounded, size: size * 0.55, color: c.accent),
-      );
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: c.accent.withValues(alpha: 0.18),
+      shape: BoxShape.circle,
+    ),
+    child: Icon(Icons.person_rounded, size: size * 0.55, color: c.accent),
+  );
 }
 
 /// 窄屏底部导航。
@@ -647,7 +660,9 @@ class _QuickToolButton extends StatelessWidget {
         duration: BngMotion.fade,
         curve: BngMotion.curve,
         decoration: BoxDecoration(
-          color: selected ? c.accent.withValues(alpha: 0.18) : Colors.transparent,
+          color: selected
+              ? c.accent.withValues(alpha: 0.18)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(BngSpace.radiusPill),
         ),
         child: Material(
@@ -723,64 +738,70 @@ class _ConflictDialogState extends State<_ConflictDialog> {
         alignment: Alignment.center,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640, maxHeight: 620),
-          child: Builder(builder: (context) {
-            final card = BngCard(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('备份冲突', style: BngType.title.copyWith(color: c.text)),
-                  const SizedBox(height: 6),
-                  Text(
-                    '云端已有 ${req.conflicts.length} 个同名文件：覆盖=上传本机版本，跳过=保留云端版本。'
-                    '${anySameMd5 ? '标着「MD5 相同」的与云端内容完全一致（内容 MD5 相同：云端副本非本应用记录或元数据不同，可直接跳过）。' : ''}',
-                    style: BngType.small.copyWith(color: c.muted),
-                  ),
-                  const SizedBox(height: BngSpace.md),
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: req.conflicts.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 6),
-                      itemBuilder: (context, i) =>
-                          _conflictRow(store, req.conflicts[i], i, choices),
+          child: Builder(
+            builder: (context) {
+              final card = BngCard(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('备份冲突', style: BngType.title.copyWith(color: c.text)),
+                    const SizedBox(height: 6),
+                    Text(
+                      '云端已有 ${req.conflicts.length} 个同名文件：覆盖=上传本机版本，跳过=保留云端版本。'
+                      '${anySameMd5 ? '标着「MD5 相同」的与云端内容完全一致（内容 MD5 相同：云端副本非本应用记录或元数据不同，可直接跳过）。' : ''}',
+                      style: BngType.small.copyWith(color: c.muted),
                     ),
-                  ),
-                  const SizedBox(height: BngSpace.lg),
-                  // 页面 / 窗口变窄时两个按钮自动换行，不会把「保存并继续上传」挤出屏幕。
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: BngSpace.sm,
-                    runSpacing: BngSpace.sm,
-                    children: [
-                      BngButton('取消（停止备份）',
+                    const SizedBox(height: BngSpace.md),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: req.conflicts.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        itemBuilder: (context, i) =>
+                            _conflictRow(store, req.conflicts[i], i, choices),
+                      ),
+                    ),
+                    const SizedBox(height: BngSpace.lg),
+                    // 页面 / 窗口变窄时两个按钮自动换行，不会把「保存并继续上传」挤出屏幕。
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: BngSpace.sm,
+                      runSpacing: BngSpace.sm,
+                      children: [
+                        BngButton(
+                          '取消（停止备份）',
                           filled: false,
-                          onPressed: () => store.cancelConflicts()),
-                      BngButton('保存并继续上传',
+                          onPressed: () => store.cancelConflicts(),
+                        ),
+                        BngButton(
+                          '保存并继续上传',
                           onPressed: () =>
-                              store.answerConflicts(req.runId, choices)),
-                    ],
-                  ),
-                ],
-              ),
-            );
-            if (!bngAnimationsDisabled(context)) {
-              return TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0, end: 1),
-                duration: BngMotion.panel,
-                curve: BngMotion.curveDecelerate,
-                child: card,
-                builder: (context, value, child) => Transform.scale(
-                  scale: 0.94 + 0.06 * value,
-                  child: Transform.translate(
-                    offset: Offset(0, 10 * (1 - value)),
-                    child: child,
-                  ),
+                              store.answerConflicts(req.runId, choices),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               );
-            }
-            return card;
-          }),
+              if (!bngAnimationsDisabled(context)) {
+                return TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: 1),
+                  duration: BngMotion.panel,
+                  curve: BngMotion.curveDecelerate,
+                  child: card,
+                  builder: (context, value, child) => Transform.scale(
+                    scale: 0.94 + 0.06 * value,
+                    child: Transform.translate(
+                      offset: Offset(0, 10 * (1 - value)),
+                      child: child,
+                    ),
+                  ),
+                );
+              }
+              return card;
+            },
+          ),
         ),
       ),
     );
@@ -956,24 +977,34 @@ class TransferSpeedPill extends StatelessWidget {
         Text(formatSpeedText(bytes), style: chip),
       ],
     );
-    if (t.downSpeed > 0) speeds.add(speed(Icons.download_rounded, t.downSpeed, c.success));
-    if (t.upSpeed > 0) speeds.add(speed(Icons.upload_rounded, t.upSpeed, c.accent));
+    if (t.downSpeed > 0)
+      speeds.add(speed(Icons.download_rounded, t.downSpeed, c.success));
+    if (t.upSpeed > 0)
+      speeds.add(speed(Icons.upload_rounded, t.upSpeed, c.accent));
     if (speeds.isEmpty) {
-      speeds.add(Text(
-        t.queued > 0 ? '排队 ${t.queued}' : '连接中…',
-        style: chip.copyWith(color: c.muted),
-      ));
+      speeds.add(
+        Text(
+          t.queued > 0 ? '排队 ${t.queued}' : '连接中…',
+          style: chip.copyWith(color: c.muted),
+        ),
+      );
     }
-    speeds.add(Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(
-        color: c.accent.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(BngSpace.radiusPill),
-      ),
-      child: Text('${t.active} 项',
+    speeds.add(
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: c.accent.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(BngSpace.radiusPill),
+        ),
+        child: Text(
+          '${t.active} 项',
           style: BngType.tiny.copyWith(
-              color: c.accent, fontWeight: FontWeight.w700)),
-    ));
+            color: c.accent,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
     return Material(
       color: c.surfaceHigh.withValues(alpha: 0.96),
       borderRadius: BorderRadius.circular(BngSpace.radiusPill),
@@ -1088,9 +1119,11 @@ class _AudioTopBar extends StatelessWidget {
                               key: const ValueKey('audio-topbar-progress'),
                               value: state.progress,
                               minHeight: 4,
-                              backgroundColor: c.surfaceHigher,
+                              backgroundColor: c.progressTrack,
                               valueColor: AlwaysStoppedAnimation(
-                                state.hasError ? c.danger : c.accent,
+                                c.progressFill(
+                                  state.hasError ? c.danger : c.accent,
+                                ),
                               ),
                             ),
                           ),
@@ -1138,7 +1171,9 @@ class _AudioTopBar extends StatelessWidget {
       icon = Icon(
         state.ended
             ? Icons.replay_rounded
-            : (audio.showPause ? Icons.pause_rounded : Icons.play_arrow_rounded),
+            : (audio.showPause
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded),
         size: 24,
         color: state.hasError ? c.danger : c.accent,
       );

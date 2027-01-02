@@ -1,0 +1,403 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 28 Nov 2026 15:08:24 +0800
+Subject: [PATCH] Stop the page ghosting when returning from the expense editor
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Returning from the editor showed two screens at once ("重影"). Four
+independent causes, all fixed here:
+
+1. navigation-compose 2.10 fades every destination over 700 ms by default,
+   and every destination root is transparent inside one shared Scaffold, so the
+   outgoing and incoming screens were alpha-composited on top of each other.
+   Pass EnterTransition.None / ExitTransition.None for enter, exit and both pop
+   directions, and for predictive back.
+
+2. The same transparency meant nothing occluded a stale frame. Each destination
+   now paints its own opaque page background.
+
+3. The shared top bar lives in MainNavigationViewModel and was written during
+   composition and never cleared, so the editor's Save/Delete bar could outlive
+   the editor and be measured over the list. Publish it from a SideEffect and
+   clear on dispose - but only when this entry still owns the bar it published.
+
+   While the back stack has no entry (mid-pop) the home chrome is rendered
+   instead of falling through to whatever bar was last installed.
+
+4. The editor's back handler was disabled on the common no-unsaved-changes path,
+   letting the gesture fall through to the system predictive-back animation,
+   which slides a cached window snapshot of the editor over the already-popped
+   list. Consume every back in-app instead.
+---
+ .../expensetracker/shared/ui/MainContent.kt   | 138 ++++++++++++++----
+ .../editexpense/EditRecurringExpenseScreen.kt |  19 ++-
+ .../shared/ui/settings/SettingsScreen.kt      |  10 ++
+ 3 files changed, 136 insertions(+), 31 deletions(-)
+
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+index a5c246e..725f7bc 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+@@ -1,5 +1,8 @@
+ package de.dbauer.expensetracker.shared.ui
+ 
++import androidx.compose.animation.EnterTransition
++import androidx.compose.animation.ExitTransition
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.fillMaxSize
+@@ -23,6 +26,8 @@ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TopAppBar
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.SideEffect
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+@@ -135,6 +140,9 @@ fun MainContent(
+         // The same problem has to be shown again if it comes back after it was solved.
+         if (syncState is SyncState.Active || syncState == SyncState.Off) dismissedSyncState = null
+     }
++    // Hoisted above the destinations: the archive/undo snackbar is shown AFTER
++    // navigateUp(), so a scope owned by the editor entry is already cancelled.
++    val scaffoldSnackbarScope = rememberCoroutineScope()
+     val homeViewModel = koinViewModel<RecurringExpenseViewModel>()
+ 
+     val selectedFilter by homeViewModel.selectedFilter.collectAsState()
+@@ -146,7 +154,11 @@ fun MainContent(
+ 
+     var isSearchActive by rememberSaveable { mutableStateOf(false) }
+ 
+-    val isHome = backStackEntry?.destination?.hasRoute(HomePane::class) == true
++    // A null entry (mid-pop, before the new destination is known) must render the
++    // home bar, never another screen's bar: that is how the editor's Save/Delete
++    // bar could be measured over the list for a frame.
++    val isHomeOrUnknown =
++        backStackEntry?.destination?.hasRoute(HomePane::class) != false
+     val isCalendar = backStackEntry?.destination?.hasRoute(CalendarPane::class) == true
+     val isAnalytics = backStackEntry?.destination?.hasRoute(AnalyticsPane::class) == true
+     val isArchive = backStackEntry?.destination?.hasRoute(ArchivePane::class) == true
+@@ -185,7 +197,7 @@ fun MainContent(
+         modifier = modifier,
+         containerColor = MaterialTheme.colorScheme.background,
+         bottomBar = {
+-            if (isHome && homeViewModel.hasExpenses) {
++            if (isHomeOrUnknown && homeViewModel.hasExpenses) {
+                 HomeSpendingSummary(
+                     monthlyExpense = homeViewModel.monthlyExpense,
+                     period = averageExpensesPeriod,
+@@ -201,7 +213,7 @@ fun MainContent(
+         topBar = {
+             Column {
+                 when {
+-                isHome && isSearchActive -> {
++                isHomeOrUnknown && isSearchActive -> {
+                     HomeSearchField(
+                         query = homeViewModel.searchQuery,
+                         onQueryChange = homeViewModel::onSearchQueryChanged,
+@@ -212,7 +224,7 @@ fun MainContent(
+                     )
+                 }
+ 
+-                isHome -> {
++                isHomeOrUnknown -> {
+                     TillaHomeTopBar(
+                         selectedFilter = selectedFilter,
+                         selectedSortMode = sortMode,
+@@ -287,7 +299,7 @@ fun MainContent(
+             }
+         },
+         floatingActionButton = {
+-            if (isHome) {
++            if (isHomeOrUnknown) {
+                 FloatingActionButton(
+                     onClick = onAddExpense,
+                     shape = RoundedCornerShape(18.dp),
+@@ -302,10 +314,31 @@ fun MainContent(
+             }
+         },
+         content = { paddingValues ->
++            // Every destination paints its own opaque page background. The
++            // destinations are otherwise transparent inside one shared Scaffold, so
++            // any layer that has not been cleared yet - a stale cross-fade frame, a
++            // predictive-back snapshot on some OEM ROMs - would otherwise show
++            // through as a double image ("重影").
++            val pageModifier =
++                Modifier
++                    .fillMaxSize()
++                    .background(MaterialTheme.colorScheme.background)
++                    .padding(paddingValues)
+             NavHost(
+                 navController = navController,
+                 startDestination = startRoute,
+                 modifier = Modifier.fillMaxSize(),
++                // navigation-compose 2.10 cross-fades every destination over 700 ms
++                // by default. Because each destination has a transparent root, that
++                // fade composites the outgoing and incoming screens on top of each
++                // other, so returning from the expense editor (and any other route
++                // change) shows a double image ("重影"). Switch instantly instead.
++                enterTransition = { EnterTransition.None },
++                exitTransition = { ExitTransition.None },
++                popEnterTransition = { EnterTransition.None },
++                popExitTransition = { ExitTransition.None },
++                predictivePopEnterTransition = { EnterTransition.None },
++                predictivePopExitTransition = { ExitTransition.None },
+             ) {
+                 composable<HomePane> { homeBackStackEntry ->
+                     val homeRoute = homeBackStackEntry.toRoute<HomePane>()
+@@ -314,7 +347,7 @@ fun MainContent(
+                             navController.navigate(ArchivePane)
+                         }
+                     }
+-                    Box(modifier = Modifier.padding(paddingValues)) {
++                    Box(modifier = pageModifier) {
+                         RecurringExpenseOverview(
+                             navController = navController,
+                             contentPadding =
+@@ -348,23 +381,23 @@ fun MainContent(
+                                 start = 16.dp,
+                                 end = 16.dp,
+                             ),
+-                        modifier = Modifier.padding(paddingValues),
++                        modifier = pageModifier,
+                     )
+                 }
+ 
+                 composable<CalendarPane> {
+                     CalendarScreen(
+                         navController = navController,
+-                        modifier = Modifier.padding(paddingValues),
++                        modifier = pageModifier,
+                     )
+                 }
+ 
+                 composable<AnalyticsPane> {
+-                    AnalyticsScreen(modifier = Modifier.padding(paddingValues))
++                    AnalyticsScreen(modifier = pageModifier)
+                 }
+ 
+                 composable<ArchivePane> {
+-                    ArchiveScreen(modifier = Modifier.padding(paddingValues))
++                    ArchiveScreen(modifier = pageModifier)
+                 }
+ 
+                 composable<SettingsPane> {
+@@ -381,22 +414,37 @@ fun MainContent(
+                         snackbarHostState = snackbarHostState,
+                         onClickArchive = { navController.navigate(ArchivePane) },
+                         onNavigateBack = { navController.navigateUp() },
+-                        setTopAppBar = {
+-                            mainNavigationViewModel.topAppBar = it
+-                            topAppBar = it
++                        setTopAppBar = { bar ->
++                            mainNavigationViewModel.topAppBar = bar
++                            topAppBar = bar
+                         },
+-                        modifier = Modifier.padding(paddingValues),
++                        modifier = pageModifier,
+                         openSyncScreen = openSyncScreen,
+                         onSyncScreenOpen = { openSyncScreen = false },
+                     )
+-                    mainNavigationViewModel.topAppBar = topAppBar
++                    // Publish this entry's bar, and clear it when the entry goes
++                    // away: otherwise the editor's Save/Delete bar outlives the
++                    // editor and can be measured over the list. Only clear the bar
++                    // this entry installed - a later destination may already have
++                    // replaced it, and clearing then would leave it with no bar.
++                    val publishedBar = remember { arrayOfNulls<@Composable () -> Unit>(1) }
++                    SideEffect {
++                        publishedBar[0] = topAppBar
++                        mainNavigationViewModel.topAppBar = topAppBar
++                    }
++                    DisposableEffect(Unit) {
++                        onDispose {
++                            if (mainNavigationViewModel.topAppBar === publishedBar[0]) {
++                                mainNavigationViewModel.topAppBar = {}
++                            }
++                        }
++                    }
+                 }
+ 
+                 composable<EditExpensePane> { editBackStackEntry ->
+                     var topAppBar by remember { mutableStateOf<@Composable () -> Unit>({}) }
+                     val editExpensePane = editBackStackEntry.toRoute<EditExpensePane>()
+                     val expenseRepository = koinInject<IExpenseRepository>()
+-                    val snackbarScope = rememberCoroutineScope()
+                     val archivedMessage = stringResource(Res.string.snackbar_expense_archived)
+                     val unarchivedMessage = stringResource(Res.string.snackbar_expense_unarchived)
+                     val undoLabel = stringResource(Res.string.tags_delete_undo)
+@@ -410,7 +458,7 @@ fun MainContent(
+                         onArchived = { archivedExpenseId ->
+                             navController.navigateUp()
+                             updateWidget()
+-                            snackbarScope.launch {
++                            scaffoldSnackbarScope.launch {
+                                 snackbarHostState.currentSnackbarData?.dismiss()
+                                 val result =
+                                     snackbarHostState.showSnackbar(
+@@ -427,7 +475,7 @@ fun MainContent(
+                         onUnarchived = { unarchivedExpenseId, previousArchivedDateMillis ->
+                             navController.navigateUp()
+                             updateWidget()
+-                            snackbarScope.launch {
++                            scaffoldSnackbarScope.launch {
+                                 snackbarHostState.currentSnackbarData?.dismiss()
+                                 val result =
+                                     snackbarHostState.showSnackbar(
+@@ -447,13 +495,29 @@ fun MainContent(
+                         onEditTagsClick = {
+                             navController.navigate(TagsPane)
+                         },
+-                        setTopAppBar = {
+-                            mainNavigationViewModel.topAppBar = it
+-                            topAppBar = it
++                        setTopAppBar = { bar ->
++                            mainNavigationViewModel.topAppBar = bar
++                            topAppBar = bar
+                         },
+-                        modifier = Modifier.padding(paddingValues),
++                        modifier = pageModifier,
+                     )
+-                    mainNavigationViewModel.topAppBar = topAppBar
++                    // Publish this entry's bar, and clear it when the entry goes
++                    // away: otherwise the editor's Save/Delete bar outlives the
++                    // editor and can be measured over the list. Only clear the bar
++                    // this entry installed - a later destination may already have
++                    // replaced it, and clearing then would leave it with no bar.
++                    val publishedBar = remember { arrayOfNulls<@Composable () -> Unit>(1) }
++                    SideEffect {
++                        publishedBar[0] = topAppBar
++                        mainNavigationViewModel.topAppBar = topAppBar
++                    }
++                    DisposableEffect(Unit) {
++                        onDispose {
++                            if (mainNavigationViewModel.topAppBar === publishedBar[0]) {
++                                mainNavigationViewModel.topAppBar = {}
++                            }
++                        }
++                    }
+                 }
+ 
+                 composable<TagsPane> {
+@@ -462,14 +526,30 @@ fun MainContent(
+                         onNavigateBack = {
+                             navController.navigateUp()
+                         },
+-                        setTopAppBar = {
+-                            mainNavigationViewModel.topAppBar = it
+-                            topAppBar = it
++                        setTopAppBar = { bar ->
++                            mainNavigationViewModel.topAppBar = bar
++                            topAppBar = bar
+                         },
+                         snackbarHostState = snackbarHostState,
+-                        modifier = Modifier.padding(paddingValues),
++                        modifier = pageModifier,
+                     )
+-                    mainNavigationViewModel.topAppBar = topAppBar
++                    // Publish this entry's bar, and clear it when the entry goes
++                    // away: otherwise the editor's Save/Delete bar outlives the
++                    // editor and can be measured over the list. Only clear the bar
++                    // this entry installed - a later destination may already have
++                    // replaced it, and clearing then would leave it with no bar.
++                    val publishedBar = remember { arrayOfNulls<@Composable () -> Unit>(1) }
++                    SideEffect {
++                        publishedBar[0] = topAppBar
++                        mainNavigationViewModel.topAppBar = topAppBar
++                    }
++                    DisposableEffect(Unit) {
++                        onDispose {
++                            if (mainNavigationViewModel.topAppBar === publishedBar[0]) {
++                                mainNavigationViewModel.topAppBar = {}
++                            }
++                        }
++                    }
+                 }
+ 
+                 composable<WhatsNew> {
+@@ -485,7 +565,7 @@ fun MainContent(
+                             mainNavigationViewModel.onWhatsNewShown()
+                             navController.navigateUp()
+                         },
+-                        modifier = Modifier.padding(paddingValues),
++                        modifier = pageModifier,
+                     )
+                 }
+             }
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
+index 05f7736..1ab7557 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/EditRecurringExpenseScreen.kt
+@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+ import androidx.compose.material3.TopAppBar
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.Alignment
+@@ -82,10 +83,21 @@ fun EditRecurringExpenseScreen(
+         rememberNavigationEventState(
+             currentInfo = NavigationEventInfo.None,
+         )
++    // Always consume back here. Leaving it disabled on the common "no unsaved
++    // changes" path lets the gesture fall through to the system predictive-back
++    // animation, which slides a cached window snapshot of this editor over the
++    // list that the NavHost has already switched to - a visible double image
++    // ("重影"). Handling every back in-app means the pop happens in one frame.
+     NavigationBackHandler(
+-        isBackEnabled = viewModel.hasUnsavedChanges,
++        isBackEnabled = true,
+         state = backState,
+-        onBackCompleted = viewModel::onBackPressedWithUnsavedChanges,
++        onBackCompleted = {
++            if (viewModel.hasUnsavedChanges) {
++                viewModel.onBackPressedWithUnsavedChanges()
++            } else {
++                onDismiss()
++            }
++        },
+     )
+ 
+     val scrollState = rememberScrollState()
+@@ -94,6 +106,9 @@ fun EditRecurringExpenseScreen(
+     val coroutineScope = rememberCoroutineScope()
+     val suspendedSnackbarMessage = stringResource(Res.string.snackbar_expense_suspended)
+     val resumedSnackbarMessage = stringResource(Res.string.snackbar_expense_resumed)
++    DisposableEffect(Unit) {
++        onDispose { snackbarHostState.currentSnackbarData?.dismiss() }
++    }
+     Box(modifier = modifier.fillMaxSize()) {
+         Column(
+             modifier =
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
+index ecb601c..2fde473 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsScreen.kt
+@@ -1,5 +1,7 @@
+ package de.dbauer.expensetracker.shared.ui.settings
+ 
++import androidx.compose.animation.EnterTransition
++import androidx.compose.animation.ExitTransition
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
+@@ -96,6 +98,14 @@ fun SettingsScreen(
+         navController = settingsNavController,
+         startDestination = SettingsPane,
+         modifier = modifier,
++        // Same 700 ms default cross-fade as the main NavHost; disable it here too
++        // so hub <-> sub-screen changes do not draw both screens at once.
++        enterTransition = { EnterTransition.None },
++        exitTransition = { ExitTransition.None },
++        popEnterTransition = { EnterTransition.None },
++        popExitTransition = { ExitTransition.None },
++        predictivePopEnterTransition = { EnterTransition.None },
++        predictivePopExitTransition = { ExitTransition.None },
+     ) {
+         composable<SettingsPane> {
+             setTopAppBar {

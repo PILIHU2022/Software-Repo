@@ -343,6 +343,7 @@ class TransferTask {
   bool get isQueued => state == 'queued';
   bool get isPaused => state == 'paused';
   bool get isFailed => state == 'failed';
+
   /// 还在队列里或正在跑：界面把它当"进行中的传输"。
   bool get isPending => isActive || isQueued || isPaused;
   double get progress => size <= 0 ? 0 : (done / size).clamp(0, 1);
@@ -355,9 +356,11 @@ class TransferState {
   final int up;
   final int queued;
   final double speed;
+
   /// 两个方向各自的速度；同时有下载和上传时界面分开显示。
   final double downSpeed;
   final double upSpeed;
+
   /// 生效中的传输设置：单任务连接数与两个方向的同时任务数。
   final int threads;
   final int uploadConns;
@@ -453,6 +456,7 @@ class AppSettings {
   String get downloadTreeName => asString(raw['download_tree_name']);
   int get threads => asInt(raw['threads']);
   int get parallel => asInt(raw['parallel']);
+
   /// 同时下载 / 上传的任务数：各自优先，旧设置里只有 `parallel` 时回落到它，
   /// 都没有时是后端的默认值 2。
   int get parallelDown {
@@ -642,22 +646,69 @@ class BackupKey {
   final String id;
   final String name;
   final String email;
-  const BackupKey({this.id = '', this.name = '', this.email = ''});
+
+  /// 完整大写 hex 指纹；旧后端可能不返回。
+  final String fingerprint;
+
+  /// 用户自定义名称，区别于密钥自带的 User ID 姓名。
+  final String label;
+
+  /// 是否信任该密钥；不信任的密钥不能用于签名。
+  final bool trusted;
+
+  /// 是否具备签名能力。
+  final bool canSign;
+
+  /// 是否为当前选中的签名密钥。
+  final bool selected;
+  const BackupKey({
+    this.id = '',
+    this.name = '',
+    this.email = '',
+    this.fingerprint = '',
+    this.label = '',
+    this.trusted = true,
+    this.canSign = true,
+    this.selected = false,
+  });
 
   factory BackupKey.fromJson(Map<String, dynamic> j) => BackupKey(
     id: asString(j['id']),
     name: asString(j['name']),
     email: asString(j['email']),
+    fingerprint: asString(j['fingerprint']),
+    label: asString(j['label']),
+    trusted: asBool(j['trusted'], true),
+    canSign: asBool(j['canSign'], true),
+    selected: asBool(j['selected']),
   );
 
-  String get label => name.isEmpty
-      ? id
-      : (email.isEmpty ? '$name（$id）' : '$name <$email>（$id）');
+  /// 界面显示名：用户名称 > 密钥自带姓名 > 邮箱 > 指纹后 8 位 > 短 ID。
+  String get displayName {
+    final customLabel = label.trim();
+    if (customLabel.isNotEmpty) return customLabel;
+    final userName = name.trim();
+    final userEmail = email.trim();
+    if (userName.isNotEmpty) {
+      if (userEmail.isEmpty ||
+          userName.toLowerCase().contains(userEmail.toLowerCase())) {
+        return userName;
+      }
+      return '$userName <$userEmail>';
+    }
+    if (userEmail.isNotEmpty) return userEmail;
+    final fp = fingerprint.trim();
+    if (fp.isNotEmpty) {
+      return fp.length <= 8 ? fp : fp.substring(fp.length - 8);
+    }
+    return id.trim().isEmpty ? '未命名密钥' : id.trim();
+  }
 }
 
 /// 备份页状态。
 class BackupStatus {
   final bool running;
+
   /// 备份被用户暂停：还在跑，但暂时不传新文件（已传的不会重来）。
   final bool paused;
 
@@ -671,14 +722,17 @@ class BackupStatus {
   /// 当前阶段已经持续了多少秒，用于说明「卡在这一步多久了」。
   final int phaseSeconds;
   final BackupProgress progress;
+
   /// 当前正在上传的文件（并发，最多「同时上传数」条）；没在跑时为空。
   final List<BackupFileProgress> files;
+
   /// 这一轮备份计划处理多少个文件（扫描完才有数）；旧后端不给就是 0。
   final int plan;
 
   /// 还要处理多少个文件：暂停中的文件也算，被取消 / 跳过 / 失败的不算。
   /// 旧后端不给就是 0，此时界面不显示「剩余 N 项」。
   final int remaining;
+
   /// 当前所有正在上传的备份文件的聚合上传速度（字节/秒）；旧后端不给就是 0。
   final double speed;
   final String lastRun;
@@ -688,6 +742,7 @@ class BackupStatus {
   final String lastError;
   final List<String> errors;
   final int conflicts;
+
   /// 当前挂起、等用户选择的冲突（含本地冲突缓存恢复的）；旧后端不给就是空。
   final List<BackupConflict> pendingConflicts;
 
@@ -695,6 +750,7 @@ class BackupStatus {
   /// 不给就是 0。
   final int conflictRunId;
   final String nextRun;
+
   /// 自动备份此刻为什么被跳过：`mobile`（移动流量 + 流量下不自动备份）或
   /// `power-save`（省电模式 + 省电下不自动备份）；空串表示没被跳过（或没有
   /// 配置自动备份）。手动备份不受影响。
@@ -702,6 +758,9 @@ class BackupStatus {
   final int entries;
   final bool passSet;
   final List<BackupKey> recipients;
+
+  /// 已导入的签名私钥；旧后端可能只返回 [signer]。
+  final List<BackupKey> signers;
   final BackupKey? signer;
 
   const BackupStatus({
@@ -730,46 +789,61 @@ class BackupStatus {
     this.entries = 0,
     this.passSet = false,
     this.recipients = const [],
+    this.signers = const [],
     this.signer,
-  }) : speed = (speed != null && speed != 0) ? speed : (uploadSpeed ?? speed ?? 0);
+  }) : speed = (speed != null && speed != 0)
+           ? speed
+           : (uploadSpeed ?? speed ?? 0);
 
-  factory BackupStatus.fromJson(Map<String, dynamic> j) => BackupStatus(
-    running: asBool(j['running']),
-    paused: asBool(j['paused']),
-    // 这三个后端放在 BackupStatus 顶层（不在 progress 里）。
-    phase: asString(j['phase']),
-    note: asString(j['note']),
-    phaseSeconds: asInt(j['phaseSeconds']),
-    progress: j['progress'] is Map
-        ? BackupProgress.fromJson(
-            (j['progress'] as Map).cast<String, dynamic>(),
-          )
-        : const BackupProgress(),
-    files: asMapList(j['files']).map(BackupFileProgress.fromJson).toList(),
-    plan: asInt(j['plan']),
-    remaining: asInt(j['remaining']),
-    speed: asDouble(j['speed']) != 0 ? asDouble(j['speed']) : asDouble(j['uploadSpeed']),
-    lastRun: asString(j['lastRun']),
-    uploaded: asInt(j['uploaded']),
-    skipped: asInt(j['skipped']),
-    failed: asInt(j['failed']),
-    lastError: asString(j['lastError']),
-    errors:
-        (j['errors'] as List?)?.map((e) => e.toString()).toList() ?? const [],
-    conflicts: asInt(j['conflicts']),
-    pendingConflicts: asMapList(
-      j['pendingConflicts'],
-    ).map(BackupConflict.fromJson).toList(),
-    conflictRunId: asInt(j['conflictRunId']),
-    nextRun: asString(j['nextRun']),
-    autoBlocked: asString(j['autoBlocked']),
-    entries: asInt(j['entries']),
-    passSet: asBool(j['passSet']),
-    recipients: asMapList(j['recipients']).map(BackupKey.fromJson).toList(),
-    signer: j['signer'] is Map
+  factory BackupStatus.fromJson(Map<String, dynamic> j) {
+    final rawSigners = j['signers'];
+    final parsedSigners = asMapList(rawSigners)
+        .map(BackupKey.fromJson)
+        .toList();
+    final signer = j['signer'] is Map
         ? BackupKey.fromJson((j['signer'] as Map).cast<String, dynamic>())
-        : null,
-  );
+        : null;
+    return BackupStatus(
+      running: asBool(j['running']),
+      paused: asBool(j['paused']),
+      // 这三个后端放在 BackupStatus 顶层（不在 progress 里）。
+      phase: asString(j['phase']),
+      note: asString(j['note']),
+      phaseSeconds: asInt(j['phaseSeconds']),
+      progress: j['progress'] is Map
+          ? BackupProgress.fromJson(
+              (j['progress'] as Map).cast<String, dynamic>(),
+            )
+          : const BackupProgress(),
+      files: asMapList(j['files']).map(BackupFileProgress.fromJson).toList(),
+      plan: asInt(j['plan']),
+      remaining: asInt(j['remaining']),
+      speed: asDouble(j['speed']) != 0
+          ? asDouble(j['speed'])
+          : asDouble(j['uploadSpeed']),
+      lastRun: asString(j['lastRun']),
+      uploaded: asInt(j['uploaded']),
+      skipped: asInt(j['skipped']),
+      failed: asInt(j['failed']),
+      lastError: asString(j['lastError']),
+      errors:
+          (j['errors'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      conflicts: asInt(j['conflicts']),
+      pendingConflicts: asMapList(j['pendingConflicts'])
+          .map(BackupConflict.fromJson)
+          .toList(),
+      conflictRunId: asInt(j['conflictRunId']),
+      nextRun: asString(j['nextRun']),
+      autoBlocked: asString(j['autoBlocked']),
+      entries: asInt(j['entries']),
+      passSet: asBool(j['passSet']),
+      recipients: asMapList(j['recipients']).map(BackupKey.fromJson).toList(),
+      signers: rawSigners == null && signer != null
+          ? <BackupKey>[signer]
+          : parsedSigners,
+      signer: signer,
+    );
+  }
 
   /// 备份此刻的聚合上传速度（字节/秒）。
   ///

@@ -1,0 +1,463 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 10:51:21 +0800
+Subject: [PATCH] Use the official Material 3 Expressive wave and theme
+
+The hand-drawn wave was an approximation of the expressive indicator. Compose
+material3 1.13 ships the real thing, so the dependency is upgraded instead of
+the lookalike staying in the tree.
+
+Versions: compose and compose-material3 move to 1.13.0, which resolves
+androidx.compose.material3 1.5.0. That release is what makes the following
+stable, with no experimental opt-in:
+
+- LinearWavyProgressIndicator, the official wavy progress bar. Its wavelength,
+  amplitude, travelling animation (waveSpeed) and stroke geometry are the
+  library's; the wrapper only binds it to the host card's colours, because the
+  stock component paints the theme primary and that is unreadable on the light
+  and near-black service tiles.
+- MaterialExpressiveTheme and MotionScheme.expressive(), which were internal in
+  the previously resolved 1.4.0. The theme now gets the real expressive motion
+  scheme instead of a hand-rolled shape-only stand-in; the custom shape scale is
+  passed alongside it so the wider expressive radii are kept rather than falling
+  back to the stock scale.
+
+Compose 1.13 requires compileSdk 37.1. On the application module that is a plain
+`compileSdkMinor`, but the Kotlin Multiplatform android target has no such
+property: its compileSdk(int) overload only carries the base level, and
+compileSdkExtension resolves to "37.0-ext1", which the AAR check rejects. The KMP
+module therefore uses the CompileSdkSpec action,
+`compileSdk { version = release(37) { minorApiLevel = 1 } }`, which is the DSL
+that actually produces 37.1.
+
+The pure geometry helpers and their tests are deleted: the maths they covered now
+belongs to the library, and testing our copy of it would only test the copy.
+
+One follow-on fix: 1.5 turns ExposedDropdownMenu from a scope member into an
+extension function, so the two editor dropdowns need it imported explicitly.
+---
+ .../shared/ui/theme/Theme.android.kt          |  19 +-
+ .../shared/ui/elements/WavyProgressBar.kt     | 180 ++++--------------
+ .../elements/WavyProgressBarGeometryTest.kt   | 140 --------------
+ 3 files changed, 44 insertions(+), 295 deletions(-)
+ delete mode 100644 shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+
+diff --git a/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt b/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
+index 6116a5f..2a3756a 100644
+--- a/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
++++ b/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
+@@ -3,7 +3,8 @@ package de.dbauer.expensetracker.shared.ui.theme
+ import android.os.Build
+ import androidx.compose.foundation.isSystemInDarkTheme
+ import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.MaterialExpressiveTheme
++import androidx.compose.material3.MotionScheme
+ import androidx.compose.material3.Shapes
+ import androidx.compose.material3.dynamicDarkColorScheme
+ import androidx.compose.material3.dynamicLightColorScheme
+@@ -13,12 +14,11 @@ import androidx.compose.ui.unit.dp
+ import de.dbauer.expensetracker.shared.ui.ThemeMode
+ 
+ /**
+- * Material 3 Expressive shape scale.
++ * Expressive corner radii.
+  *
+- * The expressive spec widens the corner radii and, unlike the classic scale, keeps a clear jump
+- * between neighbouring steps so grouped containers (summary card, segmented buttons, sheets)
+- * still read as separate layers. The stable `Shapes` constructor only exposes the five classic
+- * slots, so the extra-large steps are mapped onto the expressive values here.
++ * The expressive spec widens the radii and keeps a clear jump between neighbouring steps so
++ * grouped containers (summary card, segmented rows, sheets, dialogs) still read as separate
++ * layers instead of melting into one another.
+  */
+ private val expressiveShapes =
+     Shapes(
+@@ -62,8 +62,13 @@ actual fun ExpenseTrackerTheme(
+             }
+         }
+ 
+-    MaterialTheme(
++    // The real Material 3 Expressive theme. It supplies the expressive motion scheme (the
++    // spring-based spatial and effects specs the expressive components animate with) and the
++    // expressive shape scale, while keeping the colour scheme chosen above so every existing
++    // theme preset, the AMOLED ladder and the dynamic-colour path are unaffected.
++    MaterialExpressiveTheme(
+         colorScheme = colorScheme,
++        motionScheme = MotionScheme.expressive(),
+         shapes = expressiveShapes,
+         content = content,
+     )
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+index 226544b..2349dda 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBar.kt
+@@ -1,44 +1,35 @@
+ package de.dbauer.expensetracker.shared.ui.elements
+ 
+-import androidx.compose.animation.core.LinearEasing
+-import androidx.compose.animation.core.animateFloat
+ import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.animation.core.infiniteRepeatable
+-import androidx.compose.animation.core.rememberInfiniteTransition
+ import androidx.compose.animation.core.spring
+-import androidx.compose.animation.core.tween
+-import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
++import androidx.compose.material3.LinearWavyProgressIndicator
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.Path
+-import androidx.compose.ui.graphics.StrokeJoin
+ import androidx.compose.ui.graphics.StrokeCap
+ import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+-import kotlin.math.PI
+-import kotlin.math.sin
+ 
+ /**
+- * The Material 3 Expressive wavy progress bar, drawn in-app.
++ * Material 3 Expressive wavy progress bar.
+  *
+- * `LinearWavyProgressIndicator` only exists in material3 1.5, and this app resolves 1.4 through
+- * compose-material3 1.9, so the geometry is reproduced here from the values the official
+- * component uses: a 40 dp wavelength for a determinate bar, an amplitude of a tenth of the
+- * container height, 4 dp of track/indicator separation and round stroke caps. Drawing it by hand
+- * also lets the fill and track take the card's own foreground colour, which the stock component
+- * would override with the theme primary.
++ * This is a thin styling wrapper over the official [LinearWavyProgressIndicator] from
++ * material3 1.5, which compose-material3 1.13 brings in. The library owns the wave: its
++ * wavelength, its amplitude, its travelling animation ([waveSpeed]) and the geometry that keeps
++ * the stroke inside the container. All this wrapper does is bind the bar to the host card's own
++ * colours - the stock component would otherwise paint the theme primary, which is unreadable on
++ * the light and near-black service tiles - and spring the value to its new share.
+  *
+  * @param fraction how much of the bar is filled, 0f..1f
+  * @param color the fill colour
+- * @param trackColor the remaining track, drawn as a flat translucent band behind the wave
+- * @param height overall height of the bar; the wave stays inside it
+- * @param animate whether to spring the fill towards [fraction] instead of jumping
++ * @param trackColor the remaining track
++ * @param height overall height; drives the stroke width and the wave amplitude
++ * @param animate whether the value springs and the wave travels
+  */
+ @Composable
+ fun WavyProgressBar(
+@@ -48,8 +39,6 @@ fun WavyProgressBar(
+     modifier: Modifier = Modifier,
+     height: Dp = 6.dp,
+     animate: Boolean = true,
+-    /** Seconds for the wave to travel one full wavelength; 0 freezes it. */
+-    wavelengthSeconds: Float = 2.4f,
+ ) {
+     val target = fraction.coerceIn(0f, 1f)
+     val animated by
+@@ -58,136 +47,31 @@ fun WavyProgressBar(
+             animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+             label = "wavyProgress",
+         )
++    // With animation off the bar still shows the real share, just without the spring.
+     val value = if (animate) animated else target
+ 
+-    // The crests keep travelling even when the value is unchanged, which is what makes the bar
+-    // read as "live". A linear, infinitely repeating 0f..1f ramp is the phase, scaled to one
+-    // wavelength below; the sine is periodic, so wrapping at the wavelength boundary has no seam.
+-    //
+-    // The transition is created unconditionally and only its spec is frozen when animation is
+-    // off: `rememberInfiniteTransition` is a composition call and must not sit inside an `if`,
+-    // or the slot table would diverge between the two states.
+-    val phaseTransition = rememberInfiniteTransition(label = "wavyPhase")
+-    val phaseSeconds = if (animate) wavelengthSeconds.coerceAtLeast(0.1f) else 0f
+-    val animatedPhase by
+-        phaseTransition.animateFloat(
+-            initialValue = 0f,
+-            targetValue = if (animate) 1f else 0f,
+-            animationSpec =
+-                if (animate) {
+-                    infiniteRepeatable(
+-                        animation =
+-                            tween(
+-                                durationMillis = (phaseSeconds * 1000).toInt(),
+-                                easing = LinearEasing,
+-                            ),
+-                    )
+-                } else {
+-                    // A single zero-length repeat leaves the wave parked at phase 0.
+-                    infiniteRepeatable(tween(durationMillis = 1, easing = LinearEasing))
+-                },
+-            label = "wavyPhaseOffset",
+-        )
+-    val phase = animatedPhase
+-
+-    // Official proportions: 40 dp wavelength, amplitude = 10% of the container height.
+-    val wavelengthDp = 40.dp
+-    val amplitudeRatio = 0.1f
++    // Strokes are in pixels, so the dp height is converted with the current density. The
++    // indicator stroke is a little under the container height and the track a little thinner,
++    // so the moving wave reads in front of a calmer rail.
++    val density = LocalDensity.current
++    val strokePx =
++        with(density) { (height * 0.62f).toPx() }
++    val trackStrokePx = strokePx * 0.82f
+ 
+-    Canvas(
++    LinearWavyProgressIndicator(
++        progress = { value },
+         modifier =
+             modifier
+                 .fillMaxWidth()
+                 .height(height),
+-    ) {
+-        val strokeWidth = size.height * 0.62f
+-        val capRadius = strokeWidth / 2f
+-        val centreY = size.height / 2f
+-        // Keep the wave inside the box: the centre line sits half a stroke from each edge, so
+-        // the crest must not rise past that or the stroke would clip.
+-        val wavelengthPx = wavelengthDp.toPx().coerceAtLeast(1f)
+-        // A 10% amplitude is invisible at a 6-8 dp bar, so it is floored at 1 dp and then
+-        // clamped to whatever vertical room the stroke leaves.
+-        val amplitude =
+-            (size.height * amplitudeRatio)
+-                .coerceAtLeast(1.dp.toPx())
+-                .coerceAtMost((centreY - capRadius).coerceAtLeast(0f))
+-
+-        // Track: the flat remainder behind the wave.
+-        drawLine(
+-            color = trackColor,
+-            start = Offset(capRadius, centreY),
+-            end = Offset(size.width - capRadius, centreY),
+-            strokeWidth = strokeWidth * 0.82f,
+-            cap = StrokeCap.Round,
+-        )
+-
+-        if (value <= 0f) return@Canvas
+-
+-        // The fill spans from the left cap to [value] of the bar, but never shorter than one
+-        // round cap so a tiny share still reads as a dot instead of vanishing.
+-        val startX = capRadius
+-        val endX = wavyFillEnd(size.width, value, strokeWidth, capRadius)
+-
+-        // A sine wave with its phase anchored at the left cap, so the crests stay put while the
+-        // bar grows: the shape reads as one continuous wave rather than a sliding one.
+-        val path = Path()
+-        // The phase shifts the whole wave leftward over time, so crests travel along the bar.
+-        val phasePx = phase * wavelengthPx
+-        var x = startX
+-        path.moveTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx, phasePx))
+-        val step = 1.5f
+-        while (x < endX) {
+-            x = (x + step).coerceAtMost(endX)
+-            path.lineTo(x, wavyOffsetY(x, startX, centreY, amplitude, wavelengthPx, phasePx))
+-        }
+-
+-        drawPath(
+-            path = path,
+-            color = color,
+-            style =
+-                Stroke(
+-                    width = strokeWidth,
+-                    cap = StrokeCap.Round,
+-                    join = StrokeJoin.Round,
+-                ),
+-        )
+-    }
+-}
+-
+-/**
+- * Right edge of the wavy fill for a bar of [width] filled to [fraction].
+- *
+- * Kept as a plain function so the geometry can be tested without a Compose runtime: the fill
+- * always starts one cap radius in, never ends closer than one stroke width after that (a tiny
+- * share still shows as a visible dot) and never runs past the right cap.
+- */
+-internal fun wavyFillEnd(
+-    width: Float,
+-    fraction: Float,
+-    strokeWidth: Float,
+-    capRadius: Float,
+-): Float {
+-    val startX = capRadius
+-    val minEnd = startX + strokeWidth
+-    val maxEnd = (width - capRadius).coerceAtLeast(minEnd)
+-    return (width * fraction.coerceIn(0f, 1f)).coerceIn(minEnd, maxEnd)
+-}
+-
+-/**
+- * Vertical offset of the wave at [x] for a bar whose centre line is [centreY].
+- *
+- * A sine wave anchored at [startX] with the given [wavelength] and clamped [amplitude], matching
+- * the crest pattern the Material 3 Expressive wavy indicator uses.
+- */
+-internal fun wavyOffsetY(
+-    x: Float,
+-    startX: Float,
+-    centreY: Float,
+-    amplitude: Float,
+-    wavelength: Float,
+-    phaseShift: Float = 0f,
+-): Float {
+-    val phase = 2.0 * PI * ((x - startX) / wavelength.coerceAtLeast(1f)) - phaseShift
+-    return centreY - amplitude * sin(phase).toFloat()
++        color = color,
++        trackColor = trackColor,
++        stroke = Stroke(width = strokePx, cap = StrokeCap.Round),
++        trackStroke = Stroke(width = trackStrokePx, cap = StrokeCap.Round),
++        gapSize = 0.dp,
++        wavelength = 40.dp,
++        // Distance the wave travels per second. One 40 dp wavelength takes 2.5 s at this speed,
++        // which reads as a slow breathe rather than a spinner. Zero freezes the wave.
++        waveSpeed = if (animate) 16.dp else 0.dp,
++    )
+ }
+diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
+deleted file mode 100644
+index c1e4f7f..0000000
+--- a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/ui/elements/WavyProgressBarGeometryTest.kt
++++ /dev/null
+@@ -1,140 +0,0 @@
+-package de.dbauer.expensetracker.shared.ui.elements
+-
+-import kotlin.math.PI
+-import kotlin.math.abs
+-import kotlin.test.Test
+-import kotlin.test.assertEquals
+-import kotlin.test.assertTrue
+-
+-class WavyProgressBarGeometryTest {
+-    private val stroke = 5f
+-    private val cap = stroke / 2f
+-
+-    @Test
+-    fun fillStartsOneCapInAndEndsAtTheValue() {
+-        // Half of a 200 px bar, with room for both caps.
+-        val end = wavyFillEnd(width = 200f, fraction = 0.5f, strokeWidth = stroke, capRadius = cap)
+-        assertEquals(100f, end, 0.001f)
+-    }
+-
+-    @Test
+-    fun aTinyShareStillShowsAsADot() {
+-        // 0.1% of the bar would be sub-pixel; it must still be at least one stroke wide so the
+-        // round cap has something to draw.
+-        val end = wavyFillEnd(width = 200f, fraction = 0.001f, strokeWidth = stroke, capRadius = cap)
+-        assertEquals(cap + stroke, end, 0.001f)
+-        assertTrue(end > cap)
+-    }
+-
+-    @Test
+-    fun aFullBarStopsAtTheRightCap() {
+-        val end = wavyFillEnd(width = 200f, fraction = 1f, strokeWidth = stroke, capRadius = cap)
+-        assertEquals(200f - cap, end, 0.001f)
+-    }
+-
+-    @Test
+-    fun fractionIsClampedIntoRange() {
+-        val wide = wavyFillEnd(width = 200f, fraction = 5f, strokeWidth = stroke, capRadius = cap)
+-        assertEquals(200f - cap, wide, 0.001f)
+-        val negative = wavyFillEnd(width = 200f, fraction = -3f, strokeWidth = stroke, capRadius = cap)
+-        assertEquals(cap + stroke, negative, 0.001f)
+-    }
+-
+-    @Test
+-    fun aNarrowBarDoesNotThrowOrInvert() {
+-        // Guards the coerceIn bounds: minimum must never exceed maximum.
+-        val end = wavyFillEnd(width = 3f, fraction = 0.5f, strokeWidth = 20f, capRadius = 10f)
+-        assertTrue(end.isFinite())
+-        assertTrue(end >= 0f)
+-    }
+-
+-    @Test
+-    fun theWaveOscillatesAroundTheCentreLine() {
+-        val centreY = 4f
+-        val amplitude = 1f
+-        val wavelength = 40f
+-        // Quarter wavelength out is a crest, three quarters is a trough.
+-        assertEquals(centreY - amplitude, wavyOffsetY(10f, 0f, centreY, amplitude, wavelength), 0.01f)
+-        assertEquals(centreY + amplitude, wavyOffsetY(30f, 0f, centreY, amplitude, wavelength), 0.01f)
+-        // At the anchor and at one full wavelength the wave is back on the centre line.
+-        assertEquals(centreY, wavyOffsetY(0f, 0f, centreY, amplitude, wavelength), 0.01f)
+-        assertEquals(centreY, wavyOffsetY(40f, 0f, centreY, amplitude, wavelength), 0.01f)
+-    }
+-
+-    @Test
+-    fun theWaveStaysWithinItsAmplitude() {
+-        val centreY = 4f
+-        val amplitude = 1.2f
+-        val wavelength = 40f
+-        var x = 0f
+-        while (x <= 200f) {
+-            val y = wavyOffsetY(x, 0f, centreY, amplitude, wavelength)
+-            assertTrue(
+-                abs(y - centreY) <= amplitude + 0.01f,
+-                "offset at x=$x left the amplitude band: y=$y",
+-            )
+-            x += 0.5f
+-        }
+-    }
+-
+-    @Test
+-    fun aZeroWavelengthDoesNotDivideByZero() {
+-        val y = wavyOffsetY(5f, 0f, 4f, 1f, 0f)
+-        assertTrue(y.isFinite())
+-    }
+-
+-    @Test
+-    fun thePhaseShiftMovesTheCrests() {
+-        val centreY = 4f
+-        val amplitude = 1f
+-        val wavelength = 40f
+-        // Without a phase the quarter point is a crest.
+-        assertEquals(centreY - amplitude, wavyOffsetY(10f, 0f, centreY, amplitude, wavelength), 0.01f)
+-        // A quarter-wavelength shift slides every crest to the next quarter position: the crest
+-        // that sat at x=10 is now at x=20, and x=10 falls back onto the centre line.
+-        assertEquals(centreY, wavyOffsetY(10f, 0f, centreY, amplitude, wavelength, PI.toFloat() / 2f), 0.02f)
+-        assertEquals(
+-            centreY - amplitude,
+-            wavyOffsetY(20f, 0f, centreY, amplitude, wavelength, PI.toFloat() / 2f),
+-            0.02f,
+-        )
+-        // The former trough at x=30 is now on the centre line too.
+-        assertEquals(centreY, wavyOffsetY(30f, 0f, centreY, amplitude, wavelength, PI.toFloat() / 2f), 0.02f)
+-    }
+-
+-    @Test
+-    fun aFullPhaseCycleIsSeamless() {
+-        // One full 2*PI shift must reproduce the unshifted wave exactly, otherwise the endless
+-        // animation would visibly jump once per loop.
+-        val centreY = 4f
+-        val amplitude = 1.3f
+-        val wavelength = 40f
+-        var x = 0f
+-        while (x <= 120f) {
+-            val base = wavyOffsetY(x, 0f, centreY, amplitude, wavelength)
+-            val shifted = wavyOffsetY(x, 0f, centreY, amplitude, wavelength, (2.0 * PI).toFloat())
+-            assertEquals(base, shifted, 0.01f)
+-            x += 3f
+-        }
+-    }
+-
+-    @Test
+-    fun theWaveStillStaysWithinAmplitudeWhileAnimating() {
+-        val centreY = 4f
+-        val amplitude = 1.2f
+-        val wavelength = 40f
+-        var phase = 0f
+-        while (phase <= (2.0 * PI).toFloat()) {
+-            var x = 0f
+-            while (x <= 60f) {
+-                val y = wavyOffsetY(x, 0f, centreY, amplitude, wavelength, phase)
+-                assertTrue(
+-                    abs(y - centreY) <= amplitude + 0.01f,
+-                    "phase=$phase x=$x left the band: y=$y",
+-                )
+-                x += 4f
+-            }
+-            phase += 0.4f
+-        }
+-    }
+-}

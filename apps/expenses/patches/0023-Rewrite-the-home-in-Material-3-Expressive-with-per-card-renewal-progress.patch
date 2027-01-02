@@ -1,0 +1,1256 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DeepSeek Harness <noreply@deepseek.com>
+Date: Sat, 5 Dec 2026 07:43:14 +0800
+Subject: [PATCH] Rewrite the home in Material 3 Expressive with per-card
+ renewal progress
+
+Home summary and subscription cards move to Material 3 Expressive.
+
+Summary: the flat Tilla card becomes an expressive surface with a
+SingleChoiceSegmentedButtonRow that switches the spend between week, month and
+year. The selection is persisted through the same averageExpensesPeriod
+preference the settings screen edits, so both stay in sync.
+
+Cards: every subscription now ends with its own renewal bar - the share of the
+billing cycle already used, the days used out of the total, and the days left
+until the next charge. The bar is tinted with the card's own foreground colour
+(a low-alpha track behind a solid fill) so it stays readable on both the light
+and the near-black service tiles, and its fill animates with a spatial spring so
+a renewal that lands mid-view glides into place instead of snapping. The bar is
+hidden for paused and archived rows, and on the charge day the cycle that is
+ending today is reported as fully used rather than collapsing to a one-day span.
+
+The renewal span is measured from the most recent occurrence to the next one, so
+a monthly cycle follows the real month length (28 days in February, 31
+elsewhere) instead of a fixed 30, and only about two cycles are scanned, which
+keeps a subscription running for years as cheap to measure as a new one.
+
+Shapes: the hardcoded corner radii in the home bar, search field, sheets,
+settings rows, analytics, archive, tags, calendar, the editor's service picker
+and the FAB now come from the theme's shape scale, which is the expressive
+radius ladder. One theme change now moves every surface instead of fifteen
+literals drifting apart.
+
+Strings are added to the default and Simplified Chinese files only, matching the
+established convention for new home strings; every other locale falls back as it
+already does for the rest of the Tilla home block.
+---
+ .../shared/ui/theme/Theme.android.kt          |  21 ++
+ .../values-zh-rCN/strings.xml                 |   7 +
+ .../composeResources/values/strings.xml       |   7 +
+ .../shared/model/ExpensePeriod.kt             | 173 ++++++++++
+ .../expensetracker/shared/ui/MainContent.kt   |  16 +-
+ .../shared/ui/TillaExpenseCard.kt             | 318 ++++++++++++------
+ .../shared/ui/analytics/AnalyticsScreen.kt    |   6 +-
+ .../shared/ui/archive/ArchiveScreen.kt        |   2 +-
+ .../shared/ui/calendar/CalendarScreen.kt      |   2 +-
+ .../shared/ui/editexpense/ServiceOption.kt    |   6 +-
+ .../shared/ui/home/HomeExpressiveSummary.kt   |  96 ++++++
+ .../shared/ui/home/TillaHomeTopBar.kt         |   4 +-
+ .../ui/settings/SettingsAppearanceScreen.kt   |   6 +-
+ .../shared/ui/settings/SettingsComponents.kt  |   6 +-
+ .../shared/ui/tags/AddTagDialog.kt            |   7 +-
+ .../shared/ui/tags/TagsScreen.kt              |   4 +-
+ .../shared/model/ExpensePeriodTest.kt         | 179 ++++++++++
+ 17 files changed, 729 insertions(+), 131 deletions(-)
+ create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt
+ create mode 100644 shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt
+ create mode 100644 shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt
+
+diff --git a/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt b/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
+index aed9f49..6116a5f 100644
+--- a/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
++++ b/shared/src/androidMain/kotlin/de/dbauer/expensetracker/shared/ui/theme/Theme.android.kt
+@@ -2,13 +2,33 @@ package de.dbauer.expensetracker.shared.ui.theme
+ 
+ import android.os.Build
+ import androidx.compose.foundation.isSystemInDarkTheme
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Shapes
+ import androidx.compose.material3.dynamicDarkColorScheme
+ import androidx.compose.material3.dynamicLightColorScheme
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
+ import de.dbauer.expensetracker.shared.ui.ThemeMode
+ 
++/**
++ * Material 3 Expressive shape scale.
++ *
++ * The expressive spec widens the corner radii and, unlike the classic scale, keeps a clear jump
++ * between neighbouring steps so grouped containers (summary card, segmented buttons, sheets)
++ * still read as separate layers. The stable `Shapes` constructor only exposes the five classic
++ * slots, so the extra-large steps are mapped onto the expressive values here.
++ */
++private val expressiveShapes =
++    Shapes(
++        extraSmall = RoundedCornerShape(8.dp),
++        small = RoundedCornerShape(12.dp),
++        medium = RoundedCornerShape(18.dp),
++        large = RoundedCornerShape(24.dp),
++        extraLarge = RoundedCornerShape(32.dp),
++    )
++
+ @Composable
+ actual fun ExpenseTrackerTheme(
+     themeMode: ThemeMode,
+@@ -44,6 +64,7 @@ actual fun ExpenseTrackerTheme(
+ 
+     MaterialTheme(
+         colorScheme = colorScheme,
++        shapes = expressiveShapes,
+         content = content,
+     )
+ }
+diff --git a/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml b/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
+index eb6aa23..c8de3db 100644
+--- a/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
++++ b/shared/src/commonMain/composeResources/values-zh-rCN/strings.xml
+@@ -399,4 +399,11 @@
+     <string name="settings_subscriptions_card_date_actual_pattern_dmy_dot">dd.MM.yyyy</string>
+     <string name="settings_subscriptions_card_price_add_currency">附加默认货币</string>
+     <string name="settings_subscriptions_card_price_add_currency_summary">在账单价格下方同时显示换算后的价格</string>
++    <!-- MD3 Expressive 首页：续费进度与支出周期切换 -->
++    <string name="home_renewal_progress">续费进度</string>
++    <string name="home_renewal_days_left">还剩 %1$d 天</string>
++    <string name="home_renewal_due_today">今天到期</string>
++    <string name="home_renewal_used_of_total">已用 %1$d / %2$d 天</string>
++    <string name="home_period_switch_content_desc">切换支出周期</string>
++    <string name="home_period_amount_label">支出</string>
+ </resources>
+diff --git a/shared/src/commonMain/composeResources/values/strings.xml b/shared/src/commonMain/composeResources/values/strings.xml
+index 38a7a66..9c3da11 100644
+--- a/shared/src/commonMain/composeResources/values/strings.xml
++++ b/shared/src/commonMain/composeResources/values/strings.xml
+@@ -540,4 +540,11 @@
+     <string name="settings_subscriptions_card_date_actual_pattern_dmy_dot">dd.MM.yyyy</string>
+     <string name="settings_subscriptions_card_price_add_currency">Add default currency</string>
+     <string name="settings_subscriptions_card_price_add_currency_summary">Show the converted price alongside the billed price</string>
++    <!-- MD3 Expressive home: renewal progress and spending period switch -->
++    <string name="home_renewal_progress">Renewal</string>
++    <string name="home_renewal_days_left">%1$d days left</string>
++    <string name="home_renewal_due_today">Due today</string>
++    <string name="home_renewal_used_of_total">%1$d of %2$d days used</string>
++    <string name="home_period_switch_content_desc">Switch spending period</string>
++    <string name="home_period_amount_label">Spending</string>
+ </resources>
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt
+new file mode 100644
+index 0000000..2b62616
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriod.kt
+@@ -0,0 +1,173 @@
++package de.dbauer.expensetracker.shared.model
++
++import de.dbauer.expensetracker.shared.data.Recurrence
++import de.dbauer.expensetracker.shared.data.RecurringExpenseData
++import kotlinx.datetime.DateTimeUnit
++import kotlinx.datetime.LocalDate
++import kotlinx.datetime.TimeZone
++import kotlinx.datetime.plus
++import kotlinx.datetime.toLocalDateTime
++import org.jetbrains.compose.resources.StringResource
++import recurringexpensetracker.shared.generated.resources.Res
++import recurringexpensetracker.shared.generated.resources.analytics_period_month
++import recurringexpensetracker.shared.generated.resources.analytics_period_week
++import recurringexpensetracker.shared.generated.resources.analytics_period_year
++import recurringexpensetracker.shared.generated.resources.home_summary_per_month
++import recurringexpensetracker.shared.generated.resources.home_summary_per_week
++import recurringexpensetracker.shared.generated.resources.home_summary_per_year
++
++/**
++ * The window the home screen totals its spend over.
++ *
++ * [value] is the value already persisted in the preferences store and consumed by
++ * `averageExpensesPeriod`, so the existing setting, the settings screen and this enum stay
++ * interchangeable: 0 = week, 1 = month, 2 = year.
++ *
++ * Both labels reuse strings that the app already ships in every translated locale it maintains,
++ * so adding the switcher needs no new translation for the period names themselves.
++ */
++enum class ExpensePeriod(
++    val value: Int,
++    /** Short name of the period, e.g. "Week". */
++    val labelRes: StringResource,
++    /** How the amount is phrased, e.g. "per week". */
++    val perLabelRes: StringResource,
++    /** Weeks/months/years per year, used to scale the monthly total. */
++    val perYear: Float,
++) {
++    Week(
++        value = 0,
++        labelRes = Res.string.analytics_period_week,
++        perLabelRes = Res.string.home_summary_per_week,
++        perYear = 52f,
++    ),
++    Month(
++        value = 1,
++        labelRes = Res.string.analytics_period_month,
++        perLabelRes = Res.string.home_summary_per_month,
++        perYear = 12f,
++    ),
++    Year(
++        value = 2,
++        labelRes = Res.string.analytics_period_year,
++        perLabelRes = Res.string.home_summary_per_year,
++        perYear = 1f,
++    ),
++    ;
++
++    /** Next period in the week -> month -> year -> week order. */
++    fun next(): ExpensePeriod = entries[(ordinal + 1) % entries.size]
++
++    companion object {
++        fun fromInt(value: Int): ExpensePeriod = entries.firstOrNull { it.value == value } ?: Month
++    }
++}
++
++/** Scales a monthly total to [period]; the monthly value is returned unchanged for [Month]. */
++fun monthlyToPeriod(
++    monthlyExpense: Float,
++    period: ExpensePeriod,
++): Float =
++    when (period) {
++        ExpensePeriod.Week -> monthlyExpense * 12f / 52f
++        ExpensePeriod.Month -> monthlyExpense
++        ExpensePeriod.Year -> monthlyExpense * 12f
++    }
++
++/**
++ * How far one billing cycle of a subscription has run: the time already used out of the time
++ * between the last payment and the next one, plus the days left until the next charge.
++ */
++data class RenewalProgress(
++    /** Whole days already elapsed inside the current cycle. */
++    val usedDays: Int,
++    /** Whole days in the current cycle, from the payment it started at to the next charge. */
++    val totalDays: Int,
++    /** Whole days from now to the next charge; 0 means the charge is due today. */
++    val daysLeft: Int,
++) {
++    /** 0f..1f share of the cycle already used; 0 when the cycle length is unknown. */
++    val fraction: Float
++        get() = if (totalDays <= 0) 0f else (usedDays.toFloat() / totalDays).coerceIn(0f, 1f)
++
++    val isDueToday: Boolean get() = daysLeft <= 0
++}
++
++/**
++ * Computes the renewal progress of [expense] as of [today].
++ *
++ * Returns `null` when there is nothing to show: no first payment, a suspended or archived
++ * expense, or no further charge because the end date has passed.
++ *
++ * The cycle start is the most recent occurrence at or before [today]. Only a window of about two
++ * cycles is scanned rather than walking forward from the first payment, so a subscription that
++ * has been running for years costs the same as a new one.
++ */
++fun renewalProgressFor(
++    expense: RecurringExpenseData,
++    today: LocalDate,
++): RenewalProgress? {
++    if (expense.suspended || expense.archivedDate != null) return null
++    val nextPayment = expense.getNextPaymentDayAfter(today) ?: return null
++
++    // On the charge day `getNextPaymentDayAfter` returns today itself, so the cycle that is
++    // ending today is the one to report: it has been used in full. Measuring from today would
++    // collapse the span to a single day and show a misleading empty bar.
++    val dueToday = nextPayment == today
++    val cycleStart =
++        if (dueToday) {
++            previousOccurrence(expense, today, includeToday = false) ?: today
++        } else {
++            previousOccurrence(expense, today, includeToday = true) ?: return null
++        }
++
++    val totalDays = (nextPayment.toEpochDays() - cycleStart.toEpochDays()).toInt().coerceAtLeast(1)
++    val daysLeft = (nextPayment.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0)
++    val usedDays = (totalDays - daysLeft).coerceIn(0, totalDays)
++    return RenewalProgress(usedDays = usedDays, totalDays = totalDays, daysLeft = daysLeft)
++}
++
++/**
++ * The most recent payment day at or before [today] (strictly before when [includeToday] is
++ * false), or `null` when no such day exists yet.
++ */
++internal fun previousOccurrence(
++    expense: RecurringExpenseData,
++    today: LocalDate,
++    includeToday: Boolean = true,
++): LocalDate? {
++    val first = expense.firstPayment ?: return null
++    val firstDay = first.toLocalDateTime(TimeZone.UTC).date
++    if (firstDay > today || (!includeToday && firstDay == today)) return null
++    if (firstDay == today) return today
++
++    // Two cycles of look-back always contains at least one occurrence before today.
++    val lookBackDays = cycleLengthDays(expense, firstDay) * 2 + 1
++    val windowStart = today.plus(-lookBackDays, DateTimeUnit.DAY)
++    val occurrences =
++        expense.getPaymentDaysBetween(
++            rangeStart = windowStart,
++            rangeEndExclusive = if (includeToday) today.plus(1, DateTimeUnit.DAY) else today,
++        )
++    return occurrences.lastOrNull()
++}
++
++/**
++ * Length of one billing cycle in days, measured from [from]. Month and year lengths vary, so the
++ * real distance to the following occurrence is used instead of a fixed 30/365.
++ */
++private fun cycleLengthDays(
++    expense: RecurringExpenseData,
++    from: LocalDate,
++): Int {
++    val step = expense.everyXRecurrence.coerceAtLeast(1)
++    val unit =
++        when (expense.recurrence) {
++            Recurrence.Daily -> DateTimeUnit.DAY
++            Recurrence.Weekly -> DateTimeUnit.WEEK
++            Recurrence.Monthly -> DateTimeUnit.MONTH
++            Recurrence.Yearly -> DateTimeUnit.YEAR
++        }
++    val next = from.plus(step, unit)
++    return (next.toEpochDays() - from.toEpochDays()).toInt().coerceAtLeast(1)
++}
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+index 725f7bc..506349d 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/MainContent.kt
+@@ -61,6 +61,7 @@ import de.dbauer.expensetracker.shared.data.TagsPane
+ import de.dbauer.expensetracker.shared.data.UpcomingPane
+ import de.dbauer.expensetracker.shared.data.WhatsNew
+ import de.dbauer.expensetracker.shared.data.isInRoute
++import de.dbauer.expensetracker.shared.model.ExpensePeriod
+ import de.dbauer.expensetracker.shared.model.backup.IBackupService
+ import de.dbauer.expensetracker.shared.model.database.IExpenseRepository
+ import de.dbauer.expensetracker.shared.model.datastore.IUserPreferencesRepository
+@@ -72,9 +73,8 @@ import de.dbauer.expensetracker.shared.ui.archive.ArchiveScreen
+ import de.dbauer.expensetracker.shared.ui.calendar.CalendarScreen
+ import de.dbauer.expensetracker.shared.ui.editexpense.EditRecurringExpenseScreen
+ import de.dbauer.expensetracker.shared.ui.home.HomeSearchField
+-import de.dbauer.expensetracker.shared.ui.home.HomeSpendingSummary
++import de.dbauer.expensetracker.shared.ui.home.HomeExpressiveSummary
+ import de.dbauer.expensetracker.shared.ui.home.TillaHomeTopBar
+-import de.dbauer.expensetracker.shared.ui.home.nextAverageExpensePeriod
+ import de.dbauer.expensetracker.shared.ui.settings.SettingsScreen
+ import de.dbauer.expensetracker.shared.ui.settings.SyncBanner
+ import de.dbauer.expensetracker.shared.ui.settings.isTemporaryProblem
+@@ -198,14 +198,12 @@ fun MainContent(
+         containerColor = MaterialTheme.colorScheme.background,
+         bottomBar = {
+             if (isHomeOrUnknown && homeViewModel.hasExpenses) {
+-                HomeSpendingSummary(
++                HomeExpressiveSummary(
+                     monthlyExpense = homeViewModel.monthlyExpense,
+-                    period = averageExpensesPeriod,
++                    period = ExpensePeriod.fromInt(averageExpensesPeriod),
+                     currencyCode = currencyCode,
+-                    onClick = {
+-                        homeViewModel.onAverageExpensesPeriodSelected(
+-                            nextAverageExpensePeriod(averageExpensesPeriod),
+-                        )
++                    onSelectPeriod = {
++                        homeViewModel.onAverageExpensesPeriodSelected(it.value)
+                     },
+                 )
+             }
+@@ -302,7 +300,7 @@ fun MainContent(
+             if (isHomeOrUnknown) {
+                 FloatingActionButton(
+                     onClick = onAddExpense,
+-                    shape = RoundedCornerShape(18.dp),
++                    shape = MaterialTheme.shapes.medium,
+                     containerColor = MaterialTheme.colorScheme.primary,
+                     contentColor = MaterialTheme.colorScheme.onPrimary,
+                 ) {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
+index 6fbc1cf..2ec3cf5 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/TillaExpenseCard.kt
+@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.shape.CircleShape
+@@ -15,9 +16,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.rounded.Category
+ import androidx.compose.material3.Icon
++import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.spring
++import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+@@ -36,6 +41,8 @@ import de.dbauer.expensetracker.shared.data.ExpenseServiceCatalog
+ import de.dbauer.expensetracker.shared.data.ExpenseServiceIcon
+ import de.dbauer.expensetracker.shared.data.Recurrence
+ import de.dbauer.expensetracker.shared.data.RecurringExpenseData
++import de.dbauer.expensetracker.shared.model.RenewalProgress
++import de.dbauer.expensetracker.shared.model.renewalProgressFor
+ import de.dbauer.expensetracker.shared.ui.home.CardActualDatePattern
+ import de.dbauer.expensetracker.shared.ui.home.CardDateMode
+ import de.dbauer.expensetracker.shared.ui.home.CardDatePattern
+@@ -54,9 +61,14 @@ import recurringexpensetracker.shared.generated.resources.home_card_next_payment
+ import recurringexpensetracker.shared.generated.resources.home_card_today
+ import recurringexpensetracker.shared.generated.resources.home_card_tomorrow
+ import recurringexpensetracker.shared.generated.resources.home_card_years
++import recurringexpensetracker.shared.generated.resources.home_renewal_days_left
++import recurringexpensetracker.shared.generated.resources.home_renewal_due_today
++import recurringexpensetracker.shared.generated.resources.home_renewal_used_of_total
+ import recurringexpensetracker.shared.generated.resources.home_suspended_badge
+ 
+-internal val TillaCardShape = RoundedCornerShape(20.dp)
++// MD3 Expressive card corner: a 24 dp radius keeps the tile clearly rounder than the
++// 18 dp medium scale while still nesting inside the extra-large summary surface above it.
++internal val TillaCardShape = RoundedCornerShape(24.dp)
+ 
+ /** Muted mint / deep green page backgrounds used by Tilla. */
+ val TillaBackgroundLight = Color(0xFFEFF6F2)
+@@ -209,6 +221,25 @@ fun TillaExpenseCard(
+         remember(expense, layout.secondLine, nextPaymentLine) {
+             expense.lineValue(layout.secondLine, nextPaymentLine)
+         }
++    // Renewal progress for this very card: the share of the billing cycle already used and
++    // how long is left. Hidden for paused/archived rows and when there is no next charge.
++    val renewal = remember(expense, today) { renewalProgressFor(expense, today) }
++    val renewalDaysText =
++        renewal?.let { progress ->
++            if (progress.isDueToday) {
++                stringResource(Res.string.home_renewal_due_today)
++            } else {
++                stringResource(Res.string.home_renewal_days_left, progress.daysLeft)
++            }
++        }
++    val renewalUsedText =
++        renewal?.let { progress ->
++            stringResource(
++                Res.string.home_renewal_used_of_total,
++                progress.usedDays,
++                progress.totalDays,
++            )
++        }
+     val pausedText = stringResource(Res.string.home_suspended_badge)
+     val tagColors = remember(expense.tags) { expense.tags.take(6).map { Color(it.color) } }
+     val handleClick = remember(expense.id, onClick) { { onClick(expense.id) } }
+@@ -224,119 +255,202 @@ fun TillaExpenseCard(
+         color = style.background,
+         contentColor = style.foreground,
+     ) {
+-        Row(
+-            modifier =
+-                Modifier
+-                    .fillMaxWidth()
+-                    .padding(
+-                        horizontal = if (compactCard) 14.dp else 18.dp,
+-                        vertical = if (compactCard) 13.dp else 16.dp,
+-                    ),
+-            verticalAlignment = Alignment.CenterVertically,
+-        ) {
+-            if (layout.showIcon) {
+-                ExpenseServiceIconView(
+-                    service = style.service,
+-                    tint = style.iconTint,
+-                    modifier = Modifier.size(if (compactCard) 28.dp else 32.dp),
+-                )
+-                Spacer(modifier = Modifier.size(if (compactCard) 10.dp else 14.dp))
+-            }
+-            Column(
+-                modifier = Modifier.weight(1f),
+-                verticalArrangement = Arrangement.Center,
++        Column(modifier = Modifier.fillMaxWidth()) {
++            Row(
++                modifier =
++                    Modifier
++                        .fillMaxWidth()
++                        .padding(
++                            horizontal = if (compactCard) 14.dp else 18.dp,
++                            vertical = if (compactCard) 13.dp else 16.dp,
++                        ),
++                verticalAlignment = Alignment.CenterVertically,
+             ) {
+-                Text(
+-                    text = expense.name,
+-                    fontSize = if (compactCard) 15.sp else 16.sp,
+-                    fontWeight = FontWeight.SemiBold,
+-                    maxLines = 1,
+-                    overflow = TextOverflow.Ellipsis,
+-                )
+-                val primaryLine =
+-                    if (expense.suspended) {
+-                        pausedText
+-                    } else {
+-                        firstLineText
+-                    }
+-                if (primaryLine != null) {
+-                    Text(
+-                        text = primaryLine,
+-                        fontSize = if (compactCard) 11.sp else 12.sp,
+-                        fontWeight = if (expense.suspended) FontWeight.Bold else FontWeight.Normal,
+-                        letterSpacing = if (expense.suspended) 0.6.sp else 0.sp,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                        modifier = Modifier.padding(top = 2.dp),
+-                        color = style.descriptionColor,
++                if (layout.showIcon) {
++                    ExpenseServiceIconView(
++                        service = style.service,
++                        tint = style.iconTint,
++                        modifier = Modifier.size(if (compactCard) 28.dp else 32.dp),
+                     )
++                    Spacer(modifier = Modifier.size(if (compactCard) 10.dp else 14.dp))
+                 }
+-                val secondaryLine =
+-                    if (expense.suspended) null else secondLineText?.takeIf { it != primaryLine }
+-                if (secondaryLine != null) {
++                Column(
++                    modifier = Modifier.weight(1f),
++                    verticalArrangement = Arrangement.Center,
++                ) {
+                     Text(
+-                        text = secondaryLine,
+-                        fontSize = if (compactCard) 10.sp else 11.sp,
++                        text = expense.name,
++                        fontSize = if (compactCard) 15.sp else 16.sp,
++                        fontWeight = FontWeight.SemiBold,
+                         maxLines = 1,
+                         overflow = TextOverflow.Ellipsis,
+-                        modifier = Modifier.padding(top = 1.dp),
+-                        color = style.descriptionColor.copy(alpha = 0.82f),
+                     )
+-                }
+-                if (layout.showTagDots && tagColors.isNotEmpty()) {
+-                    Row(
+-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+-                        modifier = Modifier.padding(top = if (compactCard) 3.dp else 5.dp),
+-                    ) {
+-                        tagColors.forEach { tagColor ->
+-                            Box(
+-                                modifier =
+-                                    Modifier
+-                                        .size(if (compactCard) 4.dp else 5.dp)
+-                                        .background(tagColor, CircleShape),
+-                            )
++                    val primaryLine =
++                        if (expense.suspended) {
++                            pausedText
++                        } else {
++                            firstLineText
++                        }
++                    if (primaryLine != null) {
++                        Text(
++                            text = primaryLine,
++                            fontSize = if (compactCard) 11.sp else 12.sp,
++                            fontWeight = if (expense.suspended) FontWeight.Bold else FontWeight.Normal,
++                            letterSpacing = if (expense.suspended) 0.6.sp else 0.sp,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                            modifier = Modifier.padding(top = 2.dp),
++                            color = style.descriptionColor,
++                        )
++                    }
++                    val secondaryLine =
++                        if (expense.suspended) null else secondLineText?.takeIf { it != primaryLine }
++                    if (secondaryLine != null) {
++                        Text(
++                            text = secondaryLine,
++                            fontSize = if (compactCard) 10.sp else 11.sp,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                            modifier = Modifier.padding(top = 1.dp),
++                            color = style.descriptionColor.copy(alpha = 0.82f),
++                        )
++                    }
++                    if (layout.showTagDots && tagColors.isNotEmpty()) {
++                        Row(
++                            horizontalArrangement = Arrangement.spacedBy(3.dp),
++                            modifier = Modifier.padding(top = if (compactCard) 3.dp else 5.dp),
++                        ) {
++                            tagColors.forEach { tagColor ->
++                                Box(
++                                    modifier =
++                                        Modifier
++                                            .size(if (compactCard) 4.dp else 5.dp)
++                                            .background(tagColor, CircleShape),
++                                )
++                            }
+                         }
+                     }
+                 }
+-            }
+-            Spacer(modifier = Modifier.size(8.dp))
+-            Column(horizontalAlignment = Alignment.End) {
+-                if (priceText != null) {
+-                    Text(
+-                        text = priceText,
+-                        fontSize = if (compactCard) 15.sp else 17.sp,
+-                        fontWeight = FontWeight.Bold,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                }
+-                if (secondaryPriceText != null) {
+-                    Text(
+-                        text = secondaryPriceText,
+-                        fontSize = if (compactCard) 8.sp else 9.sp,
+-                        color = style.labelColor,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                }
+-                if (dateText != null) {
+-                    Text(
+-                        text = dateText,
+-                        fontSize = if (compactCard) 9.sp else 10.sp,
+-                        fontWeight = FontWeight.Medium,
+-                        letterSpacing =
+-                            if (layout.dateMode == CardDateMode.Relative &&
+-                                layout.datePattern == CardDatePattern.Ordinal
+-                            ) {
+-                                0.4.sp
+-                            } else {
+-                                0.sp
+-                            },
+-                        color = style.labelColor,
+-                        maxLines = 1,
+-                    )
++                Spacer(modifier = Modifier.size(8.dp))
++                Column(horizontalAlignment = Alignment.End) {
++                    if (priceText != null) {
++                        Text(
++                            text = priceText,
++                            fontSize = if (compactCard) 15.sp else 17.sp,
++                            fontWeight = FontWeight.Bold,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                    }
++                    if (secondaryPriceText != null) {
++                        Text(
++                            text = secondaryPriceText,
++                            fontSize = if (compactCard) 8.sp else 9.sp,
++                            color = style.labelColor,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                        )
++                    }
++                    if (dateText != null) {
++                        Text(
++                            text = dateText,
++                            fontSize = if (compactCard) 9.sp else 10.sp,
++                            fontWeight = FontWeight.Medium,
++                            letterSpacing =
++                                if (layout.dateMode == CardDateMode.Relative &&
++                                    layout.datePattern == CardDatePattern.Ordinal
++                                ) {
++                                    0.4.sp
++                                } else {
++                                    0.sp
++                                },
++                            color = style.labelColor,
++                            maxLines = 1,
++                        )
++                    }
+                 }
+             }
++            if (renewal != null && renewalDaysText != null && renewalUsedText != null) {
++                CardRenewalStrip(
++                    progress = renewal,
++                    daysText = renewalDaysText,
++                    usedText = renewalUsedText,
++                    style = style,
++                    compact = compactCard,
++                )
++            }
++        }
++    }
++}
++
++/**
++ * The renewal bar that sits at the bottom inside the card.
++ *
++ * It is drawn with the card's own foreground colour rather than the theme primary, so it stays
++ * readable on every service tint (some tiles are very light, some nearly black). The track is a
++ * translucent version of the same colour, which keeps the contrast correct without introducing a
++ * second hard-coded palette next to the service colours.
++ */
++@Composable
++private fun CardRenewalStrip(
++    progress: RenewalProgress,
++    daysText: String,
++    usedText: String,
++    style: TillaCardStyle,
++    compact: Boolean,
++) {
++    val barColor = style.foreground
++    val trackColor = style.foreground.copy(alpha = 0.24f)
++    Column(
++        modifier =
++            Modifier
++                .fillMaxWidth()
++                .padding(
++                    start = if (compact) 14.dp else 18.dp,
++                    end = if (compact) 14.dp else 18.dp,
++                    bottom = if (compact) 10.dp else 13.dp,
++                ),
++    ) {
++        // The target fraction is animated with a spatial spring so the bar glides to its new
++        // share when a payment lands, instead of snapping between frames.
++        val animatedFraction by animateFloatAsState(
++            targetValue = progress.fraction,
++            animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
++            label = "renewalFraction",
++        )
++        LinearProgressIndicator(
++            progress = { animatedFraction },
++            modifier =
++                Modifier
++                    .fillMaxWidth()
++                    .height(if (compact) 4.dp else 5.dp),
++            color = barColor,
++            trackColor = trackColor,
++            gapSize = 0.dp,
++            drawStopIndicator = {},
++        )
++        Row(
++            modifier =
++                Modifier
++                    .fillMaxWidth()
++                    .padding(top = 4.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Text(
++                text = usedText,
++                fontSize = if (compact) 9.sp else 10.sp,
++                color = style.labelColor,
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis,
++            )
++            Spacer(modifier = Modifier.weight(1f))
++            Text(
++                text = daysText,
++                fontSize = if (compact) 9.sp else 10.sp,
++                fontWeight = FontWeight.Medium,
++                color = if (progress.isDueToday) style.foreground else style.labelColor,
++                maxLines = 1,
++            )
+         }
+     }
+ }
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/analytics/AnalyticsScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/analytics/AnalyticsScreen.kt
+index 96ac234..65f5582 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/analytics/AnalyticsScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/analytics/AnalyticsScreen.kt
+@@ -154,7 +154,7 @@ private fun TotalCard(
+     currencyCode: String,
+ ) {
+     Surface(
+-        shape = RoundedCornerShape(26.dp),
++        shape = MaterialTheme.shapes.extraLarge,
+         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+         modifier = Modifier.fillMaxWidth(),
+     ) {
+@@ -254,7 +254,7 @@ private fun TagBreakdown(
+     val topSlices = slices.sortedByDescending { it.amount }
+ 
+     Surface(
+-        shape = RoundedCornerShape(26.dp),
++        shape = MaterialTheme.shapes.extraLarge,
+         color = surface,
+         modifier = Modifier.fillMaxWidth(),
+     ) {
+@@ -365,7 +365,7 @@ private fun TopExpenses(
+     val top = remember(activeExpenses) { activeExpenses.sortedByDescending { it.monthlyPrice.value }.take(5) }
+     val hasTotal = total.isFinite() && total > 0f
+     Surface(
+-        shape = RoundedCornerShape(26.dp),
++        shape = MaterialTheme.shapes.extraLarge,
+         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+         modifier = Modifier.fillMaxWidth(),
+     ) {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/archive/ArchiveScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/archive/ArchiveScreen.kt
+index e0f796a..d392420 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/archive/ArchiveScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/archive/ArchiveScreen.kt
+@@ -141,7 +141,7 @@ private fun ArchivedExpenseRow(
+             ?.toString()
+             .orEmpty()
+     Surface(
+-        shape = RoundedCornerShape(20.dp),
++        shape = MaterialTheme.shapes.large,
+         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+         modifier = Modifier.fillMaxWidth(),
+     ) {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/calendar/CalendarScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/calendar/CalendarScreen.kt
+index 5e61bd5..0e89b2d 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/calendar/CalendarScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/calendar/CalendarScreen.kt
+@@ -363,7 +363,7 @@ private fun DayCell(
+             modifier
+                 .aspectRatio(1f)
+                 .padding(4.dp)
+-                .clip(RoundedCornerShape(12.dp))
++                .clip(MaterialTheme.shapes.small)
+                 .background(background)
+                 .clickable(role = Role.Button, onClick = handleClick)
+                 .semantics {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/ServiceOption.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/ServiceOption.kt
+index 945ee10..df8b390 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/ServiceOption.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/editexpense/ServiceOption.kt
+@@ -97,12 +97,12 @@ fun ServiceOption(
+         )
+         Spacer(modifier = Modifier.height(8.dp))
+         Surface(
+-            shape = RoundedCornerShape(20.dp),
++            shape = MaterialTheme.shapes.large,
+             color = MaterialTheme.colorScheme.surfaceContainerHigh,
+             modifier =
+                 Modifier
+                     .fillMaxWidth()
+-                    .clip(RoundedCornerShape(20.dp))
++                    .clip(MaterialTheme.shapes.large)
+                     .clickable { showPicker = true },
+         ) {
+             Row(
+@@ -315,7 +315,7 @@ private fun PickerItem(
+             modifier =
+                 Modifier
+                     .size(54.dp)
+-                    .clip(RoundedCornerShape(16.dp))
++                    .clip(MaterialTheme.shapes.medium)
+                     .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
+         ) {
+             ServiceAvatar(
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt
+new file mode 100644
+index 0000000..7cb1487
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/HomeExpressiveSummary.kt
+@@ -0,0 +1,96 @@
++package de.dbauer.expensetracker.shared.ui.home
++
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.SegmentedButton
++import androidx.compose.material3.SegmentedButtonDefaults
++import androidx.compose.material3.SingleChoiceSegmentedButtonRow
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import de.dbauer.expensetracker.shared.model.ExpensePeriod
++import de.dbauer.expensetracker.shared.model.monthlyToPeriod
++import de.dbauer.expensetracker.shared.toCurrencyString
++import org.jetbrains.compose.resources.stringResource
++import recurringexpensetracker.shared.generated.resources.Res
++import recurringexpensetracker.shared.generated.resources.home_period_amount_label
++import recurringexpensetracker.shared.generated.resources.home_period_switch_content_desc
++
++/**
++ * MD3 Expressive replacement for the Tilla summary card.
++ *
++ * It shows the spend for the selected period next to a segmented control that switches the
++ * period between week, month and year. The per-subscription renewal bar lives inside each
++ * subscription card instead of here, so this surface stays a single compact row.
++ *
++ * Everything here is Material 3 Expressive vocabulary - `SegmentedButton` for the period switch,
++ * container shapes from the theme and tonal surfaces - so it adapts to every theme preset,
++ * dynamic colour and AMOLED variant the app already supports.
++ */
++@Composable
++fun HomeExpressiveSummary(
++    monthlyExpense: Float,
++    period: ExpensePeriod,
++    currencyCode: String,
++    onSelectPeriod: (ExpensePeriod) -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    val amount = monthlyToPeriod(monthlyExpense, period).toCurrencyString(currencyCode)
++    val switchDescription = stringResource(Res.string.home_period_switch_content_desc)
++
++    Surface(
++        modifier = modifier.fillMaxWidth(),
++        shape = MaterialTheme.shapes.extraLarge,
++        color = MaterialTheme.colorScheme.surfaceContainerHigh,
++    ) {
++        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Column(modifier = Modifier.weight(1f)) {
++                    Text(
++                        text = stringResource(Res.string.home_period_amount_label),
++                        style = MaterialTheme.typography.labelMedium,
++                        color = MaterialTheme.colorScheme.onSurfaceVariant,
++                    )
++                    Text(
++                        text = amount,
++                        style = MaterialTheme.typography.headlineSmall,
++                        fontWeight = FontWeight.SemiBold,
++                        color = MaterialTheme.colorScheme.onSurface,
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis,
++                    )
++                }
++                Spacer(modifier = Modifier.width(12.dp))
++                SingleChoiceSegmentedButtonRow(
++                    modifier = Modifier.semantics { contentDescription = switchDescription },
++                ) {
++                    ExpensePeriod.entries.forEachIndexed { index, entry ->
++                        SegmentedButton(
++                            selected = entry == period,
++                            onClick = { onSelectPeriod(entry) },
++                            shape = SegmentedButtonDefaults.itemShape(index, ExpensePeriod.entries.size),
++                        ) {
++                            Text(
++                                text = stringResource(entry.labelRes),
++                                style = MaterialTheme.typography.labelMedium,
++                                maxLines = 1,
++                            )
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/TillaHomeTopBar.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/TillaHomeTopBar.kt
+index 29abbd4..81e4704 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/TillaHomeTopBar.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/home/TillaHomeTopBar.kt
+@@ -130,7 +130,7 @@ fun TillaHomeTopBar(
+             DropdownMenu(
+                 expanded = showFilterMenu,
+                 onDismissRequest = { showFilterMenu = false },
+-                shape = RoundedCornerShape(20.dp),
++                shape = MaterialTheme.shapes.large,
+                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+             ) {
+                 HomeFilter.entries.forEach { filter ->
+@@ -176,7 +176,7 @@ fun TillaHomeTopBar(
+             DropdownMenu(
+                 expanded = showOverflowMenu,
+                 onDismissRequest = { showOverflowMenu = false },
+-                shape = RoundedCornerShape(20.dp),
++                shape = MaterialTheme.shapes.large,
+                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+             ) {
+                 OverflowItem(Icons.Rounded.Search, Res.string.home_menu_search) {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsAppearanceScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsAppearanceScreen.kt
+index f0f0d2b..999bb16 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsAppearanceScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsAppearanceScreen.kt
+@@ -201,7 +201,7 @@ private fun ThemePresetCard(
+     val scheme = remember(preset, dark) { themeColorScheme(preset, dark) }
+     Surface(
+         onClick = onClick,
+-        shape = RoundedCornerShape(18.dp),
++        shape = MaterialTheme.shapes.medium,
+         color = scheme.background,
+         border =
+             BorderStroke(
+@@ -251,13 +251,13 @@ private fun AppearancePreview(
+ ) {
+     val scheme = remember(preset, dark) { themeColorScheme(preset, dark) }
+     Surface(
+-        shape = RoundedCornerShape(24.dp),
++        shape = MaterialTheme.shapes.large,
+         color = scheme.background,
+         modifier = Modifier.fillMaxWidth(),
+     ) {
+         Column(modifier = Modifier.padding(16.dp)) {
+             Surface(
+-                shape = RoundedCornerShape(18.dp),
++                shape = MaterialTheme.shapes.medium,
+                 color = scheme.surfaceContainerHigh,
+                 modifier = Modifier.fillMaxWidth(),
+             ) {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsComponents.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsComponents.kt
+index f125bdc..d5336dc 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsComponents.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/settings/SettingsComponents.kt
+@@ -59,7 +59,7 @@ fun SettingsGroup(
+ ) {
+     Surface(
+         modifier = modifier.fillMaxWidth(),
+-        shape = RoundedCornerShape(24.dp),
++        shape = MaterialTheme.shapes.large,
+         color = MaterialTheme.colorScheme.surfaceContainerLow,
+     ) {
+         Column { content() }
+@@ -220,7 +220,7 @@ fun SettingsHubCard(
+ ) {
+     Surface(
+         onClick = onClick,
+-        shape = RoundedCornerShape(24.dp),
++        shape = MaterialTheme.shapes.large,
+         color = MaterialTheme.colorScheme.surfaceContainerLow,
+         modifier = modifier.fillMaxWidth(),
+     ) {
+@@ -229,7 +229,7 @@ fun SettingsHubCard(
+             verticalAlignment = Alignment.CenterVertically,
+         ) {
+             Surface(
+-                shape = RoundedCornerShape(16.dp),
++                shape = MaterialTheme.shapes.medium,
+                 color = MaterialTheme.colorScheme.primaryContainer,
+                 modifier = Modifier.size(48.dp),
+             ) {
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/AddTagDialog.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/AddTagDialog.kt
+index d1d5b9a..051a42e 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/AddTagDialog.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/AddTagDialog.kt
+@@ -150,6 +150,9 @@ fun AddTagDialog(
+                     }
+                 }
+                 val errorBorderColor = MaterialTheme.colorScheme.error
++                // `conditional` takes a plain lambda, so the shape is resolved here while the
++                // composable scope is still available.
++                val smallShape = MaterialTheme.shapes.small
+                 Column(
+                     modifier =
+                         Modifier
+@@ -158,7 +161,7 @@ fun AddTagDialog(
+                                 Modifier.border(
+                                     width = 1.dp,
+                                     color = errorBorderColor,
+-                                    shape = RoundedCornerShape(8.dp),
++                                    shape = smallShape,
+                                 )
+                             },
+                 ) {
+@@ -283,7 +286,7 @@ private fun ColumnScope.CustomColorPicker(
+                 .fillMaxWidth()
+                 .background(
+                     color = Color(tagColor),
+-                    shape = RoundedCornerShape(8.dp),
++                    shape = MaterialTheme.shapes.small,
+                 ),
+     )
+     Spacer(modifier = Modifier.size(8.dp))
+diff --git a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/TagsScreen.kt b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/TagsScreen.kt
+index 1074fa5..c850b80 100644
+--- a/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/TagsScreen.kt
++++ b/shared/src/commonMain/kotlin/de/dbauer/expensetracker/shared/ui/tags/TagsScreen.kt
+@@ -179,7 +179,7 @@ private fun EditTagEntry(
+             }
+         Box(
+             Modifier
+-                .clip(RoundedCornerShape(16.dp))
++                .clip(MaterialTheme.shapes.medium)
+                 .background(swipingBoxBackground),
+         ) {
+             Row(
+@@ -218,7 +218,7 @@ private fun DismissBackground(dismissState: SwipeToDismissBoxState) {
+                 Modifier
+                     .fillMaxHeight()
+                     .fillMaxWidth(dismissState.progress)
+-                    .clip(RoundedCornerShape(16.dp))
++                    .clip(MaterialTheme.shapes.medium)
+                     .background(MaterialTheme.colorScheme.error),
+             verticalAlignment = Alignment.CenterVertically,
+             horizontalArrangement =
+diff --git a/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt
+new file mode 100644
+index 0000000..ac76293
+--- /dev/null
++++ b/shared/src/commonTest/kotlin/de/dbauer/expensetracker/shared/model/ExpensePeriodTest.kt
+@@ -0,0 +1,179 @@
++package de.dbauer.expensetracker.shared.model
++
++import de.dbauer.expensetracker.shared.data.CurrencyValue
++import de.dbauer.expensetracker.shared.data.Recurrence
++import de.dbauer.expensetracker.shared.data.RecurringExpenseData
++import kotlinx.datetime.LocalDate
++import kotlinx.datetime.LocalDateTime
++import kotlinx.datetime.TimeZone
++import kotlinx.datetime.toInstant
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertNull
++import kotlin.test.assertTrue
++
++class ExpensePeriodTest {
++    @Test
++    fun mapsPreferencesIntOntoTheEnum() {
++        assertEquals(ExpensePeriod.Week, ExpensePeriod.fromInt(0))
++        assertEquals(ExpensePeriod.Month, ExpensePeriod.fromInt(1))
++        assertEquals(ExpensePeriod.Year, ExpensePeriod.fromInt(2))
++        // Unknown values fall back to the default period instead of throwing.
++        assertEquals(ExpensePeriod.Month, ExpensePeriod.fromInt(42))
++    }
++
++    @Test
++    fun cyclesWeekMonthYear() {
++        assertEquals(ExpensePeriod.Month, ExpensePeriod.Week.next())
++        assertEquals(ExpensePeriod.Year, ExpensePeriod.Month.next())
++        assertEquals(ExpensePeriod.Week, ExpensePeriod.Year.next())
++    }
++
++    @Test
++    fun scalesTheMonthlyTotalToTheSelectedPeriod() {
++        assertEquals(12f * 12f / 52f, monthlyToPeriod(12f, ExpensePeriod.Week), 0.0001f)
++        assertEquals(12f, monthlyToPeriod(12f, ExpensePeriod.Month), 0.0001f)
++        assertEquals(144f, monthlyToPeriod(12f, ExpensePeriod.Year), 0.0001f)
++    }
++
++    @Test
++    fun reportsUsedAndTotalDaysInsideAMonthlyCycle() {
++        // Monthly on the 10th: the cycle from 10 Jan runs to 10 Feb, 31 days long.
++        val expense = expense(firstPayment = "2026-01-10", recurrence = Recurrence.Monthly)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 1, 20))!!
++        assertEquals(31, progress.totalDays)
++        assertEquals(21, progress.daysLeft)
++        assertEquals(10, progress.usedDays)
++        assertEquals(10f / 31f, progress.fraction, 0.0001f)
++    }
++
++    @Test
++    fun cycleLengthFollowsTheRealMonthLength() {
++        // February is 28 days in 2026, so a monthly cycle there is shorter than a 31-day one.
++        val expense = expense(firstPayment = "2026-02-01", recurrence = Recurrence.Monthly)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 2, 10))!!
++        assertEquals(28, progress.totalDays)
++        assertEquals(19, progress.daysLeft)
++        assertEquals(9, progress.usedDays)
++    }
++
++    @Test
++    fun reportsTheCycleThatEndsTodayAsFullyUsed() {
++        val expense = expense(firstPayment = "2026-01-05", recurrence = Recurrence.Monthly)
++        // 5 Mar is the charge day: the cycle 5 Feb -> 5 Mar (28 days) has fully run out.
++        val progress = renewalProgressFor(expense, LocalDate(2026, 3, 5))!!
++        assertEquals(28, progress.totalDays)
++        assertEquals(0, progress.daysLeft)
++        assertEquals(28, progress.usedDays)
++        assertEquals(1f, progress.fraction)
++        assertTrue(progress.isDueToday)
++    }
++
++    @Test
++    fun weeklyCycleUsesSevenDaySpan() {
++        val expense = expense(firstPayment = "2026-01-05", recurrence = Recurrence.Weekly)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 1, 8))!!
++        assertEquals(7, progress.totalDays)
++        assertEquals(4, progress.daysLeft)
++        assertEquals(3, progress.usedDays)
++    }
++
++    @Test
++    fun yearlyCycleUses365DaySpan() {
++        val expense = expense(firstPayment = "2026-01-01", recurrence = Recurrence.Yearly)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 7, 1))!!
++        assertEquals(365, progress.totalDays)
++        assertEquals(181, progress.usedDays)
++        assertEquals(184, progress.daysLeft)
++    }
++
++    @Test
++    fun respectsEveryXRecurrence() {
++        // Every 3 months: 1 Jan -> 1 Apr is 90 days.
++        val expense =
++            expense(firstPayment = "2026-01-01", recurrence = Recurrence.Monthly, everyX = 3)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 2, 1))!!
++        assertEquals(90, progress.totalDays)
++        assertEquals(31, progress.usedDays)
++    }
++
++    @Test
++    fun findsTheStartOfALongRunningCycleWithoutWalkingFromTheFirstPayment() {
++        // First payment in 2020, still monthly: the current cycle started this year.
++        val expense = expense(firstPayment = "2020-01-15", recurrence = Recurrence.Monthly)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 6, 20))!!
++        assertEquals(30, progress.totalDays)
++        // 20 Jun is five days into the cycle that started on 15 Jun and ends on 15 Jul.
++        assertEquals(5, progress.usedDays)
++        assertEquals(25, progress.daysLeft)
++    }
++
++    @Test
++    fun hidesSuspendedExpenses() {
++        val expense =
++            expense(firstPayment = "2026-01-10", recurrence = Recurrence.Monthly)
++                .copy(suspended = true)
++        assertNull(renewalProgressFor(expense, LocalDate(2026, 1, 20)))
++    }
++
++    @Test
++    fun hidesArchivedExpenses() {
++        val instant = LocalDateTime(2026, 1, 1, 0, 0).toInstant(TimeZone.UTC)
++        val expense =
++            expense(firstPayment = "2026-01-10", recurrence = Recurrence.Monthly)
++                .copy(archivedDate = instant)
++        assertNull(renewalProgressFor(expense, LocalDate(2026, 1, 20)))
++    }
++
++    @Test
++    fun hidesExpensesWithoutAFirstPayment() {
++        val expense = expense(firstPayment = null, recurrence = Recurrence.Monthly)
++        assertNull(renewalProgressFor(expense, LocalDate(2026, 1, 20)))
++    }
++
++    @Test
++    fun hidesExpensesWhoseEndDateHasPassed() {
++        val end = LocalDateTime(2026, 1, 5, 0, 0).toInstant(TimeZone.UTC)
++        val expense =
++            expense(firstPayment = "2026-01-01", recurrence = Recurrence.Monthly)
++                .copy(endDate = end)
++        assertNull(renewalProgressFor(expense, LocalDate(2026, 1, 20)))
++    }
++
++    @Test
++    fun hidesExpensesWhoseFirstPaymentIsStillInTheFuture() {
++        val expense = expense(firstPayment = "2026-12-01", recurrence = Recurrence.Monthly)
++        assertNull(renewalProgressFor(expense, LocalDate(2026, 1, 20)))
++    }
++
++    @Test
++    fun fractionStaysInsideZeroToOne() {
++        val expense = expense(firstPayment = "2026-01-10", recurrence = Recurrence.Monthly)
++        val progress = renewalProgressFor(expense, LocalDate(2026, 1, 20))!!
++        assertTrue(progress.fraction in 0f..1f)
++    }
++
++    private fun expense(
++        firstPayment: String?,
++        recurrence: Recurrence,
++        everyX: Int = 1,
++    ): RecurringExpenseData {
++        val price = CurrencyValue(9.99f, "USD")
++        return RecurringExpenseData(
++            id = 1,
++            name = "Test",
++            description = "",
++            price = price,
++            monthlyPrice = price,
++            everyXRecurrence = everyX,
++            recurrence = recurrence,
++            tags = emptyList(),
++            firstPayment =
++                firstPayment?.let {
++                    val parts = it.split("-").map(String::toInt)
++                    LocalDateTime(parts[0], parts[1], parts[2], 0, 0).toInstant(TimeZone.UTC)
++                },
++            notifyForExpense = false,
++        )
++    }
++}

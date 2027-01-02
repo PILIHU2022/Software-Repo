@@ -684,12 +684,13 @@ class BngApi(
     /**
      * `POST /api/backup/keys/import`：导入密钥。
      * [kind] 为 "recipient"（收件人公钥）或 "signer"（签名私钥）；
-     * 导入私钥时 [passphrase] 用于解开私钥。
+     * 导入私钥时 [passphrase] 用于解开私钥；[label] 是可选的本机显示名称。
      */
     suspend fun importBackupKey(
         kind: String,
         data: String,
         passphrase: String = "",
+        label: String? = null,
     ): BackupStatus = BackupStatus.fromJson(
         asJsonObject(
             post(
@@ -698,12 +699,16 @@ class BngApi(
                     put("kind", kind)
                     put("data", data)
                     put("passphrase", passphrase)
+                    label?.takeIf { it.isNotBlank() }?.let { put("label", it) }
                 },
             ),
         ),
     )
 
-    /** `POST /api/backup/keys/remove`：移除一把密钥；[kind] 同上，[id] 是短密钥 ID。 */
+    /**
+     * `POST /api/backup/keys/remove`：移除一把密钥。[kind] 同上；[id] 对收件人
+     * 是短密钥 ID，对签名密钥是完整指纹。
+     */
     suspend fun removeBackupKey(kind: String, id: String): BackupStatus =
         BackupStatus.fromJson(
             asJsonObject(
@@ -712,6 +717,51 @@ class BngApi(
                     buildJsonObject {
                         put("kind", kind)
                         put("id", id)
+                    },
+                ),
+            ),
+        )
+
+    /** `POST /api/backup/keys/select`：把 [id]（完整指纹）设为当前签名密钥。 */
+    suspend fun selectBackupKey(id: String): BackupStatus =
+        BackupStatus.fromJson(
+            asJsonObject(
+                post(
+                    "/api/backup/keys/select",
+                    buildJsonObject { put("id", id) },
+                ),
+            ),
+        )
+
+    /**
+     * `POST /api/backup/keys/label`：设置用户给密钥起的显示名称；空串清除。
+     * [id] 是完整指纹，不是列表里的短密钥 ID。
+     */
+    suspend fun labelBackupKey(id: String, label: String): BackupStatus =
+        BackupStatus.fromJson(
+            asJsonObject(
+                post(
+                    "/api/backup/keys/label",
+                    buildJsonObject {
+                        put("id", id)
+                        put("label", label)
+                    },
+                ),
+            ),
+        )
+
+    /**
+     * `POST /api/backup/keys/trust`：设置是否信任密钥。设为不信任时 Go 核心
+     * 会同时取消它的签名选择。
+     */
+    suspend fun trustBackupKey(id: String, trusted: Boolean): BackupStatus =
+        BackupStatus.fromJson(
+            asJsonObject(
+                post(
+                    "/api/backup/keys/trust",
+                    buildJsonObject {
+                        put("id", id)
+                        put("trusted", trusted)
                     },
                 ),
             ),

@@ -61,6 +61,8 @@ import com.pengstem.baidunetgo.ui.AppFormat
 import com.pengstem.baidunetgo.ui.components.RowDivider
 import com.pengstem.baidunetgo.ui.icons.MageIcons
 import com.pengstem.baidunetgo.ui.redactNetdiskAddresses
+import com.pengstem.baidunetgo.ui.theme.softProgressIndicatorColor
+import com.pengstem.baidunetgo.ui.theme.softProgressTrackColor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -276,6 +278,8 @@ private fun PdfLoading(progress: PreviewProgress?) {
             LinearProgressIndicator(
                 progress = { active.fraction.toFloat() },
                 modifier = Modifier.fillMaxWidth(0.8f),
+                color = softProgressIndicatorColor(),
+                trackColor = softProgressTrackColor(),
             )
             Spacer(Modifier.height(8.dp))
             Text(

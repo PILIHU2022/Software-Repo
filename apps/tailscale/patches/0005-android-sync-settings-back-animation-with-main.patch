@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patchwork <patchwork@localhost>
+Date: Fri, 1 Jan 2027 16:47:54 +0800
+Subject: [PATCH] android: sync settings back animation with main screen
+
+The pop transitions gave the incoming main screen a decelerating curve
+(LinearOutSlowInEasing) and the outgoing settings screen an accelerating
+one (FastOutLinearInEasing). At 25% of the duration the main screen had
+already moved ~58% while settings had moved ~10%, so the two pages slid
+apart and overlapped instead of moving together. A separate 120 ms fade
+made them cross-fade out of step as well.
+
+Give popEnter and popExit the exact same 300 ms LinearOutSlowInEasing
+slide spec without fade, so the main screen's right edge stays attached
+to the settings screen's left edge on every frame. Predictive pop stays
+slide-only with LinearEasing (1:1 finger tracking) and adopts the same
+300 ms base duration so SeekableTransitionState sees the same total
+duration when handing off from seekTo to animateTo on release.
+---
+ .../java/com/tailscale/ipn/MainActivity.kt    | 25 ++++++++++---------
+ 1 file changed, 13 insertions(+), 12 deletions(-)
+
+diff --git a/android/src/main/java/com/tailscale/ipn/MainActivity.kt b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+index 949bd30..edf226f 100644
+--- a/android/src/main/java/com/tailscale/ipn/MainActivity.kt
++++ b/android/src/main/java/com/tailscale/ipn/MainActivity.kt
+@@ -32,7 +32,6 @@ import androidx.annotation.RequiresApi
+ import androidx.browser.customtabs.CustomTabsIntent
+ import androidx.compose.animation.EnterTransition
+ import androidx.compose.animation.ExitTransition
+-import androidx.compose.animation.core.FastOutLinearInEasing
+ import androidx.compose.animation.core.LinearEasing
+ import androidx.compose.animation.core.LinearOutSlowInEasing
+ import androidx.compose.animation.core.tween
+@@ -609,33 +608,35 @@ class MainActivity : ComponentActivity() {
+           targetOffsetX = { width -> if (toRight) width else -width },
+       ) + fadeOut(animationSpec = tween(500, easing = LinearOutSlowInEasing))
+ 
+-  // Back navigation should read as "returning to where I came from": it
+-  // reverses the same motion slightly faster than the forward push, and the
+-  // outgoing page leaves on an accelerating curve instead of lingering.
++  // Both pages must share one slide spec so the incoming main screen's right
++  // edge and the outgoing settings screen's left edge move as a single sheet.
++  // LinearOutSlowInEasing starts at slope 1 (matching linear finger tracking)
++  // and decelerates smoothly once the gesture is released or back is pressed.
+   private fun slideBackIn(fromRight: Boolean): EnterTransition =
+       slideInHorizontally(
+-          animationSpec = tween(250, easing = LinearOutSlowInEasing),
++          animationSpec = tween(300, easing = LinearOutSlowInEasing),
+           initialOffsetX = { width -> if (fromRight) width else -width },
+-      ) + fadeIn(animationSpec = tween(120, easing = LinearOutSlowInEasing))
++      )
+ 
+   private fun slideBackOut(toRight: Boolean): ExitTransition =
+       slideOutHorizontally(
+-          animationSpec = tween(250, easing = FastOutLinearInEasing),
++          animationSpec = tween(300, easing = LinearOutSlowInEasing),
+           targetOffsetX = { width -> if (toRight) width else -width },
+-      ) + fadeOut(animationSpec = tween(120, easing = FastOutLinearInEasing))
++      )
+ 
+   // Predictive back is driven by the finger: keep it slide-only with linear
+-  // easing so the page tracks the gesture 1:1 and nothing fades away while
+-  // the finger is still down.
++  // easing so the page tracks the gesture 1:1. Use the same 300 ms duration as
++  // the regular pop spec so SeekableTransitionState keeps one total duration
++  // when the finger lifts and hands off from seekTo to animateTo.
+   private fun slidePredictiveIn(fromRight: Boolean): EnterTransition =
+       slideInHorizontally(
+-          animationSpec = tween(250, easing = LinearEasing),
++          animationSpec = tween(300, easing = LinearEasing),
+           initialOffsetX = { width -> if (fromRight) width else -width },
+       )
+ 
+   private fun slidePredictiveOut(toRight: Boolean): ExitTransition =
+       slideOutHorizontally(
+-          animationSpec = tween(250, easing = LinearEasing),
++          animationSpec = tween(300, easing = LinearEasing),
+           targetOffsetX = { width -> if (toRight) width else -width },
+       )
+ 
